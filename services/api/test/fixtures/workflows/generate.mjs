@@ -74,6 +74,21 @@ for (const [id, p] of Object.entries(packs)) {
   write(`${id}/workflow.json`, JSON.stringify({ id, name: p.name, upstream: `https://example.test/${id}`, stages }, null, 2) + "\n");
 }
 
+// An add-on pack: skills only, no stage map, as packs/workflows/cloudflare-security ships.
+rmSync(join(here, "cloudflare-security"), { recursive: true, force: true });
+{
+  const id = "cloudflare-security";
+  const files = { LICENSE: sha(`MIT fixture license for ${id}\n`) };
+  write(`${id}/LICENSE`, `MIT fixture license for ${id}\n`);
+  const skills = { "security-audit": ["reference/security-audit/SKILL.md", "reference/security-audit/HUNTING.md"] };
+  for (const rel of skills["security-audit"]) {
+    const text = `# ${rel}\n\nSKILL-MARKER-${id}-${rel}\n`;
+    write(`${id}/${rel}`, text);
+    files[rel] = sha(text);
+  }
+  write(`${id}/manifest.json`, JSON.stringify({ workflow: id, upstream: `https://example.test/${id}`, commit: "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1", license: "MIT", generated_by: "fixture generate.mjs", skills, files }, null, 2) + "\n");
+}
+
 const hybrid = {
   intake: ["pocock:grilling", "superpowers:writing-plans"],
   author: ["superpowers:subagent-driven-development", "pocock:tdd"],

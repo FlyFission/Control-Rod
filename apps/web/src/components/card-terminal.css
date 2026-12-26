@@ -1,0 +1,928 @@
+/* The card terminal (CardTerminal.tsx): a quiet top row (the last line sent, and actions), the
+   screen filling the panel, and a one-line status bar at the bottom. */
+.card-terminal {
+  display: flex;
+  flex-direction: column;
+  /* The panel sizes to its content, so the terminal takes the window's height less the panel's own
+     header; it never gets shorter than a usable screen. */
+  height: max(360px, calc(100dvh - 220px));
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--text-2) 20%, transparent);
+  transition: border-color 400ms ease, box-shadow 400ms ease;
+}
+
+/* The agent's own colour frames its terminal: a clear 1px outline, a faint halo and a top edge, so
+   Claude's terminal reads orange at a glance and Codex's blue, without colouring the text. */
+.card-terminal[data-agent] {
+  border-color: color-mix(in srgb, var(--ct-tint) 72%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ct-tint) 14%, transparent),
+    0 0 22px -8px color-mix(in srgb, var(--ct-tint) 55%, transparent);
+}
+
+
+/* The control strip carries the agent's colour as a left edge, like a labelled panel on a board. */
+.card-terminal[data-agent] .ct-top {
+  box-shadow: inset 3px 0 0 var(--ct-tint);
+}
+
+.ct-status .agent-mark {
+  vertical-align: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-terminal {
+    transition: none;
+  }
+}
+
+.ct-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* The same height in Run and in Shell, so the screen does not jump when the view changes. */
+  min-height: 38px;
+  padding: 2px 6px 2px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, var(--text) 4%);
+}
+
+.ct-pin {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ct-pin:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.ct-pin-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ct-pin-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-pin-age {
+  flex: none;
+  font-size: 11px;
+}
+
+.ct-pin-empty {
+  font-size: 11.5px;
+}
+
+/* The last line sent, pinned under the strip: one quiet row, cut with an ellipsis. Search takes it. */
+.ct-pin-row {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 6px 0 10px;
+  border-bottom: 1px dashed color-mix(in srgb, var(--text-2) 14%, transparent);
+}
+
+/* Who the terminal belongs to, and how the card stands: a lamp, a word and a clock. Grey is normal. */
+.ct-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ct-who-name {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.ct-who-mark {
+  color: var(--muted);
+}
+
+.ct-role {
+  padding: 0 5px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  color: var(--text-2);
+  font-size: 10.5px;
+}
+
+.ct-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.ct-lamp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+}
+
+.ct-lamp[data-level="alarm"] .ct-lamp-dot {
+  background: var(--stuck);
+}
+
+.ct-lamp[data-level="alert"] .ct-lamp-dot {
+  background: var(--needs);
+}
+
+.ct-lamp-clock {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ct-top-fill {
+  flex: 1 1 0;
+}
+
+.ct-primary {
+  margin-right: 4px;
+}
+
+/* The annunciator: shown only while something is raised. Level reads three ways: shape, word, colour.
+   An alarm flashes until acknowledged; an acknowledged one, and every alert, stays steady. */
+.ct-annunciator {
+  display: flex;
+  flex-direction: column;
+}
+
+.ct-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 8px 7px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--ct-level);
+  background: color-mix(in srgb, var(--ct-level) 9%, var(--surface));
+}
+
+.ct-tile[data-level="alarm"] {
+  --ct-level: var(--stuck);
+}
+
+.ct-tile[data-level="alert"] {
+  --ct-level: var(--needs);
+  background: color-mix(in srgb, var(--ct-level) 5%, var(--surface));
+}
+
+.ct-tile-level {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  width: 72px;
+  color: var(--ct-level);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.ct-tile:not([data-acked]) .ct-tile-shape {
+  animation: ct-flash 1s steps(2, start) infinite;
+}
+
+@keyframes ct-flash {
+  to {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-tile:not([data-acked]) .ct-tile-shape {
+    animation: none;
+  }
+
+  .ct-tile:not([data-acked]) {
+    outline: 1px solid var(--ct-level);
+    outline-offset: -1px;
+  }
+}
+
+.ct-tile-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.ct-tile-detail {
+  font-size: 12px;
+}
+
+.ct-tile-first {
+  margin-right: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--stuck);
+  color: #1a0505;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.ct-tile-actions {
+  display: inline-flex;
+  gap: 6px;
+  flex: none;
+}
+
+.ct-act-alarm {
+  border-color: var(--stuck);
+  background: var(--stuck);
+  color: #1a0505;
+  font-weight: 600;
+}
+
+.ct-act-alarm:hover:not(:disabled) {
+  background: #ff8585;
+}
+
+.ct-answer {
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  /* The answer to a blocking question: a person must act, so amber like the question's alert. */
+  background: color-mix(in srgb, var(--needs) 5%, var(--surface));
+}
+
+.ct-answer > p {
+  margin: 0 0 8px;
+  color: var(--text);
+}
+
+.ct-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+}
+
+.ct-menu {
+  position: relative;
+}
+
+.ct-menu-list {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--text-2) 25%, transparent);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+.ct-menu-list > button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ct-menu-list > button:hover,
+.ct-menu-list > button:focus-visible {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.ct-menu-list > button.danger {
+  color: var(--stuck);
+}
+
+.ct-menu-list kbd {
+  color: var(--text-2);
+  font-family: inherit;
+}
+
+.card-terminal-note {
+  margin: 0;
+  padding: 4px 10px;
+}
+
+/* The restart notice: its words and its Start again button on one line. */
+.ct-restarted {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ct-screen-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.card-terminal-screen {
+  flex: 1 1 auto;
+  min-height: 240px;
+  padding: 6px 4px 4px 8px;
+  overflow: hidden;
+}
+
+/* Search sits in the top row, where the pinned line was, so the screen under it stays whole. */
+.ct-top .ct-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ct-search {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ct-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 320px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  font: inherit;
+}
+
+.ct-status {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 24px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-top: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, var(--text) 4%);
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.ct-seg {
+  flex: none;
+}
+
+/* When even the pieces barPieces can drop are gone, the branch name is cut with an ellipsis (its changes
+   marker stays whole, and the full name is on hover). The state and the agent never shrink. */
+.ct-branch {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: 0.35em;
+  min-width: 0;
+}
+
+.ct-bname {
+  /* Never squeezed to nothing: about this much of the name always shows. */
+  min-width: 9ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-branch > :not(.ct-bname) {
+  flex: none;
+}
+
+/* Segments give way from the right as the panel narrows: size first, then usage. */
+.ct-folder {
+  flex: 0 1 auto;
+  min-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ct-size {
+  margin-left: auto;
+}
+
+.ct-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--text-2);
+  vertical-align: 1px;
+}
+
+.ct-seg[data-state="live"] .ct-dot {
+  background: var(--muted);
+}
+
+/* A lost shell is a person's action (Start again), amber like its shell-lost alert; never red. */
+.ct-seg[data-state="failed"] .ct-dot {
+  background: var(--needs);
+}
+
+/* The status bar is grey while all is normal (a run at work, files changed); only what is off-normal
+   takes colour, with a shape so it never rests on colour alone. */
+.ct-seg[data-run="failed"],
+.ct-seg[data-run="lost"] {
+  color: var(--stuck);
+}
+
+.ct-seg[data-level="warn"] {
+  color: var(--needs);
+}
+
+.ct-seg[data-level="warn"]::before {
+  content: "◆ ";
+}
+
+.ct-seg[data-level="full"]::before {
+  content: "■ ";
+}
+
+.ct-live {
+  color: var(--text);
+}
+
+.ct-ctx[data-level="warn"] {
+  color: var(--needs);
+}
+
+.ct-ctx[data-level="full"],
+.ct-seg[data-level="full"] {
+  color: var(--stuck);
+}
+
+@media (max-width: 640px) {
+  /* The panel's header takes more of a phone screen: keep the status bar above the fold. */
+  .card-terminal {
+    height: max(360px, calc(100dvh - 290px));
+  }
+
+  /* A phone keeps the agent's mark, the state word, the view switch and the actions; the rest is on
+     the card. */
+  .ct-who-name,
+  .ct-role,
+  .ct-lamp-clock,
+  .ct-tile-detail {
+    display: none;
+  }
+
+  .ct-tile {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .ct-tile-msg {
+    flex-basis: 100%;
+    order: 2;
+  }
+
+  .ct-tile-actions {
+    order: 3;
+  }
+}
+
+/* View switch (Run | Shell, and Condensed | Full): one quiet segmented row in the machined style of
+   the rest of the chrome. The chosen segment is lifted, not coloured; colour stays for state. */
+.ct-switch {
+  display: inline-flex;
+  flex: none;
+  padding: 1px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--text-2) 22%, transparent);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.ct-switch > button {
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ct-switch > button:hover {
+  color: var(--text);
+}
+
+.ct-switch > button[data-on] {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+}
+
+.ct-switch > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.ct-top-fill {
+  flex: 1 1 auto;
+}
+
+.card-terminal-screen[hidden] {
+  display: none;
+}
+
+/* The Run view fills the screen's place. */
+.ct-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 240px;
+  display: flex;
+}
+
+.ct-run {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ct-run-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+}
+
+.ct-run-head .ct-switch {
+  margin-left: auto;
+}
+
+.ct-run-empty {
+  margin: 0;
+  padding: 10px 12px;
+}
+
+.ct-run-body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.ct-run-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 6px 8px 8px 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.ct-run-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.ct-jump {
+  position: absolute;
+  right: 18px;
+  bottom: 10px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 30%);
+}
+
+.ct-earlier {
+  margin-bottom: 6px;
+}
+
+/* Condensed: the story's own lines, set in the terminal's type. */
+.ct-story {
+  margin: 0;
+}
+
+.ct-story .story-step .story-text {
+  font-family: var(--mono);
+  font-size: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Full: the agent's own output, entry by entry. */
+.ct-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ct-e {
+  padding: 2px 0 2px 10px;
+  border-left: 1px solid color-mix(in srgb, var(--text-2) 25%, transparent);
+  margin-bottom: 6px;
+}
+
+.ct-e-head {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.ct-e-call .ct-e-head {
+  color: var(--text);
+}
+
+.ct-block {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.ct-e-call .ct-block,
+.ct-e-result .ct-block,
+.ct-e-thinking .ct-block {
+  color: var(--text-2);
+}
+
+.ct-e-thinking .ct-block {
+  font-style: italic;
+}
+
+.ct-e-muted,
+.ct-e-none {
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.ct-e-result[data-ok="no"],
+.ct-e-error {
+  border-left-color: var(--stuck);
+}
+
+.ct-e-result[data-ok="no"] .ct-e-head,
+.ct-e-error .ct-e-head,
+.ct-e-error .ct-block {
+  color: var(--stuck);
+}
+
+.ct-e-raw .ct-block {
+  color: var(--text-2);
+}
+
+.ct-more {
+  margin-top: 2px;
+}
+
+/* A diff body: added lines in the success colour, removed in the danger colour, headers muted. Colour is
+   never the only signal: every changed line also starts with its + or - . */
+.ct-d-add {
+  color: var(--done);
+}
+
+.ct-d-del {
+  color: var(--stuck);
+}
+
+.ct-d-head {
+  color: var(--text-2);
+  opacity: 0.8;
+}
+
+/* Condensed, told as a story: the agent's sentences lead, each with one row for the steps after it. */
+.rs-strip {
+  flex: 0 0 auto;
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text-2) 14%, transparent);
+  background: var(--surface);
+}
+
+.rs-strip-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.rs-strip-line strong[data-state="failed"] {
+  color: var(--stuck);
+}
+
+.rs-every {
+  margin-left: auto;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.rs-every input {
+  width: auto;
+  height: auto;
+  margin: 0;
+}
+
+.rs-now {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.rs-skipnote {
+  color: var(--needs);
+  font-size: 12px;
+}
+
+.rs-skipnote .btn {
+  padding: 0 6px;
+  min-height: 0;
+}
+
+.rs-list {
+  border-left: 0;
+  margin: 0;
+}
+
+.rs-group {
+  padding: 8px 0 8px 0;
+  border-top: 1px solid color-mix(in srgb, var(--text-2) 10%, transparent);
+}
+
+.rs-group:first-child {
+  border-top: 0;
+}
+
+.rs-said {
+  display: grid;
+  grid-template-columns: 3.4em minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+
+.rs-time {
+  font-size: 11px;
+  text-align: right;
+}
+
+.rs-said-text {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rs-start {
+  padding-left: calc(3.4em + 6px);
+  font-weight: 600;
+}
+
+.rs-activity,
+.rs-note {
+  margin-left: calc(3.4em + 6px);
+}
+
+.rs-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  margin-top: 3px;
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.rs-toggle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-2) 12%, transparent);
+}
+
+.rs-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.rs-toggle:disabled {
+  cursor: default;
+}
+
+.rs-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rs-live {
+  padding: 0 4px 0 calc(4px + 1.4em);
+  color: var(--accent);
+}
+
+.rs-ticks {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0 0 0 4px;
+  color: var(--text-2);
+}
+
+.rs-ticks[hidden] {
+  display: none;
+}
+
+.rs-tick {
+  padding: 1px 0;
+}
+
+.rs-tick[data-status="failed"] {
+  color: var(--stuck);
+}
+
+.rs-tick[data-status="skipped"] {
+  color: var(--needs);
+}
+
+.rs-count {
+  color: var(--text-2);
+}
+
+.rs-error {
+  margin-left: 1.4em;
+  font-size: 11.5px;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.rs-note {
+  margin-top: 3px;
+  color: var(--needs);
+}
+
+.rs-note[data-kind="problem"] {
+  color: var(--stuck);
+}
+
+.rs-end {
+  margin: 6px 0 2px calc(3.4em + 6px);
+}
+
+@media (max-width: 560px) {
+  .rs-every {
+    margin-left: 0;
+  }
+  .rs-skipnote {
+    font-size: 11px;
+  }
+  .rs-said {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rs-time {
+    text-align: left;
+  }
+  .rs-activity,
+  .rs-note,
+  .rs-end {
+    margin-left: 0;
+  }
+  .rs-start {
+    padding-left: 0;
+  }
+}

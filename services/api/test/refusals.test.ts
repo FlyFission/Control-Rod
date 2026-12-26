@@ -81,6 +81,6 @@ describe("over HTTP", () => {
     const admin = (await h.app.inject({ method: "GET", url: "/admin", headers: { cookie: dana } })).json();
     const enroll = admin.actions.find((x: { command: string }) => x.command === "member.enroll");
     expect(enroll).toMatchObject({ allowed: false, reason_code: "authority-missing", missing: ["administrator authority"] });
-    expect(admin.actions.find((x: { command: string }) => x.command === "theme.select")).toMatchObject({ allowed: true });
+    expect(admin.actions.find((x: { command: string }) => x.command === "policy.propose")).toMatchObject({ allowed: true });
   });
 });

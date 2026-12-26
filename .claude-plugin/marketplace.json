@@ -1,0 +1,16 @@
+{
+  "name": "control-rod",
+  "description": "Control Rod plugins for coding agents.",
+  "owner": {
+    "name": "FlyFission Consulting Group"
+  },
+  "plugins": [
+    {
+      "name": "controlrod",
+      "description": "Have a different vendor's agent check your branch blind with Control Rod's standalone checker, and see whether this machine can run it.",
+      "version": "0.0.0",
+      "source": "./plugins/controlrod",
+      "category": "developer-tools"
+    }
+  ]
+}

@@ -12,6 +12,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 bin/
+/daemon/controlrod
 
 # Local data and secrets
 .env
@@ -40,3 +41,7 @@ data/
 apps/web/test-results/
 apps/web/playwright-report/
 tools/break-loop/.state/
+
+# Desktop app staging and packaged installers
+apps/desktop/release/
+apps/desktop/runtime/

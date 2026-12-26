@@ -1,0 +1,77 @@
+Commands and output for the ADR-versus-code searches (E-9 to E-11, U-6 and U-7 in 02-inventory.md). Searched at f0e238ba.
+
+$ git grep -n -i dbos f0e238ba -- services daemon apps kernel spec package.json pnpm-lock.yaml ':!*.md'
+(lines: 0)
+
+$ git grep -n -i wazero f0e238ba -- daemon services kernel apps ':!*.md'
+(lines: 0)
+
+$ git grep -n -i -E 'row level security|force row' f0e238ba -- services daemon kernel ':!*.md'
+(lines: 0)
+
+$ git grep -n -E 'pg_has_role|app\.org_id' f0e238ba -- services daemon kernel ':!*.md'
+(lines: 0)
+
+$ git grep -n -i dbos f0e238ba -- docs/adr
+f0e238ba:docs/adr/0007-workflows-dbos.md:1:# ADR 0007: DBOS for durable workflows; approvals are kernel state
+f0e238ba:docs/adr/0007-workflows-dbos.md:7:Durable workflows run on DBOS inside Postgres. Human approvals are kernel state in Postgres, never long workflow waits: an appr
+f0e238ba:docs/adr/0007-workflows-dbos.md:10:DBOS 5.3 ran offline in embedded Postgres under a non-superuser role with no Conductor, and no step ran twice in any scenario.
+f0e238ba:docs/adr/0007-workflows-dbos.md:14:2. Explicit application versions and stable executor IDs; patching enabled, with a CI check that a changed workflow body is wr
+f0e238ba:docs/adr/0007-workflows-dbos.md:15:3. Explicit versions also keep DBOS off its default MD5 version hash, which fails under a FIPS provider.
+f0e238ba:docs/adr/0007-workflows-dbos.md:16:4. No dependence on DBOS internal tables or on the proprietary Conductor service.
+f0e238ba:docs/adr/0016-flows-and-typicals.md:10:Most of the engine already exists as permissive open source. Staleness and its cause tree follow Dagster's model (Apache-2
+(lines: 7)
+
+$ git grep -n -i -E 'wazero|row level' f0e238ba -- docs/adr
+f0e238ba:docs/adr/0006-postgres-everywhere.md:7:Postgres in every topology, with row-level security on `org_id` and FORCE ROW LEVEL SECURITY for a non-superuser applicati
+f0e238ba:docs/adr/0012-run-daemon-go.md:10:The kernel gave byte-identical decisions natively in Rust, in Go through wazero (compiler and interpreter engines) and in Node 
+f0e238ba:docs/adr/0012-run-daemon-go.md:13:1. The daemon uses wazero's compiler engine; the interpreter misses the 5 ms decision budget and is allowed only for tests.
+f0e238ba:docs/adr/0012-run-daemon-go.md:14:2. wazero 1.12 needs Go 1.25 or later; the toolchain pin moves to Go 1.25 when the daemon first loads the kernel.
+f0e238ba:docs/adr/0012-run-daemon-go.md:15:3. The kernel is deterministic and asks the host for nothing random. The WASM build imports WASI `random_get`, and wazero's def
+(lines: 5)
+
+$ git grep -n -E 'dependenciesReady|package_dependencies' f0e238ba -- services/api/src kernel/src ':!services/api/src/db'
+f0e238ba:services/api/src/figures.ts:135:         from package_dependencies d
+f0e238ba:services/api/src/markings.ts:177:    "select depends_on from package_dependencies where package_id = $1 and package_revision = $2 order by depends_on", [id, p.re
+f0e238ba:services/api/src/work.ts:342:  for (const dep of (await dependenciesReady(c, pkg)).deps) out.push({ kind: "package", id: dep });
+f0e238ba:services/api/src/work.ts:1085: * from `package_dependencies` (explicit `depends_on`, or classified from design inputs for packages
+f0e238ba:services/api/src/work.ts:1088:async function dependenciesReady(c: Tx, pkg: { id: string; revision: number }): Promise<{ ready: boolean; deps: string[] }> {
+f0e238ba:services/api/src/work.ts:1091:       from package_dependencies d where d.package_id = $1 and d.package_revision = $2 order by d.depends_on`,
+f0e238ba:services/api/src/work.ts:1802:  const { deps } = await dependenciesReady(c, pkg);
+f0e238ba:services/api/src/work.ts:2084:              if (!(await dependenciesReady(c, pkg)).ready) continue;
+(lines: 8)
+
+$ git grep -n -E 'check_in|checkIn' f0e238ba -- services/api/src ':!services/api/src/preparation/schema.d.ts'
+f0e238ba:services/api/src/setup.ts:39:export interface AgentSetupView { confirmed: boolean; confirmed_at?: string; seats: AgentSeat[]; check_in: CheckIn; writing: Writing
+f0e238ba:services/api/src/setup.ts:42:const DEFAULT: AgentSetupView = { confirmed: false, seats: [], check_in: "start-and-merge", writing: "focus" };
+f0e238ba:services/api/src/setup.ts:53:    const check_in = CHECK_IN.includes(v.check_in as CheckIn) ? (v.check_in as CheckIn) : DEFAULT.check_in;
+f0e238ba:services/api/src/setup.ts:59:      check_in,
+f0e238ba:services/api/src/setup.ts:79:export function parseSetupRequest(body: unknown): { seats: AgentSeat[]; check_in?: CheckIn; writing?: Writing } {
+f0e238ba:services/api/src/setup.ts:93:  if (b.check_in !== undefined && !CHECK_IN.includes(b.check_in as CheckIn)) throw new Refusal(400, "invalid-setup", "Choose when Co
+f0e238ba:services/api/src/setup.ts:97:    ...(b.check_in !== undefined ? { check_in: b.check_in as CheckIn } : {}),
+f0e238ba:services/api/src/setup.ts:112:    const view: AgentSetupView = { confirmed: true, confirmed_at: new Date().toISOString(), seats: merge(before.seats, req.seats), 
+f0e238ba:services/api/src/workflow-spec.ts:101:  checkIn: WorkflowCheckIn;
+f0e238ba:services/api/src/workflow-spec.ts:579:  checkIn: WorkflowCheckIn = "start-and-merge",
+f0e238ba:services/api/src/workflow-spec.ts:651:    checkIn,
+f0e238ba:services/api/src/workflow-spec.ts:906:  const checkIn = assertString(o.checkIn, "checkIn") as WorkflowCheckIn;
+f0e238ba:services/api/src/workflow-spec.ts:907:  if (!VALID_CHECK_INS.has(checkIn)) throw new Error(`Invalid workflow spec: unknown checkIn "${checkIn}"`);
+f0e238ba:services/api/src/workflow-spec.ts:920:    checkIn,
+(lines: 14)
+
+$ git grep -n -E 'policySameAgentCheck|sameAllowed' f0e238ba -- services/api/src
+f0e238ba:services/api/src/work.ts:938:function pickChecker(have: string[], authorRuntime: string, override: boolean, preferred?: string, sameAllowed = false): string | nu
+f0e238ba:services/api/src/work.ts:942:  if (pref && pref === authorRuntime && sameAllowed && have.includes(pref)) return pref;
+f0e238ba:services/api/src/work.ts:2159:            const samePicked = Boolean(preferredChecker) && runtimeName(preferredChecker) === authorRuntime && (await policySameAge
+f0e238ba:services/api/src/work.ts:3069:export async function policySameAgentCheck(c: Tx, pkg: Json): Promise<SigningPolicy | null> {
+f0e238ba:services/api/src/work.ts:3970:  const samePolicy = sharedRuntime && !override ? await policySameAgentCheck(c, pkg) : null;
+(lines: 5)
+
+$ git grep -n 'autoDecide' f0e238ba -- services/api/src
+f0e238ba:services/api/src/admin.ts:25:import { Refusal, type WorkConfig, autoDecide } from "./work.js";
+f0e238ba:services/api/src/admin.ts:558:      // when intake drafted them. autoDecide checks the policy covers each one and leaves the rest.
+f0e238ba:services/api/src/admin.ts:566:        for (const d of drafts.rows) await autoDecide(c, ctx.work, d.id, d.revision, "release");
+f0e238ba:services/api/src/work.ts:3911:  for (const id of created) await autoDecide(c, cfg, id, 0, "release");
+f0e238ba:services/api/src/work.ts:4062:  if (record.outcome === "pass") await autoDecide(c, cfg, pkg.id, pkg.revision, "accept");
+f0e238ba:services/api/src/work.ts:4201:export async function autoDecide(c: Tx, cfg: WorkConfig, pkgId: string, revision: number, kind: "release" | "accept"): Promise<bool
+(lines: 6)
+

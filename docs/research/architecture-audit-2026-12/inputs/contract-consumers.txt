@@ -1,0 +1,44 @@
+Commands and output for the contract and build-chain facts used in 05-keep-simplify-replace-remove.md. Run from the repo root at f0e238ba.
+
+$ git ls-files spec/generated | awk -F/ '{print $3}' | sort | uniq -c
+ 218 json-schema
+   1 openapi
+(lines: 2)
+
+$ git grep -l 'spec/generated' f0e238ba -- services daemon apps scripts kernel tools ':!*.md'
+f0e238ba:apps/web/.gitignore
+f0e238ba:apps/web/package.json
+f0e238ba:apps/web/src/api/client.ts
+f0e238ba:apps/web/src/components/components.test.tsx
+f0e238ba:apps/web/src/lib/attachments.ts
+f0e238ba:scripts/generate-runner-schemas.mjs
+f0e238ba:scripts/lib/cards.mjs
+f0e238ba:services/api/src/schemas.ts
+f0e238ba:tools/instruction_checks/cases/agents-generated-code/case.json
+(lines: 9)
+
+$ git ls-files daemon/internal/wire/schemas | wc -l
+      58
+(lines: 1)
+
+$ git ls-files services/api/kernel
+services/api/kernel/controlrod_kernel.d.ts
+services/api/kernel/controlrod_kernel.js
+services/api/kernel/controlrod_kernel_bg.wasm
+services/api/kernel/controlrod_kernel_bg.wasm.d.ts
+services/api/kernel/package.json
+(lines: 5)
+
+$ grep -n '"spec"' package.json
+14:    "spec": "pnpm --filter @control-rod/spec run build && node scripts/generate-runner-schemas.mjs && pnpm --filter @control-rod/web exec openapi-typescript ../../spec
+(lines: 1)
+
+$ git ls-files sdk
+sdk/python/README.md
+sdk/python/pyproject.toml
+sdk/python/src/controlrod/__init__.py
+sdk/python/src/controlrod/digest.py
+sdk/python/tests/test_digest.py
+sdk/python/uv.lock
+(lines: 6)
+

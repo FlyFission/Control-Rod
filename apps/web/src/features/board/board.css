@@ -29,6 +29,21 @@
   background: var(--surface);
   border: 1px solid var(--line-2);
 }
+.bd-project-settings {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bd-project-settings > summary {
+  display: inline-flex;
+  list-style: none;
+  cursor: pointer;
+}
+.bd-project-settings > summary::-webkit-details-marker {
+  display: none;
+}
+.bd-project-settings[open] > summary {
+  margin-bottom: 8px;
+}
 .bd-project-bar-left {
   display: flex;
   flex-wrap: wrap;
@@ -72,9 +87,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   align-items: start;
-}
-.bd-workspace.has-drawer {
-  grid-template-columns: minmax(0, 1fr) 420px;
 }
 .bd-drawer {
   display: flex;
@@ -166,22 +178,6 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
-@media (max-width: 1100px) {
-  .bd-workspace.has-drawer {
-    grid-template-columns: 1fr;
-  }
-  .bd-drawer {
-    position: fixed;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: min(440px, 100vw);
-    max-height: 100vh;
-    z-index: 50;
-    border-radius: 0;
-    box-shadow: -8px 0 28px rgb(0 0 0 / 0.25);
-  }
-}
 .bd-counts {
   display: flex;
   flex-wrap: wrap;
@@ -212,7 +208,8 @@
   padding: 16px 18px;
   margin-bottom: 14px;
   background: var(--surface);
-  border: 1px dashed var(--line-2);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--accent);
   border-radius: 10px;
   color: var(--text);
 }
@@ -327,20 +324,7 @@
 .bd-card[data-kind="code"] {
   border-left-color: var(--kind-code);
 }
-.bd-kinds {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 3px 6px;
-  min-width: 0;
-  font-size: var(--fs-chip);
-  color: var(--text-2);
-}
-.bd-id {
-  margin-left: auto;
-  font-size: var(--fs-chip);
-  opacity: 0.85;
-}
+
 .bd-detail-toggle {
   align-self: flex-start;
   padding: 0;
@@ -434,6 +418,21 @@
   font-size: var(--fs-chip);
   font-weight: 600;
   color: var(--accent);
+}
+/* The practice project's cards (change record practice-agent): always labelled, in every density. */
+.bd-practice {
+  padding: 1px 6px;
+  border: 1px dashed var(--text-2);
+  border-radius: 999px;
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  color: var(--text-2);
+}
+.bd-practice-note {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px dashed var(--text-2);
+  border-radius: 8px;
 }
 .bd-ctx {
   margin: 8px 0 4px;
@@ -557,6 +556,10 @@
   overflow-wrap: anywhere;
   -webkit-line-clamp: 3;
 }
+.bd-capture-setup {
+  margin: 0;
+  font-size: var(--fs-label);
+}
 .bd-capture-classify {
   display: flex;
   flex-direction: column;
@@ -649,6 +652,8 @@
 .bd-count-btn {
   border: 0;
   padding: 2px 6px;
+  /* A tap target, like the board's other controls (WCAG 2.5.8, 24 px). */
+  min-height: 24px;
   border-radius: 5px;
   background: transparent;
   color: var(--text-2);
@@ -818,15 +823,53 @@
   padding-bottom: 4px;
   border-bottom: 1px solid var(--line);
 }
+.bd-lane-head:has(.agent-mark) {
+  align-items: center;
+}
+.bd-lane-council {
+  margin-left: auto;
+  color: var(--text-2);
+}
 .bd-lane-head h2 {
   margin: 0;
   font-size: var(--fs-ui);
   font-weight: 600;
   color: var(--text);
 }
-.bd[data-density="compact"] .bd-card {
-  padding: 6px 9px;
+/* Compact: one line per card, a status mark and the name, nothing else. */
+.bd-card.bd-card-compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  box-shadow: none;
+}
+.bd-card-compact .bd-sym {
+  flex: none;
+  width: 1em;
+  text-align: center;
+}
+.bd-card-compact .bd-title {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.bd[data-density="compact"] .bd-col {
   gap: 4px;
+}
+.bd-split {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bd-split-request {
+  font-style: italic;
 }
 .bd[data-density="compact"] .bd-avatar,
 .bd[data-density="compact"] .bd-chip {
@@ -1005,36 +1048,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bd-drawer-tabs {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--line);
-  padding-bottom: 6px;
-}
-.bd-drawer-tab {
-  padding: 4px 10px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--fs-label);
-  cursor: pointer;
-}
-.bd-drawer-tab:hover {
-  background: var(--panel);
-  color: var(--text);
-}
-.bd-drawer-tab.active {
-  background: var(--panel);
-  border-color: var(--line-2);
-  color: var(--text);
-  font-weight: 600;
-}
-.bd-drawer-tab-alert {
-  color: var(--needs);
-  font-weight: 600;
-}
 .bd-drawer-sign-meta {
   display: flex;
   justify-content: space-between;
@@ -1066,9 +1079,24 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
+}
+/* The column's name always gets the room it needs: the agent picker shrinks, and wraps under the
+   name when the column is narrow, never the other way round (it squeezed the name to one letter).
+   The "Stop for me" switch wraps the same way; without it, it ran into the next column. */
+.bd-col-head:has(.bd-col-agent-select, .bd-col-stop) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.bd-col-head :is(h2, h3) {
+  flex: 1 0 auto;
 }
 .bd-col-agent-select {
+  min-height: 0;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
   font: inherit;
   font-size: var(--fs-chip);
   color: var(--text);
@@ -1081,6 +1109,17 @@
 .bd-col-agent-select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+/* One quiet line under Agent check when one agent writes and checks: the fact, and the one press. */
+.bd-col-note {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--needs);
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.bd-col-note .btn {
+  margin-top: 4px;
 }
 .bd-col-skills-wrap {
   padding-bottom: 6px;
@@ -1120,11 +1159,6 @@
   border: 1px solid var(--line);
   font-size: var(--fs-chip);
   line-height: 1.35;
-}
-@media (max-width: 1400px) {
-  .bd-workspace.has-drawer {
-    grid-template-columns: minmax(0, 1fr) 360px;
-  }
 }
 @container (max-width: 620px) {
   .bd-board {
@@ -1204,32 +1238,2012 @@
   transform: translateX(-50%) scale(1.04);
   border-style: solid;
 }
+@media (prefers-reduced-motion: reduce) {
+  .bd-trash-zone {
+    transition: none;
+  }
+  .bd-trash-zone.active {
+    transform: translateX(-50%);
+  }
+}
 
 /* The N key's note when nothing on the view is marked Needs you or Blocked (pattern AW3). */
 .bd-jump-note {
   margin: 0 0 10px;
 }
 
-/* A run that is executing now turns this ring; queued or held runs do not (boardOrder.ts). */
-.bd-spin {
-  flex: none;
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 2px solid var(--line-2);
-  border-top-color: var(--accent);
-  margin-right: 6px;
-  vertical-align: -1px;
-  animation: bd-spin 0.9s linear infinite;
+.bd-lanes > summary {
+  cursor: pointer;
 }
-@keyframes bd-spin {
+.bd-lanes-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  max-width: 560px;
+}
+.bd-lanes-field,
+.bd-lanes-row label {
+  display: grid;
+  gap: 2px;
+}
+.bd-lanes-row {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 8px;
+}
+
+/* ---- Control room redesign, step 3: cards (spec 7, Board items 1 to 5) ---- */
+
+/* One accent: a card is neutral machined steel; only a card waiting on you is amber, and only a stuck one is red. */
+.bd-card {
+  gap: 6px;
+  padding: 10px 10px 8px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--line-2);
+  border-radius: 6px;
+  box-shadow: none;
+}
+.bd-card:hover {
+  border-color: var(--muted);
+  border-left-color: var(--muted);
+  box-shadow: none;
+}
+.bd-card[data-kind="code"] {
+  border-left-color: var(--line-2);
+}
+.bd-card[data-tone="needs"] {
+  border-color: var(--needs);
+  border-left-color: var(--needs);
+  background-image: linear-gradient(90deg, rgb(255 176 32 / 0.1), rgb(255 176 32 / 0) 70%);
+}
+.bd-card[data-tone="block"] {
+  border-left-color: var(--stuck);
+}
+.bd-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+/* Title first: the title carries the hierarchy, the rest is one quiet line. */
+.bd-title {
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.bd-meta {
+  gap: 2px 8px;
+  min-width: 0;
+  font-size: var(--fs-chip);
+  color: var(--muted);
+}
+.bd-kind {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+.bd-kind-icon,
+.bd-kind[data-kind="code"] .bd-kind-icon,
+.bd-kind[data-kind="doc"] .bd-kind-icon {
+  color: var(--muted);
+}
+.bd-id {
+  color: var(--muted);
+  font-size: var(--fs-chip);
+}
+.bd-grade {
+  text-transform: capitalize;
+}
+.bd-check,
+.bd-nuclear {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-weight: 500;
+  color: var(--muted);
+}
+.bd-meta-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.bd-agent-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-2);
+  overflow: hidden;
+}
+/* The checker's icon is set apart by a notch in its frame, not by hue. */
+.bd-agent-checker {
+  border-style: dashed;
+}
+.bd-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+}
+.bd-next {
+  padding: 0;
+  border-top: 0;
+  color: var(--text-2);
+}
+.bd-card[data-tone="needs"] .bd-next {
+  color: var(--text);
+}
+.bd-elapsed {
+  font-size: var(--fs-label);
+  color: var(--text-2);
+}
+/* A 2 px indeterminate cue under a running card's line: a lit segment sliding along a rule. */
+.bd-progress {
+  position: relative;
+  display: block;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--line-2);
+}
+.bd-progress > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  background: var(--accent);
+  animation: bd-progress 1.6s ease-in-out infinite;
+}
+@keyframes bd-progress {
+  from {
+    transform: translateX(-100%);
+  }
   to {
-    transform: rotate(360deg);
+    transform: translateX(290%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .bd-spin {
+  .bd-progress > span {
     animation: none;
+    inset: 0;
+    width: 100%;
+    opacity: 0.55;
   }
 }
+/* Nothing animates in a hidden tab. */
+:root[data-tab-hidden] .bd-progress > span,
+.shell[data-tab-hidden] .bd-progress > span {
+  animation-play-state: paused;
+}
+.bd[data-density="compact"] .bd-agent-icon {
+  display: none;
+}
+
+/* ---- Drawer as cockpit (spec 7, item 6) ---- */
+
+/* Docked to the right edge, below the top bar and any SCRAM banner (--dock-top, dock.ts). The Board
+   stays where it was on the left; one layout from 1024 px up, stacked sections below. */
+.bd-drawer.bd-cockpit {
+  position: fixed;
+  top: var(--dock-top, 56px);
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  width: min(1060px, calc(100vw - 224px - 140px));
+  max-height: none;
+  border-radius: 0;
+  border-width: 0 0 0 1px;
+  border-color: var(--line-2);
+  background: var(--surface);
+  box-shadow: -12px 0 32px rgb(0 0 0 / 0.45);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  overscroll-behavior: contain;
+}
+.bd-cockpit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.bd-cockpit .bd-drawer-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 10px 16px;
+}
+.bd-cockpit .bd-drawer-title {
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bd-cockpit-main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  gap: 10px;
+  padding: 12px 16px 10px;
+}
+.bd-pad {
+  padding: 12px 16px;
+}
+.bd-strip-wrap {
+  min-height: 0;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding-top: 6px;
+}
+.bd-strip-wrap .instrument-frame {
+  padding: 10px 12px;
+}
+.bd-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 6fr) minmax(0, 3fr) minmax(0, 3fr);
+  gap: 8px 20px;
+  align-items: start;
+}
+.bd-strip-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.bd-strip-cell .bd-strip-btn + .bd-strip-btn {
+  margin-top: 2px;
+}
+/* Switches and tags share the second row; the switches' notes run to one line each. */
+.bd-strip-switches {
+  grid-column: 1 / span 2;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+.bd-strip-tags {
+  grid-column: 3;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-self: center;
+  gap: 4px;
+}
+.bd-strip-switches .bd-ctx {
+  margin: 0;
+}
+.bd-strip-switches .bd-ctx-note {
+  margin: 2px 0 0;
+  font-size: var(--fs-chip);
+  line-height: 1.3;
+}
+.bd-strip-switches .bd-wf-select {
+  min-height: 28px;
+}
+.bd-strip-key {
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  color: var(--plant-screen);
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+.bd-custody {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 10px;
+  margin: 0;
+}
+.bd-custody > div {
+  min-width: 0;
+}
+.bd-custody dt {
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  color: var(--muted);
+}
+.bd-custody dd {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: var(--fs-label);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.bd-strip-btn {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-label);
+  cursor: pointer;
+  min-height: 24px;
+}
+.bd-strip-btn:hover {
+  border-color: var(--muted);
+}
+.bd-strip-btn[aria-expanded="true"] {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.bd-strip-btn:focus-visible,
+.bd-output-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.bd-detail {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--panel);
+  max-height: 28vh;
+  overflow-y: auto;
+}
+.bd-detail h3 {
+  margin: 8px 0 4px;
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.bd-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 12px;
+  min-height: 0;
+}
+.bd-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--ground);
+}
+.bd-pane-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--panel);
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.bd-pane-body {
+  flex: 1;
+  min-height: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bd-cockpit .bd-drawer-foot {
+  border-top: 1px solid var(--line-2);
+  padding: 8px 16px 10px;
+  max-height: 34vh;
+  overflow-y: auto;
+  background: var(--panel);
+}
+.bd-cockpit .bd-drawer-sign-meta {
+  margin-bottom: 4px;
+}
+.bd-cockpit .decide {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+.bd-cockpit .decide h2 {
+  font-size: var(--fs-small);
+}
+/* Outputs */
+.bd-outputs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.bd-output-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bd-output-btn {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-label);
+  cursor: pointer;
+  min-height: 24px;
+}
+.bd-output-btn.on {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.bd-output-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bd-output-digest {
+  font-size: var(--fs-chip);
+}
+.bd-output-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+.bd-requested {
+  margin: 0;
+}
+
+/* Unified and split diff (lib/diff.ts, lib/diffPairs.ts, components/DiffView.tsx). */
+.diff {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.diff-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.diff-summary {
+  display: flex;
+  gap: 12px;
+  margin: 0;
+  color: var(--text-2);
+}
+.diff-mode-toggle {
+  display: inline-flex;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.diff-mode-btn {
+  padding: 3px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-chip);
+  font-weight: 500;
+  cursor: pointer;
+}
+.diff-mode-btn + .diff-mode-btn {
+  border-left: 1px solid var(--line-2);
+}
+.diff-mode-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.diff-jump-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--panel);
+}
+.diff-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-chip);
+  cursor: pointer;
+}
+.diff-jump-btn:hover {
+  border-color: var(--accent);
+}
+.diff-jump-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 28ch;
+}
+.diff-jump-count {
+  flex: none;
+  color: var(--text-2);
+}
+.diff-count-add,
+.diff-count-del {
+  font-weight: 600;
+}
+.diff-file {
+  border: 1px solid var(--line-2);
+  border-radius: 4px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.diff-file-head {
+  margin: 0;
+  border-bottom: 1px solid var(--line-2);
+  background: var(--panel);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--text);
+}
+.diff-file-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.diff-file-chevron {
+  flex: none;
+  width: 1.2ch;
+  color: var(--text-2);
+}
+.diff-file-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.diff-file-count {
+  flex: none;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--fs-label);
+  line-height: var(--lh-mono);
+}
+.diff-table td {
+  padding: 0 6px;
+  vertical-align: top;
+}
+.diff-meta {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: var(--fs-chip);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diff-hunk td,
+.diff-split-hunk {
+  padding: 3px 10px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-chip);
+  border-block: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.diff-no {
+  width: 4.2ch;
+  min-width: 36px;
+  text-align: right;
+  color: var(--muted);
+  font-size: var(--fs-chip);
+  user-select: none;
+  border-right: 1px solid var(--line);
+}
+.diff-sign {
+  width: 2.4ch;
+  text-align: center;
+  font-weight: 700;
+  user-select: none;
+}
+.diff-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+/* Added: a lit tint and "+"; removed: a hatched tint and a minus sign. Sign and pattern carry the
+   meaning, so a reader without colour loses nothing. */
+.diff-add td,
+.diff-split-side.diff-add {
+  background: rgb(107 216 240 / 0.12);
+}
+.diff-add .diff-sign {
+  color: var(--plant-core-glow);
+  box-shadow: inset 2px 0 0 var(--plant-core-glow);
+}
+.diff-del td,
+.diff-split-side.diff-del {
+  background: repeating-linear-gradient(135deg, rgb(158 176 196 / 0.14) 0 4px, rgb(158 176 196 / 0.04) 4px 8px);
+}
+.diff-del .diff-code {
+  color: var(--text-2);
+}
+.diff-del .diff-sign {
+  color: var(--text-2);
+}
+.diff-note td,
+.diff-split-note {
+  color: var(--muted);
+  font-style: italic;
+}
+.diff-split-scroll {
+  overflow-x: auto;
+}
+.diff-split-grid {
+  min-width: 640px;
+  font-size: var(--fs-label);
+  line-height: var(--lh-mono);
+}
+.diff-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.diff-split-side {
+  display: grid;
+  grid-template-columns: 44px 24px minmax(0, 1fr);
+  min-width: 0;
+}
+.diff-split-side > span {
+  padding: 0 6px;
+}
+.diff-split-left {
+  border-right: 1px solid var(--line-2);
+}
+.diff-split-side.diff-empty {
+  background: var(--panel);
+  opacity: 0.45;
+}
+.diff-split-note {
+  display: grid;
+  grid-template-columns: 44px 24px minmax(0, 1fr);
+}
+.diff-split-note > span {
+  padding: 0 6px;
+}
+.diff-more {
+  align-self: flex-start;
+}
+
+/* Below 1024 px the cockpit stacks in the same order and scrolls as one; on a phone it is full width
+   and the decision bar stays pinned at the bottom. */
+@media (max-width: 1023px) {
+  .bd-drawer.bd-cockpit {
+    width: 100vw;
+    display: flex;
+    flex-direction: column;
+  }
+  .bd-cockpit-main {
+    flex: 1;
+    display: block;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 12px;
+  }
+  .bd-strip-wrap {
+    max-height: none;
+    overflow: visible;
+    margin-bottom: 10px;
+  }
+  .bd-panes {
+    display: flex;
+    flex-direction: column;
+  }
+  .bd-pane-body {
+    overflow: visible;
+  }
+  .bd-pane {
+    min-height: 120px;
+  }
+  .bd-cockpit .bd-drawer-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 8px 12px;
+  }
+  .bd-cockpit .bd-drawer-title {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    white-space: normal;
+  }
+  .bd-strip {
+    grid-template-columns: 1fr;
+  }
+  .bd-strip-cell,
+  .bd-strip-switches,
+  .bd-strip-tags {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .bd-custody {
+    grid-template-columns: 1fr;
+  }
+  .bd-cockpit .bd-drawer-foot {
+    max-height: 42vh;
+    padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+}
+/* On a phone the cockpit still starts below the top bar and any SCRAM banner (--dock-top, dock.ts), so the SCRAM button and the banner stay visible and reachable. */
+@media (max-width: 820px) {
+  .bd-strip-btn,
+  .bd-output-btn {
+    min-height: 44px;
+  }
+}
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .bd-drawer.bd-cockpit {
+    width: calc(100vw - 224px - 40px);
+  }
+}
+
+
+/* A card is its own container: on a narrow column the kind word folds to its icon so the metadata stays on one line. */
+.bd-card {
+  container-type: inline-size;
+}
+@container (max-width: 250px) {
+  .bd-kind-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The decision bar, compact: readout and sentence and buttons share one band at the foot. */
+.bd-cockpit .decide {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.bd-cockpit .decide > h2 {
+  flex: 0 0 100%;
+  margin: 0;
+  font-size: var(--fs-chip);
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+.bd-cockpit .decide .instrument-frame {
+  flex: 0 1 auto;
+  padding: 8px 12px 6px;
+}
+.bd-cockpit .sign-readout {
+  gap: 2px 20px;
+}
+.bd-cockpit .sign-readout-cell dt {
+  font-size: var(--fs-chip);
+}
+.bd-cockpit .sign-readout-cell dd {
+  font-size: var(--fs-ui);
+}
+.bd-cockpit .sign-readout-full {
+  display: block;
+  margin: 2px 0 0;
+  font-size: var(--fs-chip);
+}
+.bd-cockpit .sign-readout-full .mono {
+  font-family: var(--mono, ui-monospace, monospace);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.bd-cockpit .decide > p {
+  flex: 1 1 240px;
+  margin: 0;
+}
+.bd-cockpit .decide-buttons {
+  flex: 0 0 auto;
+}
+.bd-cockpit .decide-buttons .btn {
+  min-height: 36px;
+}
+.bd-cockpit .decide > :is(.reason, .error, .blocked, .refused-decisions, [role="status"], [role="alert"]) {
+  flex: 1 1 100%;
+}
+
+.diff-col-no {
+  width: 44px;
+}
+.diff-col-sign {
+  width: 28px;
+}
+.bd-pane-body > * {
+  flex: none;
+}
+.bd-strip-cell:has(> .bd-strip-btn) {
+  flex-flow: row wrap;
+  align-items: center;
+}
+.bd-strip-cell:has(> .bd-strip-btn) > .bd-strip-key {
+  flex: 0 0 100%;
+}
+.bd-strip-cell .bd-strip-btn + .bd-strip-btn {
+  margin-top: 0;
+}
+
+.bd-card .bd-live {
+  color: var(--accent);
+}
+@container (max-width: 250px) {
+  .bd-meta-end .bd-avatar:not(.bd-agent) {
+    display: none;
+  }
+}
+
+/* Phone drawer: one tidy head, compact strip rows and a one-band decision bar. */
+@media (max-width: 1023px) {
+  .bd-cockpit .bd-drawer-id-row {
+    white-space: nowrap;
+  }
+  .bd-cockpit .bd-drawer-id-row .bd-chip {
+    white-space: nowrap;
+  }
+  .bd-cockpit .bd-drawer-actions kbd {
+    display: none;
+  }
+  .bd-strip {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .bd-strip > .bd-strip-cell {
+    grid-column: auto;
+  }
+  .bd-strip > .bd-strip-cell:first-child,
+  .bd-strip > .bd-strip-switches,
+  .bd-strip > .bd-strip-tags {
+    grid-column: 1 / -1;
+  }
+  .bd-custody {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .bd-custody > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .bd-cockpit .sign-readout {
+    grid-template-columns: auto auto minmax(14ch, 1fr);
+    gap: 2px 14px;
+  }
+  .bd-cockpit .sign-readout-digest {
+    grid-column: auto;
+  }
+  .bd-cockpit .sign-readout-cell dd {
+    font-size: var(--fs-small);
+  }
+  .bd-cockpit .decide-buttons {
+    flex: 1 1 100%;
+    flex-direction: row;
+  }
+  .bd-cockpit .decide-buttons .btn {
+    flex: 1 1 0;
+    width: auto;
+    min-height: 44px;
+  }
+  .bd-cockpit .decide > p {
+    font-size: var(--fs-label);
+  }
+}
+
+/* What went wrong with a run that ended without a result, under the card's next step. */
+.bd-next-detail {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* The guided first run: five steps, the next one lit, one primary button. */
+.bd-guide {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  color: var(--text);
+}
+.bd-guide-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.bd-guide-head h2 {
+  margin: 0 0 2px;
+  font-size: var(--fs-title);
+}
+.bd-guide-head p {
+  margin: 0;
+}
+.bd-guide-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bd-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.bd-guide-step[data-state="next"] {
+  border-color: var(--accent);
+}
+.bd-guide-step[data-state="later"] {
+  color: var(--muted);
+  opacity: 0.75;
+}
+.bd-guide-mark {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  font-size: var(--fs-label);
+}
+.bd-guide-step[data-state="done"] .bd-guide-mark {
+  background: var(--done);
+  border-color: transparent;
+  color: var(--ground);
+}
+.bd-guide-step[data-state="next"] .bd-guide-mark {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.bd-guide-text {
+  display: grid;
+  gap: 2px;
+}
+.bd-guide-title {
+  font-size: var(--fs-label);
+  font-weight: 600;
+}
+.bd-guide-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---- Calm drawer (owner, 2026-11-25) ----
+   Title, one plain sentence, one primary step; the rest folded under Details. Narrow like a peek
+   view (Linear), one scroll, generous spacing, one accent colour. */
+.bd-drawer.bd-cockpit.bd-calm {
+  width: min(560px, 100vw);
+  display: flex;
+  flex-direction: column;
+}
+.bd-calm-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px 20px 8px;
+}
+.bd-calm-titles {
+  flex: 1;
+  min-width: 0;
+}
+.bd-calm-title {
+  margin: 0;
+  font-size: var(--fs-title);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.bd-calm-meta {
+  margin: 4px 0 0;
+}
+.bd-calm-close {
+  flex: none;
+  min-width: 36px;
+  min-height: 36px;
+  font-size: 16px;
+}
+.bd-calm-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.bd-step {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.bd-step-needs {
+  border-color: color-mix(in srgb, var(--needs) 55%, var(--line-2));
+}
+.bd-step-text {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text);
+}
+.bd-step-dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+  transform: translateY(-1px);
+}
+.bd-step-needs .bd-step-dot { background: var(--needs); }
+.bd-step-wait .bd-step-dot { background: var(--accent); }
+.bd-step-ok .bd-step-dot { background: var(--done); }
+.bd-step-block .bd-step-dot { background: var(--stuck); }
+.bd-step-why {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-left: 19px;
+  color: var(--text-2);
+}
+.bd-step-why p {
+  margin: 0;
+  line-height: 1.5;
+}
+.bd-step-raw {
+  align-self: stretch;
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--mono);
+}
+.bd-step-actions,
+.bd-step-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.bd-step-actions .btn.primary {
+  min-height: 40px;
+  padding-inline: 18px;
+}
+.bd-link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.bd-link:hover { color: var(--text); }
+.bd-danger-text { color: var(--stuck); }
+.bd-step .reason {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bd-step .reason textarea {
+  width: 100%;
+}
+.bd-details {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line);
+}
+.bd-details-title {
+  margin: 14px 0 6px;
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.bd-fold {
+  border-bottom: 1px solid var(--line);
+}
+.bd-fold-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 2px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.bd-fold-head:hover .bd-fold-label { text-decoration: underline; text-underline-offset: 3px; }
+.bd-fold-chev {
+  width: 12px;
+  color: var(--muted);
+}
+.bd-fold-label {
+  flex: none;
+}
+.bd-fold-sum {
+  margin-left: auto;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.bd-fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 2px 16px 22px;
+}
+.bd-fold-body h4 {
+  margin: 6px 0 0;
+}
+.bd-fold-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bd-calm .bd-custody {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.bd-calm .bd-custody > div {
+  display: flex;
+  gap: 8px;
+}
+.bd-calm .bd-custody dt {
+  min-width: 9em;
+  color: var(--muted);
+}
+.bd-calm .bd-custody dd {
+  margin: 0;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.bd-calm .run .log {
+  max-height: 240px;
+}
+.bd-calm-foot {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+}
+.bd-calm-foot a { color: var(--text-2); }
+@media (max-width: 600px) {
+  .bd-calm-head { padding: 16px 16px 6px; }
+  .bd-calm-body { padding: 6px 16px 20px; }
+}
+/* The one-time offer to let routine cards finish on their own. */
+.bd-autonomy-offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+.bd-autonomy-offer p {
+  margin: 0;
+  flex: 1 1 320px;
+}
+
+/* ---- An output at the panel's full size (fileView.tsx) ---- */
+.bd-calm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.bd-calm-card[hidden] {
+  display: none;
+}
+.bd-output-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.file-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  /* As tall as the file, so the sticky bar has the whole file to stay pinned over. */
+  flex: none;
+}
+/* Long files and logs: Back and the file's links stay at the top while the person scrolls. */
+.file-screen-bar {
+  position: sticky;
+  top: -8px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -8px 0 0;
+  padding: 8px 0 6px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.file-screen-links {
+  display: inline-flex;
+  gap: 14px;
+}
+.file-screen-name {
+  margin: 8px 0 0;
+  font-size: var(--fs-ui);
+  overflow-wrap: anywhere;
+}
+.file-screen-meta {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* The panel is the frame: no second box, border and padding around the file inside it, so the text
+   gets the width. Code blocks and tables inside keep their own frames. */
+.file-screen-body > .preview,
+.file-screen-body > .preview-text,
+.file-screen-body > .markdown,
+.file-screen-body > .markdown-with-outline > .preview {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.file-screen-body > .file-markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4),
+.file-screen-body > .markdown-with-outline > .file-markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4) {
+  max-width: 85ch;
+}
+/* In the full view a file is as tall as it needs: the panel scrolls, not a box inside it. */
+.file-screen-body .preview,
+.file-screen-body .preview-text,
+.file-screen-body .code-view {
+  max-height: none;
+}
+.file-screen-body .log-viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 8px 0;
+}
+.file-screen-body .log-viewer-body {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+/* In the panel the log's plain summary and its tools sit tight above the lines. */
+.file-screen-body .log-viewer-summary {
+  padding: 4px 0 0;
+  margin: 0;
+}
+.file-screen-body .log-viewer-bar {
+  margin: 4px 0 8px;
+  padding: 0;
+  border: 0;
+}
+
+/*
+ * Focus order on a card (docs/reading-comfort.md#focus-writing): the quiet facts sit last, and Move to
+ * waits until the card is pointed at, focused or open, on screens that can hover. Touch screens keep it.
+ */
+.bd-meta-quiet {
+  margin-top: 6px;
+}
+@media (hover: hover) {
+  .bd-card:not(:hover):not(:focus-within):not(.selected) .bd-move {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The prompt: one input row with the repo chip on its left, one quiet line under it. */
+.bd-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.bd-prompt-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+}
+.bd-prompt-row:focus-within {
+  border-color: var(--accent);
+}
+.bd-prompt-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 4px;
+  font: inherit;
+  font-size: var(--fs-ui);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  resize: none;
+}
+.bd-prompt-input:focus-visible {
+  outline: none;
+}
+.bd-prompt-line {
+  margin: 0;
+  padding-left: 10px;
+}
+.bd-prompt-gear {
+  padding: 0 4px;
+  /* A tap target on a phone (WCAG 2.5.8, 24 px); the glyph stays centred. */
+  min-width: 24px;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.bd-prompt-gear:hover:not(:disabled),
+.bd-prompt-gear:focus-visible {
+  color: var(--text);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bd-prompt-needs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding-left: 10px;
+}
+.bd-chip {
+  position: relative;
+  flex: 0 0 auto;
+}
+.bd-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 14rem;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.bd-chip-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bd-chip-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.bd-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bd-chip-pop {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 4px);
+  left: 0;
+  width: min(22rem, 86vw);
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.bd-chip-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+}
+.bd-chip-search:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bd-chip-list {
+  max-height: 16rem;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.bd-chip-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.bd-chip-opt[data-active="true"] {
+  background: var(--surface);
+  outline: 1px solid var(--accent);
+}
+.bd-chip-opt[aria-selected="true"] .bd-chip-opt-name {
+  font-weight: 600;
+}
+.bd-chip-opt[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.bd-chip-empty {
+  margin: 6px 4px 2px;
+}
+.bd-chip-label {
+  color: var(--muted);
+  font-size: var(--fs-label);
+}
+.bd-chip-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 4px 8px;
+}
+.bd-chip-group {
+  margin: 8px 8px 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: var(--fs-label);
+}
+.bd-chip-group-line {
+  margin: 0 8px 4px;
+}
+.bd-chip-opt-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bd-chip-opt-name {
+  font-size: var(--fs-small);
+  font-weight: 500;
+  color: var(--text);
+}
+.bd-chip-opt-now {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.bd-chip-opt-kind {
+  white-space: nowrap;
+  margin-left: auto;
+}
+.bd-chip-foot {
+  margin: 6px 4px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-2);
+}
+@media (max-width: 640px) {
+  .bd-prompt-row {
+    flex-wrap: wrap;
+  }
+  .bd-prompt-input {
+    flex-basis: 100%;
+    order: 3;
+  }
+}
+
+/* An agent's question (BoardReviewDrawer AnswerQuestion): its options stacked, each with what happens. */
+.bd-answer {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.bd-answer-options {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bd-answer-options li {
+  display: grid;
+  grid-template-columns: minmax(160px, max-content) 1fr;
+  align-items: center;
+  gap: 4px 12px;
+}
+.bd-answer-options .btn {
+  justify-content: flex-start;
+  text-align: left;
+}
+.bd-answer-rec {
+  margin-inline-start: 8px;
+  opacity: 0.85;
+}
+.bd-answer-note {
+  display: grid;
+  gap: 6px;
+}
+.bd-answer-note textarea {
+  width: 100%;
+  font: inherit;
+}
+
+/* Closed cards: off the board, one click away. */
+.bd-closed {
+  margin-top: 10px;
+}
+.bd-closed > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.bd-closed-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.bd-closed-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.bd-closed-row:hover,
+.bd-closed-row:focus-visible {
+  background: var(--panel);
+  color: var(--text);
+}
+/* The acceptance receipt preview: a checklist beside the receipt, as the shortcut list's dialog. */
+.ar-dialog {
+  width: min(960px, 100%);
+  max-height: 84vh;
+  padding: 16px;
+  gap: 12px;
+}
+@media (min-width: 701px) {
+  .ar-dialog { height: 84vh; }
+}
+.ar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ar-head h2 { margin: 0; }
+.ar-body {
+  display: flex;
+  gap: 16px;
+  min-height: 0;
+  flex: 1;
+}
+.ar-fields {
+  flex: 0 0 240px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ar-fields p { margin: 0; }
+.ar-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+/* The global input rule styles text fields; a checkbox here is a plain checkbox, as in the log viewer. */
+.ar-field input[type="checkbox"] {
+  flex: 0 0 auto;
+  box-shadow: none;
+  border: 0;
+  appearance: auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+.ar-dialog:focus { outline: none; }
+.ar-preview {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  min-height: 320px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.ar-actions {
+  display: flex;
+  gap: 10px;
+}
+@media (max-width: 700px) {
+  .ar-body { flex-direction: column; overflow: auto; }
+  .ar-fields { flex-basis: auto; }
+  .ar-preview { flex: 0 0 auto; height: 60vh; min-height: 320px; }
+}
+
+/* The quiet facts row (docs/reading-comfort.md): plain text under the action, wrapping at any width. */
+.bd-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-chip);
+  overflow-wrap: anywhere;
+}
+.bd-fact {
+  min-width: 0;
+}
+
+/* Editing a card's words: the pencil, the editor and the reason beside a closed control. */
+.bd-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.bd-title-row > h2 {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.bd-edit-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.bd-edit-icon {
+  min-width: 28px;
+  min-height: 28px;
+  justify-content: center;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+}
+.bd-edit-icon:hover,
+.bd-edit-icon:focus-visible {
+  color: var(--text);
+  border-color: var(--line-2);
+}
+.bd-edit-btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.bd-edit-why {
+  margin: 4px 0 0;
+}
+.bd-asked-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+.bd-words {
+  display: grid;
+  gap: 8px;
+}
+.bd-words-field {
+  display: grid;
+  gap: 4px;
+}
+.bd-words-field input,
+.bd-words-field textarea {
+  width: 100%;
+  font: inherit;
+}
+.bd-words-note {
+  margin: 0;
+}
+.bd-words-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bd-card-edit {
+  margin-left: auto;
+}
+
+/* Under a running card: which step of its own plan the agent is on (PlanStepLine.tsx). */
+.bd-plan-step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 0;
+  color: var(--text-2);
+  min-width: 0;
+}
+/* Two lines at most: the step's words are the useful part, so they wrap rather than cut at once. */
+.bd-plan-text {
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.bd-plan-meter {
+  display: inline-flex;
+  gap: 3px;
+  flex: none;
+}
+.bd-plan-meter > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+}
+.bd-plan-meter > span[data-done] {
+  background: var(--done);
+  border-color: var(--done);
+}
+.bd-plan-meter > span[data-now] {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+/* "Waiting on: <card>": the card it needs, one press away. */
+.bd-waiting-on {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.bd-waiting-on-label {
+  color: var(--waiting);
+}
+.bd-waiting-on-card {
+  all: unset;
+  /* A tap target on a phone (WCAG 2.5.8, 24 px), still read as part of the line. */
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+  cursor: pointer;
+  color: var(--text);
+  text-decoration: underline;
+  text-decoration-color: var(--line-2);
+  text-underline-offset: 2px;
+}
+.bd-waiting-on-card:hover {
+  text-decoration-color: currentColor;
+}
+.bd-waiting-on-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* The agent's own choices (CHOICES.json), right under the next step. */
+.bd-choices {
+  margin: 12px 0;
+}
+.bd-choices h3 {
+  margin: 0 0 6px;
+}
+.bd-choice .bd-link {
+  margin-left: 8px;
+}
+
+/* Bring in GitHub issues: a short list under Quick add, one tick per issue. */
+.bd-issues {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line, rgba(127, 127, 127, 0.3));
+  border-radius: 8px;
+}
+.bd-issues-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bd-issues-list {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.bd-issues-list li {
+  padding: 3px 0;
+}
+
+/* "Stop for me" at the top of Ready and Needs signature: off lets cards pass on their own. */
+.bd-col-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.bd-col-stop input { margin: 0; cursor: inherit; }
+
+/* Three-way communication: the draft's read-back, shown while it waits for one confirming press. */
+.bd-readback {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding-left: 19px;
+}
+.bd-readback h4 {
+  margin: 6px 0 0;
+  font-weight: 600;
+}
+.bd-readback p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* What a running author has changed so far (LiveChanges). */
+.bd-live-changes { margin: 0.25rem 0 0.5rem; }
+.bd-live-changes > :last-child { max-height: 60vh; overflow: auto; }
+
+/* Line comments on a card's change (DiffLineComments, DiffCommentsTray): a quiet "+" on each line that
+   shows on hover or focus, the comment under its line, and one Send back with them all. */
+.diff-sign {
+  position: relative;
+}
+.diff-comment-btn {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  opacity: 0;
+}
+.diff-line:hover .diff-comment-btn,
+.diff-comment-btn:focus-visible {
+  opacity: 1;
+}
+/* "Comment on lines" pressed: every line's "+" shows as a quiet outline, for touch and keyboard. */
+.diff[data-commenting] .diff-comment-btn {
+  opacity: 1;
+  background: transparent;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.diff[data-commenting] .diff-line:hover .diff-comment-btn,
+.diff[data-commenting] .diff-comment-btn:focus-visible {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.diff-comment-toggle {
+  margin-left: auto;
+  margin-right: 8px;
+}
+.diff-comment-row td {
+  padding: 4px 8px 6px calc(8.4ch + 24px);
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.diff-comment {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-family: inherit;
+  white-space: pre-wrap;
+  color: var(--text);
+}
+.diff-comment-text {
+  flex: 1;
+}
+.diff-comment-box textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: var(--fs-small);
+}
+.diff-comment-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.diff-comment-hint {
+  margin: 4px 0;
+}
+.bd-diff-comments {
+  margin: 12px 0;
+}
+.bd-diff-comments h3 {
+  margin: 0 0 6px;
+}
+.bd-diff-comments .btn {
+  margin-top: 6px;
+}
+
+/* A note to a running agent (TellAgent). */
+.bd-tell { display: grid; gap: 0.35rem; margin: 0.25rem 0 0.5rem; }
+.bd-tell textarea { width: 100%; resize: vertical; }
+.bd-tell-actions { display: flex; gap: 0.5rem; }

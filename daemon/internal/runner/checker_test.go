@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -35,8 +36,34 @@ func checkerInputs(t *testing.T, extra []NamedFile) []NamedFile {
 		{Name: "deliverables/hooks/run.sh", ContentBase64: b64("echo hook\n")},
 		{Name: "deliverables/Claude.Local.md", ContentBase64: b64("local instructions\n")},
 		{Name: "deliverables/agents.override.md", ContentBase64: b64("override\n")},
+		// A prepared package's check: the server sends the criterion results schema with it.
+		{Name: "schemas/CriterionResultSubmission.json", ContentBase64: b64("{}\n")},
 	}
 	return append(in, extra...)
+}
+
+// TestUnrequestedCriterionResultsDoNotVoidTheCheck: a quick-add card's check has no prepared
+// criteria, so its brief never asks for criterion results. A checker that writes the file anyway
+// (Grok did, in its own shape) still gives a verdict that counts; the file is not sent.
+func TestUnrequestedCriterionResultsDoNotVoidTheCheck(t *testing.T) {
+	ws, _ := prepareCheckerFixture(t)
+	if err := os.Remove(filepath.Join(ws.Dir, "inputs", "schemas", "CriterionResultSubmission.json")); err != nil {
+		t.Fatal(err)
+	}
+	before, cwd := checkerBaseline(t, ws)
+	if err := os.WriteFile(filepath.Join(ws.Scratch, "verification.json"), []byte(`{"outcome":"pass","findings":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ws.Scratch, "criterion-results.json"), []byte(`{"results":[{"id":"AC-1","result":"pass"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := settleChecker(ws, before, cwd, time.Now())
+	if !res.Counts {
+		t.Fatalf("check did not count: %s", res.Error)
+	}
+	if res.Criterion != nil {
+		t.Fatalf("unrequested criterion results were sent: %s", res.Criterion)
+	}
 }
 
 func prepareCheckerFixture(t *testing.T) (*Workspace, string) {
@@ -58,7 +85,19 @@ func TestCheckerStagesInstructionsOutOfDiscovery(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "sk-test")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "oauth-test")
 	t.Setenv("OPENAI_API_KEY", "sk-openai-test")
+	// A fake Codex login, so a macOS Codex checker's disposable home copies this and never the
+	// real sign-in; the copy is removed when the test ends.
+	codexHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), []byte(`{"fake":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", codexHome)
 	ws, _ := prepareCheckerFixture(t)
+	t.Cleanup(func() {
+		if ws.IsolatedLoginHome != "" {
+			os.RemoveAll(ws.IsolatedLoginHome)
+		}
+	})
 	marker := os.Getenv("CHECKER_HOOK_MARKER")
 
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".claude", ".codex", ".agents", ".grok", ".opencode", ".mcp.json", "hooks"} {
@@ -139,7 +178,7 @@ func TestCheckerStagesInstructionsOutOfDiscovery(t *testing.T) {
 		}
 		switch rt {
 		case RuntimeClaude:
-			if !hasArgPair(cmd.Args, "--disallowedTools", "mcp__*,Agent") || !hasArgPair(cmd.Args, "--max-turns", checkerMaxTurns) {
+			if !hasArgPair(cmd.Args, "--disallowedTools", "mcp__*,Agent") || slices.Contains(cmd.Args, "--max-turns") {
 				t.Errorf("claude checker flags: %q", cmd.Args)
 			}
 			if !slices.Contains(cmd.Env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1") {
@@ -154,10 +193,13 @@ func TestCheckerStagesInstructionsOutOfDiscovery(t *testing.T) {
 				}
 			}
 		case RuntimeCodex:
-			for _, flag := range []string{"--ignore-user-config", "--ephemeral"} {
-				if !slices.Contains(cmd.Args, flag) {
-					t.Errorf("codex checker lacks %s: %q", flag, cmd.Args)
-				}
+			if !slices.Contains(cmd.Args, "--ignore-user-config") {
+				t.Errorf("codex checker lacks --ignore-user-config: %q", cmd.Args)
+			}
+			// A checker with its own disposable CODEX_HOME records its session there (the
+			// rollout names the model); any other checker stays --ephemeral.
+			if isolated := ws.IsolatedLoginHome != ""; isolated == slices.Contains(cmd.Args, "--ephemeral") {
+				t.Errorf("codex checker --ephemeral does not match its isolated home (%v): %q", isolated, cmd.Args)
 			}
 			if !hasArgPair(cmd.Args, "--disable", "multi_agent") {
 				t.Errorf("codex checker does not disable multi_agent: %q", cmd.Args)
@@ -195,16 +237,13 @@ func TestCheckerBlockedNoticeIsAPolicyEvent(t *testing.T) {
 	}
 }
 
-func TestCheckerMaxTurnsMatchesTheQualificationSpike(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "..", "spikes", "runtime-confinement", "launch_qualification.py"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytesContains(b, []byte(`"--max-turns", "8"`)) && !bytesContains(b, []byte(`["--max-turns", "8"]`)) {
-		t.Fatal("launch_qualification.py no longer records --max-turns 8")
-	}
-	if checkerMaxTurns != "8" {
-		t.Fatalf("checkerMaxTurns = %q", checkerMaxTurns)
+// Real card checks read 10 to 13 files before they write a verdict; a turn cap cut every one
+// off. The check's deadline bounds a checker instead.
+func TestClaudeCheckerHasNoTurnCap(t *testing.T) {
+	ws, _ := prepareCheckerFixture(t)
+	args := ClaudeArgs(ws, "", &SandboxPolicy{EnabledTools: []string{"read", "write", "search"}}, SandboxPaths{Workspace: ws.Dir})
+	if slices.Contains(args, "--max-turns") {
+		t.Fatalf("checker still capped: %q", args)
 	}
 }
 
@@ -363,6 +402,13 @@ func TestSeatbeltProfileDeniesWritesExceptScratch(t *testing.T) {
 	}
 	if !strings.Contains(profile, "(deny network-outbound\n    (remote unix-socket))") {
 		t.Fatal("profile still allows outbound Unix sockets")
+	}
+	if !strings.Contains(profile, `(allow network-outbound
+    (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))`) {
+		t.Fatal("profile blocks mDNSResponder, so the checker cannot resolve its provider's host name")
+	}
+	if strings.Count(profile, "(allow network-outbound") != 1 {
+		t.Fatal("profile allows a Unix socket other than mDNSResponder")
 	}
 	if strings.Contains(profile, "mach-lookup") {
 		t.Fatal("profile denies mach-lookup; that was not shown to be safe")
@@ -710,12 +756,158 @@ func TestAbsentLoginDirectoryIsPartOfTheHash(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	if _, err := hashProtected(dir); err == nil {
-		t.Fatal("a settings file over the output cap was hashed")
+	noQuietPeriod(t)
+	big, err := hashProtected(dir)
+	if ok := identityWorks(t, settings); !ok {
+		if err == nil {
+			t.Fatal("a settings file over the output cap was hashed without an identity record")
+		}
+		return
+	}
+	if err != nil || big == changed {
+		t.Fatalf("a settings file over the output cap: %q, %v; want a new digest by identity", big, err)
 	}
 }
 
-func TestProtectedLoginHashRejectsOverBudgetTrees(t *testing.T) {
+// noQuietPeriod lets a test hash large files it has just written.
+func noQuietPeriod(t *testing.T) {
+	t.Helper()
+	saved := identityQuietPeriod
+	identityQuietPeriod = 0
+	t.Cleanup(func() { identityQuietPeriod = saved })
+}
+
+// identityWorks says whether large files at path can be named by identity on this machine.
+func identityWorks(t *testing.T, path string) bool {
+	t.Helper()
+	_, _, ok := fileIdentity(mustLstat(t, path))
+	return ok && ownChangeTime(path)
+}
+
+func mustLstat(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	st, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// Codex keeps its own CLI binary under ~/.codex/plugins (CodexCLI.app), far over any content
+// budget. The login hash must still work there, and still see a change to that binary.
+func TestProtectedLoginHashNamesLargeFilesByIdentity(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "plugins", ".plugin-appserver", "codex-cli", "CodexCLI.app", "Contents", "MacOS")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe := filepath.Join(bin, "codex")
+	if err := os.WriteFile(exe, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(exe, MaxOutputTotal+1); err != nil {
+		t.Fatal(err)
+	}
+	if ok := identityWorks(t, exe); !ok {
+		t.Skip("no change-time record on this platform; large files still fail closed")
+	}
+	noQuietPeriod(t)
+	first, err := hashProtected(root)
+	if err != nil {
+		t.Fatalf("a login directory holding a large app binary could not be hashed: %v", err)
+	}
+	again, err := hashProtected(root)
+	if err != nil || again != first {
+		t.Fatalf("an unchanged tree hashed differently: %q vs %q (%v)", first, again, err)
+	}
+	// Same size, contents rewritten, modification time put back: the change time still moves.
+	before := mustLstat(t, exe)
+	time.Sleep(20 * time.Millisecond)
+	f, err := os.OpenFile(exe, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt([]byte("tampered"), 0); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := os.Chtimes(exe, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	tampered, err := hashProtected(root)
+	if err != nil || tampered == first {
+		t.Fatalf("rewriting a large protected file did not change the hash: %q, %v", tampered, err)
+	}
+}
+
+// A rewrite inside the same timestamp tick as the last change would keep the change time, so a
+// large file changed within the quiet period is refused rather than trusted by identity. This
+// covers coarse-timestamp filesystems, where the baseline and a rewrite can share one tick.
+func TestProtectedLoginHashRefusesARecentlyChangedLargeFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "plugins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	big := filepath.Join(root, "plugins", "bin")
+	if err := os.WriteFile(big, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, MaxOutputFile+1); err != nil {
+		t.Fatal(err)
+	}
+	if ok := identityWorks(t, big); !ok {
+		t.Skip("no change-time record on this platform")
+	}
+	if digest, err := hashProtected(root); err == nil || !strings.Contains(err.Error(), "changed") || digest != "" {
+		t.Fatalf("a large file changed just now was trusted by identity: %q, %v", digest, err)
+	}
+}
+
+// Symlinks are bounded by the entry limit, not the content budget: a plugin tree whose large
+// files used up the budget, with a link sorted after them, still hashes, and the link counts.
+func TestProtectedLoginHashKeepsLinksPastTheContentBudget(t *testing.T) {
+	root := t.TempDir()
+	plugins := filepath.Join(root, "plugins")
+	if err := os.Mkdir(plugins, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range MaxOutputTotal/MaxOutputFile + 1 {
+		f := filepath.Join(plugins, fmt.Sprintf("a%d", i))
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(f, MaxOutputFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok := identityWorks(t, plugins); !ok {
+		t.Skip("no change-time record on this platform")
+	}
+	noQuietPeriod(t)
+	link := filepath.Join(plugins, "zz-link")
+	if err := os.Symlink("a0", link); err != nil {
+		t.Fatal(err)
+	}
+	first, err := hashProtected(root)
+	if err != nil {
+		t.Fatalf("a link after the content budget was spent failed the hash: %v", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a1", link); err != nil {
+		t.Fatal(err)
+	}
+	if second, err := hashProtected(root); err != nil || second == first {
+		t.Fatalf("retargeting the link did not change the hash: %q, %v", second, err)
+	}
+}
+
+func TestProtectedLoginHashOverBudgetTrees(t *testing.T) {
+	saved := protectedMaxEntries
+	protectedMaxEntries = 2000
+	t.Cleanup(func() { protectedMaxEntries = saved })
+	noQuietPeriod(t)
 	for _, tc := range []struct {
 		name string
 		want string
@@ -754,13 +946,21 @@ func TestProtectedLoginHashRejectsOverBudgetTrees(t *testing.T) {
 				}
 				createFile("skills", "one-more-byte", 1)
 			case "entries":
-				for i := range checkerMaxEntries()/2 + 1 {
+				for i := range protectedMaxEntries/2 + 1 {
 					name := fmt.Sprint(i)
 					createFile("plugins", name, 0)
 					createFile("skills", name, 0)
 				}
 			}
 			digest, err := hashProtected(root)
+			// Over the byte limits, files are named by identity where the platform records a change
+			// time; only the entry limit, or a platform without that record, still fails.
+			if ok := identityWorks(t, root); ok && tc.name != "entries" {
+				if err != nil || digest == "" {
+					t.Fatalf("hashProtected returned %q, %v; want a digest by identity", digest, err)
+				}
+				return
+			}
 			if err == nil || !strings.Contains(err.Error(), tc.want) || digest != "" {
 				t.Fatalf("hashProtected returned %q, %v; want no digest and an error mentioning %q", digest, err, tc.want)
 			}
@@ -872,4 +1072,69 @@ func assertPolicy(t *testing.T, res checkerResult, text string) {
 		}
 	}
 	t.Fatalf("no policy event containing %q in %+v", text, res.Events)
+}
+
+// Claude Code's Bash tool makes a folder under CLAUDE_CODE_TMPDIR (else /tmp/claude-<uid>), not
+// TMPDIR. A checker must point both at its own per-run folder, or Seatbelt refuses every command.
+func TestCheckerTmpEnvPointsClaudeCodeAtTheRunFolder(t *testing.T) {
+	cmd := exec.Command("true")
+	cmd.Env = []string{"PATH=/usr/bin", "TMPDIR=/elsewhere", "CLAUDE_CODE_TMPDIR=/elsewhere", "SSH_AUTH_SOCK=/tmp/agent"}
+	setCheckerTmpEnv(cmd, "/private/var/tmp/run")
+	want := map[string]bool{"TMPDIR=/private/var/tmp/run": false, "CLAUDE_CODE_TMPDIR=/private/var/tmp/run": false}
+	for _, kv := range cmd.Env {
+		if strings.HasPrefix(kv, "SSH_AUTH_SOCK=") || kv == "TMPDIR=/elsewhere" || kv == "CLAUDE_CODE_TMPDIR=/elsewhere" {
+			t.Fatalf("kept %s", kv)
+		}
+		if _, ok := want[kv]; ok {
+			want[kv] = true
+		}
+	}
+	for kv, seen := range want {
+		if !seen {
+			t.Fatalf("missing %s in %v", kv, cmd.Env)
+		}
+	}
+}
+
+func TestSeatbeltAtomicWritesAllowOnlyTheToolTempSibling(t *testing.T) {
+	rules, err := seatbeltAtomicWrites([]string{"/private/var/tmp/w/scratch/verification.json"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `(regex #"^/private/var/tmp/w/scratch/verification\.json\.tmp\.[0-9]+\.[0-9a-f]+$")`
+	if !strings.Contains(rules, want) {
+		t.Fatalf("rules %s", rules)
+	}
+	if _, err := seatbeltAtomicWrites([]string{`/tmp/q"uote`}); err == nil {
+		t.Fatal("a quoted path was accepted")
+	}
+}
+
+// Seatbelt cannot nest, so Claude Code's own command sandbox cannot start inside the macOS
+// checker profile; the macOS Claude checker gets no Bash tool at all.
+func TestClaudeCheckerUnderOuterSeatbeltHasNoBash(t *testing.T) {
+	old := checkerOuterSeatbelt
+	t.Cleanup(func() { checkerOuterSeatbelt = old })
+	if got := withoutBash("Read,Bash,Write,Bash(python3:*),Grep"); got != "Read,Write,Grep" {
+		t.Fatalf("withoutBash = %q", got)
+	}
+	ws, _ := prepareCheckerFixture(t)
+	p := &SandboxPolicy{EnabledTools: []string{"command", "read", "write", "search"}}
+	for _, outer := range []bool{true, false} {
+		checkerOuterSeatbelt = outer
+		args := ClaudeArgs(ws, "", p, SandboxPaths{Workspace: ws.Dir})
+		joined := strings.Join(args, "\n")
+		hasBash := false
+		for i, a := range args {
+			if (a == "--tools" || a == "--allowedTools") && i+1 < len(args) && strings.Contains(args[i+1], "Bash") {
+				hasBash = true
+			}
+		}
+		if outer && hasBash {
+			t.Fatalf("outer Seatbelt checker still offers Bash: %s", joined)
+		}
+		if !outer && !hasBash {
+			t.Fatalf("checker without the outer profile lost Bash: %s", joined)
+		}
+	}
 }

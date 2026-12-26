@@ -1,17 +1,17 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../test/server.js";
 import { renderPage } from "../test/render.js";
 import { DIGEST, view } from "../test/fixtures.js";
-import { CaptureBox, CAPTURE_LIMIT } from "./CaptureBox.js";
+import { CAPTURE_LIMIT, CAPTURE_LIMITS } from "../lib/attachments.js";
 import { DecisionBar } from "./DecisionBar.js";
 import { Inbox } from "../pages/Inbox.js";
 import { RecentCaptures } from "./Captures.js";
 import { RunCard, canRequeue, canStop, runStatusText } from "./RunLog.js";
 import { independenceText } from "../lib/format.js";
-import type { Run } from "../api/types.js";
+import type { Run, WorkspaceProject } from "../api/types.js";
 import type { Passkeys } from "../lib/decide.js";
 
 /** What the server says this person may sign on WP-0001: the listed decisions allowed, the rest refused. */
@@ -23,66 +23,11 @@ function offer(allowed: string[], refusal = { reason: "The package is not in a s
 }
 
 describe("capture", () => {
-  it("sends the text as a web capture", async () => {
-    let body: unknown;
-    server.use(
-      http.post("*/captures", async ({ request }) => {
-        body = await request.json();
-        return HttpResponse.json(
-          { schema_version: "0.1.0", id: "C-1", text: "x", source: "web", created_at: "2026-10-22T10:00:00Z", disposition: "pending" },
-          { status: 201 },
-        );
-      }),
-    );
-    await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox", { name: "What needs doing?" }), "Review the relief valve sizing calculation");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(body).toEqual({ text: "Review the relief valve sizing calculation", source: "web", lane: "internal" }));
-    await waitFor(() => expect((screen.getByRole("textbox", { name: "What needs doing?" }) as HTMLTextAreaElement).value).toBe(""));
-  });
-
-  it("sends an attached file as an attachment fence and shows its name, never the base64", async () => {
-    let body: { text?: string } = {};
-    server.use(
-      http.post("*/captures", async ({ request }) => {
-        body = (await request.json()) as { text: string };
-        return HttpResponse.json(
-          { schema_version: "0.1.0", id: "C-2", text: "x", source: "web", created_at: "2026-10-22T10:00:00Z" },
-          { status: 201 },
-        );
-      }),
-    );
-    const { container } = await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox", { name: "What needs doing?" }), "Draft a scope of work from these field notes");
-    const file = new File(["P-101"], "field-notes.txt", { type: "text/plain" });
-    const input = container.querySelector("#capture-file") as HTMLInputElement;
-    await user.upload(input, file);
-    expect(await screen.findByText("field-notes.txt")).toBeTruthy();
-    expect(container.textContent).not.toContain("UC0xMDE=");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() =>
-      expect(body.text).toBe('Draft a scope of work from these field notes\n\n```attachment name="field-notes.txt" encoding="base64"\nUC0xMDE=\n```'),
-    );
-  });
-
-  it("refuses a capture over the contract limit before sending", async () => {
-    let called = false;
-    server.use(
-      http.post("*/captures", () => {
-        called = true;
-        return HttpResponse.json({}, { status: 201 });
-      }),
-    );
-    await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    const box = screen.getByRole("textbox", { name: "What needs doing?" });
-    await user.click(box);
-    await user.paste("y".repeat(CAPTURE_LIMIT + 1));
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("Too long"));
-    expect(called).toBe(false);
+  it("reads its limits from the generated capture contract the API also enforces", async () => {
+    const limits = (await import("../../../../spec/generated/json-schema/CaptureLimits.json")).default.properties;
+    expect(CAPTURE_LIMIT).toBe(limits.visible_text.const);
+    expect(CAPTURE_LIMITS.attachments).toBe(limits.attachments.const);
+    expect(CAPTURE_LIMITS.attachmentBytes).toBe(limits.attachment_bytes.const);
   });
 });
 
@@ -258,13 +203,13 @@ describe("decision flow", () => {
     expect(decided).toBe(false);
   });
 
-  it("asks why before signing a rejection", async () => {
+  it("offers a note before signing a rejection, but never requires one", async () => {
     const signed: unknown[] = [];
     offer(["release", "reject"]);
     await renderPage(<DecisionBar view={view({}, { status: "draft", revision: 0 })} passkeys={passkeys(signed)} />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Reject" }));
-    expect(screen.getByRole("textbox", { name: "Why reject this package" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Sign: Reject" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Close card" }));
+    expect(screen.getByRole("textbox", { name: "Why close this card?" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Sign: Close card" }) as HTMLButtonElement).disabled).toBe(false);
     expect(signed).toEqual([]);
   });
 
@@ -324,13 +269,24 @@ describe("decision flow", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Return with direction" }));
     const sign = screen.getByRole("button", { name: "Sign: Return with direction" });
-    expect((sign as HTMLButtonElement).disabled).toBe(true);
+    expect((sign as HTMLButtonElement).disabled).toBe(false);
     expect(signed).toEqual([]);
-    await user.type(screen.getByLabelText("Direction for the next revision"), "Use the 100 ft setback.");
+    await user.type(screen.getByLabelText("What should change in the next revision?"), "Use the 100 ft setback.");
     await user.click(sign);
     await waitFor(() =>
       expect(decided).toMatchObject({ kind: "return", package_revision: 0, reason: "Use the 100 ft setback." }),
     );
+  });
+
+  it("shows the bound revision and digest as a signing readout above the decision buttons", async () => {
+    offer(["accept"]);
+    await renderPage(<DecisionBar view={view({}, { status: "in-verification", revision: 3 })} passkeys={passkeys([])} />);
+    const readout = await screen.findByRole("region", { name: "Signing readout" });
+    expect(within(readout).getByText("version 4 (revision 3)")).toBeTruthy();
+    expect(within(readout).getByText("Version")).toBeTruthy();
+    const button = await screen.findByRole("button", { name: "Accept" });
+    // The readout comes before the buttons in the document, so it is read before the person signs.
+    expect(readout.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("never disappears: with nothing open to the viewer it says why, what is missing and what would change it", async () => {
@@ -421,14 +377,42 @@ describe("inbox", () => {
     await screen.findByText("Accept WP-1");
     const mine = screen.getByRole("list", { name: "2 waiting on you" });
     expect([...mine.querySelectorAll(".office-title")].map((n) => n.textContent)).toEqual(["Lost WP-9", "Accept WP-1"]);
-    expect(mine.textContent).toContain("Outcome unknown");
+    expect(mine.textContent).toContain("Not sure the run stopped");
     expect(screen.getByText(/Signing binds revision 1 of WP-1/)).toBeTruthy();
-    expect(screen.getByText("You may accept, return.")).toBeTruthy();
+    // The choices live in the drawer, not as a sentence on the row.
+    expect(screen.queryByText(/You may/)).toBeNull();
     expect(screen.getByRole("link", { name: "Open the runs" }).getAttribute("href")).toBe("/packages/WP-9#runs");
     // Work only someone else may sign is listed apart, with who and why, and not counted as yours.
     expect(mine.textContent).not.toContain("Material WP-7");
     expect(screen.getByText(/Waiting on someone else/)).toBeTruthy();
     expect(screen.getByText(/Waiting on someone who is an approver/)).toBeTruthy();
+  });
+
+  it("draws a risk band at each item's left edge by rank, and a short digest only where an item has one", async () => {
+    window.localStorage.setItem("cr.lastSeenSeq:ben", "12");
+    server.use(
+      http.get("*/inbox", () =>
+        HttpResponse.json({
+          items: [
+            attention({ kind: "scram", package_id: undefined, scram_id: "S-1", title: "SCRAM: test", risk: { rank: 0, label: "Security hold" }, href: { to: "/policies", hash: "command-scram.restart" } }),
+            attention({ subject_digest: { algorithm: "sha256", value: "ab12cd34ef56aabbcc" }, binds: "Signing binds revision 1.", decisions: ["accept"] }),
+          ],
+          waiting_on_others: [],
+          digest: { head: 12, lines: [] },
+        }),
+      ),
+    );
+    await renderPage(<Inbox />);
+    await screen.findByText("Accept WP-1");
+    const rows = screen.getByRole("list", { name: "2 waiting on you" }).querySelectorAll(":scope > li");
+    expect(rows[0]!.querySelector(".risk-band")!.getAttribute("data-level")).toBe("4");
+    expect(rows[0]!.querySelector(".risk-band")!.getAttribute("data-tone")).toBe("trip");
+    expect(rows[1]!.querySelector(".risk-band")!.getAttribute("data-level")).toBe("1");
+    expect(rows[0]!.querySelector(".risk-band svg")!.getAttribute("data-glyph")).toBe("cross");
+    expect(rows[1]!.querySelector(".risk-band svg")!.getAttribute("data-glyph")).toBe("bang");
+    // A scram item has no digest; the decision has a short one.
+    expect(rows[0]!.querySelector(".inbox-more")?.textContent ?? "").not.toContain("sha256:");
+    expect(rows[1]!.querySelector(".inbox-more")!.textContent).toContain("sha256:ab12cd34ef56");
   });
 
   it("shows the digest lines in words and marks them seen, on this person's own cursor", async () => {
@@ -445,7 +429,7 @@ describe("inbox", () => {
             { topic: "changes", text: "2 packages changed: 2 drafted.", count: 2 },
             { topic: "signatures", text: "No decisions were signed.", count: 0 },
             { topic: "lateness", text: "Nothing has waited on you more than a day.", count: 0 },
-            { topic: "disputes", text: "No disputes are open.", count: 0 },
+            { topic: "disputes", text: "No checks that disagreed are open.", count: 0 },
             { topic: "gates", text: "No gate criteria are open.", count: 0 },
             { topic: "spend", text: "No spend recorded.", count: 0 },
           ] },
@@ -455,7 +439,8 @@ describe("inbox", () => {
     try {
       await renderPage(<Inbox />);
       expect(await screen.findByText("2 packages changed: 2 drafted.")).toBeTruthy();
-      expect(screen.getByText("Nothing waits on you. Decisions and held work arrive here as they need you.")).toBeTruthy();
+      expect(screen.getByText("Nothing waits on you.")).toBeTruthy();
+      expect(screen.getByText(/Decisions and held work arrive here as they need you/)).toBeTruthy();
       await waitFor(() => expect(asked).toContain("?since=10"));
       await userEvent.setup().click(screen.getByRole("button", { name: "Mark as seen" }));
       await waitFor(() => expect(window.localStorage.getItem("cr.lastSeenSeq:dora")).toBe("15"));
@@ -490,6 +475,24 @@ describe("runs that need the owner", () => {
     await renderPage(<RunCard packageId="WP-9" run={run} />);
     expect(canRequeue(run)).toBe(false);
     expect(screen.queryByRole("button",{name:"Requeue this run"})).toBeNull();
+  });
+
+  it("opens the full log: plain summary first, every line numbered, and a filter for problem lines", async () => {
+    HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+    server.use(http.get("*/packages/WP-9/runs/R-lost/log", () => HttpResponse.json({ lines: ["starting", "error: could not read the file", "done"] })));
+    await renderPage(<RunCard packageId="WP-9" run={lostRun} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Open full log" }));
+    const dlg = screen.getByRole("dialog", { name: /Author log, round 1/ });
+    expect(within(dlg).getByText("Runner lost: no heartbeat from the daemon.")).toBeTruthy();
+    const log = within(dlg).getByRole("log");
+    await waitFor(() => expect(log.querySelectorAll("li").length).toBe(3));
+    await user.click(within(dlg).getByLabelText(/Only problem lines \(1\)/));
+    expect([...log.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["error: could not read the file"]);
+    expect(log.querySelector("li")!.getAttribute("value")).toBe("2");
+    await user.click(within(dlg).getByRole("button", { name: "Close full log" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows a lost run plainly and lets the owner requeue it once", async () => {
@@ -598,7 +601,7 @@ describe("pre-check independence", () => {
     await renderPage(<RunCard packageId="WP-7" run={held} passkeys={passkeys} />);
     expect(screen.getByText(held.waiting_reason as string)).toBeTruthy();
     const button = screen.getByRole("button", { name: "Sign with passkey and proceed" });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect((button as HTMLButtonElement).disabled).toBe(false);
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Why may this pre-check run on the author's runtime?"), "No Codex yet");
     await user.click(button);
@@ -660,7 +663,7 @@ describe("runtime readiness in the office", () => {
       ),
     );
     await renderPage(<Inbox />);
-    expect(await screen.findByText("codex is not ready and is not offered for work.")).toBeTruthy();
+    expect(await screen.findByText("Codex can't take work right now.")).toBeTruthy();
     expect(screen.getByText(/not signed in/)).toBeTruthy();
     expect(screen.queryByText(/claude is not ready/)).toBeNull();
   });
@@ -693,23 +696,6 @@ describe("stranded intake", () => {
     expect(await screen.findByText(/Intake failed: model unavailable/)).toBeTruthy();
     await userEvent.setup().click(screen.getByRole("button", { name: "Retry intake" }));
     await waitFor(() => expect(requeued).toBe("R-9"));
-  });
-});
-
-describe("data lanes", () => {
-  it("sends the chosen lane and says a sensitive lane stays on this computer", async () => {
-    let body: unknown;
-    server.use(http.post("*/captures", async ({ request }) => {
-      body = await request.json();
-      return HttpResponse.json({ schema_version: "0.1.0", id: "C-9", text: "x", source: "web", created_at: "2026-10-22T10:00:00Z", disposition: "pending" }, { status: 201 });
-    }));
-    await renderPage(<CaptureBox />);
-    const user = userEvent.setup();
-    await user.selectOptions(screen.getByLabelText("Data lane"), "proprietary");
-    expect(screen.getByText(/Stays on this computer until a provider is approved/)).toBeTruthy();
-    await user.type(screen.getByRole("textbox"), "Client drawings");
-    await user.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(body).toMatchObject({ text: "Client drawings", lane: "proprietary" }));
   });
 });
 

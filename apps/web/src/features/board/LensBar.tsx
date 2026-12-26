@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { usePopover } from "../../lib/popover.js";
 import { type ColorBy, DEFAULT_LENS, type Density, type GroupBy, type Lens, lensesEqual } from "../../lib/lenses.js";
 import type { SavedView } from "./savedViews.js";
 import type { BoardCard, Confidence } from "./useBoardData.js";
@@ -18,6 +19,8 @@ export type LensBarProps = {
  * density switch, and per-user saved views. Uses real buttons and selects.
  */
 export function LensBar({ lens, cards, countsStatus = "current", views, onChange, onSaveView, onDeleteView }: LensBarProps) {
+  const viewOptions = useRef<HTMLDetailsElement>(null);
+  usePopover(viewOptions);
   const [saving, setSaving] = useState(false);
   const [viewName, setViewName] = useState("");
   const [selectedName, setSelectedName] = useState("");
@@ -27,6 +30,8 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
     code: cards.filter((c) => c.kinds.includes("code")).length,
     doc: cards.filter((c) => c.kinds.includes("doc")).length,
   };
+  // A card of both kinds is counted under Code and under Documents, so those two can add up to more than All.
+  const both = cards.filter((c) => c.kinds.includes("code") && c.kinds.includes("doc")).length;
 
   // Prefer the explicitly selected view while its lens still matches; otherwise match any view with the same lens.
   const matchedView =
@@ -86,6 +91,11 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
           </button>
         ))}
       </div>
+      {both > 0 && countsStatus !== "unknown" && (
+        <span className="bd-lens-stale muted">
+          {both === 1 ? "1 card is both code and documents, so it counts in each." : `${both} cards are both code and documents, so they count in each.`}
+        </span>
+      )}
       {countsStatus === "last-known" && <span className="bd-lens-stale muted">Last known counts</span>}
 
       <button
@@ -97,7 +107,7 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
         Mine
       </button>
 
-      <details className="bd-view-settings">
+      <details className="bd-view-settings" ref={viewOptions}>
         <summary className="btn small">
           View options
           {(matchedView || customizedLayout) && (
@@ -131,6 +141,7 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
               <option value="kind">Kind</option>
               <option value="person">Person</option>
               <option value="project">Project</option>
+              <option value="agent">Agent (council)</option>
             </select>
           </label>
 
@@ -209,6 +220,8 @@ export function LensBar({ lens, cards, countsStatus = "current", views, onChange
                   onChange={(e) => setViewName(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") {
+                      // First Esc drops the name being typed; the next closes View options.
+                      e.preventDefault();
                       setSaving(false);
                       setViewName("");
                     }

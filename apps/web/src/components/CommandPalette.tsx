@@ -3,6 +3,7 @@ import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ACCEPT_COMMANDS, ACCEPT_WAITS_FOR_VERIFICATION, acceptVerified, blockUnverifiedAccept, needsIndependentCheck } from "../lib/board.js";
 import { api } from "../api/client.js";
+import type { AttentionItem } from "../api/types.js";
 import { type Command, buildCommands, filterCommands } from "../places/commands.js";
 import { PLACES } from "../places/places.js";
 
@@ -13,7 +14,7 @@ const PACKAGE_PATH = /^\/packages\/([^/]+)$/;
  * reaches every place, package and command available to the viewer. A command they may not take is
  * listed, marked, and explained instead of hidden.
  */
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CommandPalette({ open, next, onClose }: { open: boolean; next?: AttentionItem | undefined; onClose: () => void }) {
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const packageId = PACKAGE_PATH.exec(path)?.[1];
@@ -48,12 +49,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     () =>
       buildCommands({
         places: PLACES,
+        ...(next ? { next } : {}),
         ...(packages.data ? { packages: packages.data } : {}),
         ...(packageId !== undefined ? { packageId: decodeURIComponent(packageId) } : {}),
         ...(packageActions ? { packageActions } : {}),
         ...(admin.data ? { adminActions: admin.data.actions } : {}),
       }),
-    [packages.data, packageId, packageActions, admin.data],
+    [packages.data, packageId, packageActions, admin.data, next],
   );
   const shown = useMemo(() => filterCommands(commands, query), [commands, query]);
   const current: Command | undefined = shown[Math.min(active, shown.length - 1)];
@@ -132,8 +134,8 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={current ? optionId(listId, current.id) : undefined}
-          aria-label="Search places, packages and commands"
-          placeholder="Search places, packages and commands"
+          aria-label="Search places, cards and commands"
+          placeholder="Search places, cards and commands"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />

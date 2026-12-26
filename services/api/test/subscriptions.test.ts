@@ -55,14 +55,14 @@ describe("subscription probes", () => {
         token: secret,
         probes: [
           claude,
-          { ...claude, id: "agy", display_name: "Antigravity" },
+          { ...claude, id: "opencode", display_name: "OpenCode" },
           { ...claude, id: "codex", display_name: "Codex", vendor_family: "OpenAI", auth: "unknown", auth_note: "This CLI has no auth-status command.", token: secret, observed_version: secret },
           { id: "fake", display_name: "fake", installed: true, auth: "signed-in", roles: [] },
         ],
         checkers: [
           { id: "claude-sonnet-4-5", harness: "claude", vendor_family: "Anthropic", deciding: true, local: false, hosts: ["api.anthropic.com"] },
           { id: "gpt-5-codex", harness: "codex", vendor_family: "OpenAI", deciding: true, local: false, hosts: ["api.openai.com"], api_key: secret },
-          { id: "local-ollama", harness: "codex", vendor_family: "local", deciding: true, local: true, hosts: ["127.0.0.1"] },
+          { id: "local-omlx", harness: "codex", vendor_family: "local", deciding: true, local: true, hosts: ["127.0.0.1"] },
         ],
       },
     });
@@ -73,11 +73,11 @@ describe("subscription probes", () => {
     expect(body.probes.map((p: { id: string }) => p.id)).toEqual(["claude"]);
     expect(body.probes[0].auth).toBe("signed-in");
     expect(body.probes[0].path).toBe("/opt/claude");
-    expect(body.checkers.map((c: { id: string }) => c.id)).toEqual(["claude-sonnet-4-5", "local-ollama"]);
-    expect(body.checkers.find((c: { id: string }) => c.id === "local-ollama").local).toBe(true);
+    expect(body.checkers.map((c: { id: string }) => c.id)).toEqual(["claude-sonnet-4-5", "local-omlx"]);
+    expect(body.checkers.find((c: { id: string }) => c.id === "local-omlx").local).toBe(true);
     const raw = JSON.stringify(body);
     expect(raw).not.toContain(secret);
-    expect(raw).not.toContain("agy");
+    expect(raw).not.toContain("opencode");
     expect(raw).not.toContain("api_key");
     expect(raw).not.toContain("token");
   });

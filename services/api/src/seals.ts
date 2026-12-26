@@ -5,6 +5,7 @@ import { type Db, type Tx, readTx } from "./db/index.js";
 import { type Actor, type EventRecord, appendEvent, eventDigest, verifyChain } from "./events.js";
 import { digest } from "./kernel.js";
 import { Refusal } from "./refusal.js";
+import { parseSkBlob, verifySkSignature } from "./sshsig.js";
 import { recordObject } from "./workbench.js";
 
 /**
@@ -97,6 +98,30 @@ export interface SealEvidence {
   origins: string[];
 }
 
+/**
+ * The origin a seal was signed at, when it belongs to the relying party. A later check accepts it
+ * as well as today's origins: the origin was checked when the seal was made, and the signed
+ * authenticator data still binds the seal to the RP ID. Without this, moving the app to another
+ * port or address would turn every earlier seal into a failed signature.
+ */
+export function sealedOrigin(clientDataJson: unknown, rpId: string): string | null {
+  if (typeof clientDataJson !== "string") return null;
+  try {
+    const origin = (JSON.parse(Buffer.from(clientDataJson, "base64url").toString("utf8")) as { origin?: unknown }).origin;
+    if (typeof origin !== "string") return null;
+    const u = new URL(origin);
+    if (u.origin !== origin) return null;
+    const host = u.hostname.toLowerCase();
+    const rp = rpId.toLowerCase();
+    if (host !== rp && !host.endsWith(`.${rp}`)) return null;
+    // A secure context, as WebAuthn itself requires: https, or plain http on this machine only.
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && host === "localhost")) return null;
+    return origin;
+  } catch {
+    return null;
+  }
+}
+
 /** Checks a seal's subject and signature from the seal and its evidence alone. */
 export async function checkSealSignature(seal: Json, ev: SealEvidence): Promise<"valid" | "subject-mismatch" | "signature-invalid"> {
   const p = seal?.payload;
@@ -105,6 +130,21 @@ export async function checkSealSignature(seal: Json, ev: SealEvidence): Promise<
   if (!p || typeof hd !== "string" || typeof sd !== "string" || !seal?.assertion) return "signature-invalid";
   const request: SealRequest = { head_seq: p.head_seq, head_digest: hd, purpose: p.purpose, sealed_at: p.sealed_at };
   if (sealSubject(p.signer_id, p.org_id, request) !== sd) return "subject-mismatch";
+  // A seal signed with a security key from the terminal (`controlrod sign`): the SSHSIG must cover
+  // this seal's challenge, with the key's touch and PIN, from the retained public key.
+  if (typeof seal.assertion.credential_id === "string" && seal.assertion.credential_id.startsWith("ssh:")) {
+    const key = parseSkBlob(Buffer.from(ev.public_key, "base64url"));
+    const challenge = sealChallenge(sd, seal.nonce);
+    let named = "";
+    try {
+      named = String(JSON.parse(Buffer.from(String(seal.assertion.client_data_json), "base64url").toString("utf8"))?.challenge ?? "");
+    } catch {
+      return "signature-invalid";
+    }
+    if (!key || named !== challenge) return "signature-invalid";
+    const armored = Buffer.from(String(seal.assertion.signature), "base64url").toString("utf8");
+    return verifySkSignature(armored, Buffer.from(challenge, "utf8"), key).ok ? "valid" : "signature-invalid";
+  }
   try {
     const r = await verifyAuthenticationResponse({
       response: {
@@ -112,7 +152,7 @@ export async function checkSealSignature(seal: Json, ev: SealEvidence): Promise<
         response: { authenticatorData: seal.assertion.authenticator_data, clientDataJSON: seal.assertion.client_data_json, signature: seal.assertion.signature },
       },
       expectedChallenge: sealChallenge(sd, seal.nonce),
-      expectedOrigin: ev.origins,
+      expectedOrigin: [...new Set([...ev.origins, ...[sealedOrigin(seal.assertion.client_data_json, ev.rp_id)].filter((o): o is string => o !== null)])],
       expectedRPID: ev.rp_id,
       requireUserVerification: true,
       // A later check of an earlier signature: the counter was checked when it was made.

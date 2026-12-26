@@ -1,0 +1,35 @@
+$ python3 unimported.py   # run from the repo root; script text is at the end of this file
+modules in services/api/src with no non-test importer (path, lines, importing test files)
+services/api/src/anchors.ts lines=363 test_importers=1
+services/api/src/decision-kinds.ts lines=50 test_importers=1
+services/api/src/evidence.ts lines=186 test_importers=1
+services/api/src/server.ts lines=183 test_importers=0
+services/api/src/verify-bundle.ts lines=225 test_importers=3
+
+--- unimported.py ---
+import re, subprocess, os
+# services/api/src modules that no other non-test file under services/api/src, scripts/ or apps/ imports.
+files = [f for f in subprocess.check_output(["git","ls-files","services/api/src","scripts","packages","apps/desktop"],text=True).split("\n") if f.endswith((".ts",".mjs",".js",".tsx"))]
+def is_test(f): return "/test/" in f or ".test." in f
+src = [f for f in files if f.startswith("services/api/src/") and not is_test(f) and not f.endswith(".d.ts") and "/migrations/" not in f]
+imp = re.compile(r"""(?:from\s+|import\s*\(\s*|import\s+)["']([^"']+)["']""")
+imported_by = {f: [] for f in src}
+tested_by = {f: [] for f in src}
+alltext = {}
+for f in subprocess.check_output(["git","ls-files","*.ts","*.tsx","*.mjs","*.js"],text=True).split("\n"):
+    if not f or f.endswith(".d.ts"): continue
+    try: s = open(f,encoding="utf8").read()
+    except Exception: continue
+    for m in imp.finditer(s):
+        t = m.group(1)
+        if not t.startswith("."): continue
+        p = os.path.normpath(os.path.join(os.path.dirname(f), t))
+        for cand in (re.sub(r"\.js$",".ts",p), p+".ts", re.sub(r"\.js$",".tsx",p), os.path.join(p,"index.ts")):
+            if cand in imported_by and cand != f:
+                (tested_by if is_test(f) else imported_by)[cand].append(f)
+                break
+print("modules in services/api/src with no non-test importer (path, lines, importing test files)")
+for f in sorted(src):
+    if not imported_by[f]:
+        n = sum(1 for _ in open(f,encoding="utf8"))
+        print(f"{f} lines={n} test_importers={len(set(tested_by[f]))}")

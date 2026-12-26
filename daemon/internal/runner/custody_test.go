@@ -36,6 +36,9 @@ func TestCheckerRequiresTheControlPlaneToBindAModel(t *testing.T) {
 	if err != nil || completion.Status != "failed" || !strings.Contains(completion.Error, "did not bind a concrete checker model") {
 		t.Fatalf("unbound checker: status %q, completion error %q, execute error %v", completion.Status, completion.Error, err)
 	}
+	if completion.Containment != "none" {
+		t.Fatalf("an early refusal reported containment %q; want none, so it is not held as outcome unknown", completion.Containment)
+	}
 }
 
 func TestFinalFlushSendsEveryLineBeforeCompletion(t *testing.T) {
@@ -68,7 +71,7 @@ func custodyDaemon(t *testing.T, srv *httptest.Server, home string, logs io.Writ
 	return New(Config{
 		API: srv.URL, Token: testToken, Home: home, Parallel: 1, Timeout: 30 * time.Second,
 		PollInterval: 20 * time.Millisecond, LogInterval: 20 * time.Millisecond, Grace: 2 * time.Second,
-		Heartbeat: 60 * time.Millisecond, RetryBase: 10 * time.Millisecond, CompleteRetries: 6, OutboxInterval: 50 * time.Millisecond,
+		Heartbeat: 2 * time.Second, RetryBase: 10 * time.Millisecond, CompleteRetries: 6, OutboxInterval: 50 * time.Millisecond,
 		Runtimes: []string{RuntimeFake}, Version: "test", Logger: slog.New(slog.NewTextHandler(logs, nil)),
 	})
 }
@@ -193,7 +196,7 @@ func TestOutboxSnapshotDoesNotResendASettledCompletion(t *testing.T) {
 		t.Fatalf("outbox snapshot: %d entries, error %v", len(snapshot), err)
 	}
 	for _, e := range []OutboxEntry{entry, snapshot[0]} {
-		if done, err := d.deliver(e, true); !done || err != nil {
+		if done, err := d.deliver(context.Background(), e, true); !done || err != nil {
 			t.Fatalf("settling completion: done %v, error %v", done, err)
 		}
 	}
@@ -210,7 +213,13 @@ func TestARunTheControlPlaneNoLongerHoldsIsEnded(t *testing.T) {
 	api.gone["run-gone"] = true
 	var logs bytes.Buffer
 	start := time.Now()
-	runUntil(t, custodyDaemon(t, srv, t.TempDir(), &logs), api, 1)
+	d := custodyDaemon(t, srv, t.TempDir(), &logs)
+	// The run must end because the first log answer says the run is gone, not because its own
+	// lease ran out first. The shared 60 ms heartbeat gives a lease of 180 ms from the claim, which
+	// a slow -race runner can spend before that first answer arrives (CI, PR 429). A one-second
+	// heartbeat keeps the log cadence (LogInterval, 20 ms) and leaves the lease out of the race.
+	d.cfg.Heartbeat = time.Second
+	runUntil(t, d, api, 1)
 	if time.Since(start) > 10*time.Second {
 		t.Fatal("the agent kept running after the control plane let go of the run")
 	}
@@ -241,5 +250,20 @@ func TestAStopFromTheOwnerEndsTheProcessAndCompletesAsStopped(t *testing.T) {
 	defer api.mu.Unlock()
 	if c := api.done["run-stop"]; c.Status != "stopped" || c.Error != "stopped by the owner" {
 		t.Errorf("completion %+v", c)
+	}
+}
+
+// A run refused before its process starts reports that nothing ran, so the control plane records
+// it as failed with a reason and lets the owner retry, instead of holding it as outcome unknown.
+func TestRunRefusedBeforeStartReportsNoProcess(t *testing.T) {
+	job := claimedJob("run-never-started", "echo ran > out/x.txt")
+	job.Claim.LeaseExpiresAt = time.Now().Add(-time.Second).Format(time.RFC3339)
+	d := quietDaemon(t)
+	comp, err := d.execute(context.Background(), job)
+	if err != nil || comp.Status != "failed" {
+		t.Fatalf("a run past its lease started or did not fail: %+v %v", comp, err)
+	}
+	if comp.Containment != "none" || comp.Receipt != nil {
+		t.Fatalf("a run that started no process reported containment %q receipt %+v; want none", comp.Containment, comp.Receipt)
 	}
 }

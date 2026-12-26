@@ -1,0 +1,9 @@
+$ git ls-files daemon | grep -v _test.go | awk -F/ 'NF>=3{print $1"/"$2"/"$3}' | sort | uniq -c | sort -rn | head -12
+ 103 daemon/internal/runner
+  59 daemon/internal/wire
+   3 daemon/internal/terminal
+   3 daemon/internal/confinement
+   3 daemon/cmd/controlrod
+   1 daemon/internal/version
+   1 daemon/internal/digest
+   1 daemon/internal/agentupdate

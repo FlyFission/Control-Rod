@@ -1,6 +1,6 @@
 import type { Db, Tx } from "../db/index.js";
-import { Refusal } from "../work.js";
-import { rawSha256 } from "./basis.js";
+import { Refusal } from "../refusal.js";
+import { rawSha256 } from "./raw-digest.js";
 export interface PublishedOutput {
   name: string;
   sha256: string;

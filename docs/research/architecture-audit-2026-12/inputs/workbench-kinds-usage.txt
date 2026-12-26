@@ -1,0 +1,52 @@
+$ python3 workbench_kinds.py   # run from the repo root; script text is at the end of this file. "naming" means the quoted kind string, or the table name as a word, appears in the file. Migrations and workbench.ts are not searched.
+kind table class src_files_naming_kind src_files_naming_table test_files_naming_kind
+exploration explorations L src=0 table_in_src=0 test=1
+workspace workspaces L src=1 table_in_src=0 test=2
+checkpoint checkpoints A src=0 table_in_src=1 test=2
+source_manifest source_manifests F src=0 table_in_src=0 test=1
+promotion promotions A src=0 table_in_src=0 test=1
+attempt_set attempt_sets L src=0 table_in_src=0 test=1
+candidate_assignment candidate_assignments F src=1 table_in_src=2 test=1
+selection selections A src=0 table_in_src=0 test=1
+runtime_probe runtime_probes A src=1 table_in_src=4 test=2
+runtime_artifact_version runtime_artifact_versions F src=1 table_in_src=3 test=2
+runtime_pin runtime_pins L src=1 table_in_src=6 test=2
+isolation_attestation isolation_attestations A src=0 table_in_src=0 test=1
+controlled_record controlled_records F src=0 table_in_src=0 test=1
+person_verification person_verifications A src=1 table_in_src=2 test=1
+scram_event scram_events A src=1 table_in_src=2 test=1
+chain_seal chain_seals A src=1 table_in_src=2 test=2
+scram_restart scram_restarts A src=1 table_in_src=2 test=1
+quarantine_review quarantine_reviews A src=1 table_in_src=2 test=1
+comment comments L src=0 table_in_src=1 test=1
+resolution resolutions A src=0 table_in_src=5 test=1
+change_request change_requests L src=1 table_in_src=2 test=1
+budget budgets L src=5 table_in_src=10 test=2
+usage_record usage_records A src=1 table_in_src=4 test=1
+budget_reservation budget_reservations L src=1 table_in_src=3 test=1
+project_deliverable project_deliverables H src=0 table_in_src=0 test=1
+deliverable_revision deliverable_revisions H src=0 table_in_src=0 test=1
+interface_record interface_records H src=0 table_in_src=0 test=1
+flow_edge_ref flow_edge_refs H src=0 table_in_src=0 test=1
+phase_gate phase_gates H src=0 table_in_src=0 test=1
+kinds with src=0 and table_in_src=0 (no production code names the kind or the table): 12
+kinds with src=0: 15
+
+--- workbench_kinds.py ---
+import re, subprocess
+# Workbench kinds (services/api/src/workbench.ts) that no code outside workbench.ts and migrations names as a string kind.
+wb = open("services/api/src/workbench.ts", encoding="utf8").read()
+kinds = re.findall(r'^  (\w+): kind\("(\w+)", "(\w+)", "([FALH])"\)', wb, re.M)
+files = [f for f in subprocess.check_output(["git","ls-files","services/api/src","services/api/test"],text=True).split("\n")
+         if f.endswith(".ts") and "/migrations/" not in f and f != "services/api/src/workbench.ts" and not f.endswith(".d.ts")]
+text = {f: open(f, encoding="utf8").read() for f in files}
+print("kind table class src_files_naming_kind src_files_naming_table test_files_naming_kind")
+for key, table, typ, cls in kinds:
+    pat = re.compile(r'["\']%s["\']' % re.escape(key))
+    src = [f for f in files if f.startswith("services/api/src/") and pat.search(text[f])]
+    tst = [f for f in files if f.startswith("services/api/test/") and pat.search(text[f])]
+    tpat = re.compile(r"\b%s\b" % re.escape(table))
+    tsrc = [f for f in files if f.startswith("services/api/src/") and tpat.search(text[f])]
+    print(f"{key} {table} {cls} src={len(src)} table_in_src={len(tsrc)} test={len(tst)}")
+print("kinds with src=0 and table_in_src=0 (no production code names the kind or the table):", sum(1 for k in kinds if not any(re.search(r'["\']%s["\']' % re.escape(k[0]), text[f]) or re.search(r"\b%s\b" % re.escape(k[1]), text[f]) for f in files if f.startswith("services/api/src/"))))
+print("kinds with src=0:", sum(1 for k in kinds if not any(re.search(r'["\']%s["\']' % re.escape(k[0]), text[f]) for f in files if f.startswith('services/api/src/'))))

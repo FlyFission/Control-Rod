@@ -1,0 +1,55 @@
+Checks run on 2026-12-24 at 8dbac96b, after the merge with main, in a Linux container as root.
+
+$ cd daemon && gofmt -l . && go vet ./... && echo fmt-and-vet-ok
+fmt-and-vet-ok
+
+$ cd daemon && go test ./internal/runner -count=1 | grep -E '^(--- FAIL|ok|FAIL)'
+--- FAIL: TestRunCheckGitDiffNeutralizesTextconvOverridesAndReadsBaseCriteria (0.55s)
+--- FAIL: TestTheRealTestFenceKeepsTheGitLink (0.16s)
+FAIL
+FAIL	github.com/flyfission/control-rod/daemon/internal/runner	118.663s
+FAIL
+
+The two failures above are the machine's, not this change's: both also fail on main (2e40e0cf) here. One needs bubblewrap, which is not installed; the other's own precondition is not met.
+
+$ cd daemon && go test -race ./internal/runner -count=1 -run 'Egress|Baseline|CheckoutAuthorRun'
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	24.649s
+
+$ pnpm -r run typecheck | grep -E 'Done|error'
+apps/desktop typecheck: Done
+apps/web typecheck: Done
+services/api typecheck: Done
+
+$ pnpm --filter @control-rod/web run test
+Exit status 1
+(The first run failed while other work used the same machine. Which test failed was not kept. The suite was run again:)
+
+$ cd apps/web && npx vitest run
+ Test Files  175 passed (175)
+      Tests  2118 passed (2118)
+
+$ cd services/api && CONTROLROD_TEST_PG_SERVER=bundled pnpm test test/egress-record.test.ts test/run-reads.test.ts test/verify-bundle.test.ts test/seals.test.ts
+
+
+ Test Files  4 passed (4)
+      Tests  65 passed (65)
+   Start at  12:57:44
+   Duration  6.53s (tests 73%, import 20%, transform 7%)
+
+
+$ pnpm spec >/dev/null 2>&1; git status --short spec daemon services; echo spec-drift-check-done
+spec-drift-check-done
+
+$ uv run --no-project --with pyyaml==6.0.3 python tools/check_redteam.py
+37 red-team cases (8 active, 29 pending)
+
+$ uv run --no-project --with pytest==9.1.1 python -m pytest -q tools/test_check_redteam.py
+....                                                                     [100%]
+4 passed in 0.03s
+
+$ python3 tools/check_public_claims.py; python3 tools/check_owner_decisions.py
+public claims check passed
+owner decision check passed
+
+$ python3 -I /tmp/ng/tools/ng.py validate --strict-custody .nuclear/changes/egress-record
+OK: .nuclear/changes/egress-record

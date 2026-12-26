@@ -1,0 +1,44 @@
+$ grep -n '^  [a-z-]*:$' .github/workflows/ci.yml   (CI job names; first line of each job is its key)
+5:  push:
+25:  typescript:
+57:  rust:
+68:  go:
+83:  kernel-wasm:
+107:  product:
+148:  gates:
+196:  python:
+210:  licenses:
+225:  change-records:
+246:  sbom:
+
+$ git ls-files 'tools/check_*.py' | wc -l
+      10
+$ git ls-files 'tools/test_*.py' | wc -l
+      14
+$ git ls-files tools | grep -c '\.py$'
+48
+$ git ls-files 'tools/*.py' | grep -v -E 'check_|test_' 
+tools/build_office_worlds.py
+tools/build_theme_art.py
+tools/cut_plant_layers.py
+tools/extract_palette.py
+tools/gen_plant_palette.py
+tools/generate_command_inventory.py
+tools/generate_object_vectors.py
+tools/instruction_checks/run.py
+tools/plant3d/common.py
+tools/plant3d/kit.py
+tools/plant3d/layers.py
+tools/plant3d/post.py
+tools/plant3d/post3.py
+tools/plant3d/registration.py
+tools/plant3d/render.py
+tools/plant3d/rooms.py
+tools/plant3d/scene.py
+tools/plant3d/scene_consts.py
+tools/plant3d/worker.py
+tools/release_notes.py
+tools/render_blockout.py
+tools/theme_art_backdrops.py
+tools/theme_art_casts.py
+tools/theme_art_props.py

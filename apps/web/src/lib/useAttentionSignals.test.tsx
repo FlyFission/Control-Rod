@@ -74,7 +74,7 @@ describe("notifications", () => {
   it("notifies once, without the record's title, when a new item arrives while the tab is hidden", () => {
     const { rerender, open } = mount("ben", ok([item()]));
     rerender({ u: "ben", read: ok([item(), item({ kind: "dispute", package_id: "WP-7", title: "Pre-check disputes WP-7" })]) });
-    expect(FakeNotification.shown).toEqual([{ title: "Needs you: Dispute", body: "Open Control Rod to see it.", tag: "cr-inbox" }]);
+    expect(FakeNotification.shown).toEqual([{ title: "Needs you: Check that disagreed", body: "Open Control Rod to see it.", tag: "cr-inbox" }]);
     last!.onclick!();
     expect(open).toHaveBeenCalledTimes(1);
   });
@@ -91,6 +91,22 @@ describe("notifications", () => {
     expect(second).not.toBe(first);
     unmount();
     expect(second.close).toHaveBeenCalled();
+  });
+
+  it("closes its notification once a successful read shows everything in it was handled", () => {
+    const one = item({ package_id: "WP-1" });
+    const two = item({ package_id: "WP-2" });
+    const { rerender } = mount("ben", ok([]));
+    rerender({ u: "ben", read: ok([one, two]) });
+    const alert = last!;
+    rerender({ u: "ben", read: ok([two]) });
+    expect(alert.close).not.toHaveBeenCalled();
+    rerender({ u: "ben", read: failed([]) });
+    expect(alert.close).not.toHaveBeenCalled();
+    rerender({ u: "ben", read: ok([]) });
+    expect(alert.close).toHaveBeenCalledTimes(1);
+    rerender({ u: "ben", read: ok([]) });
+    expect(alert.close).toHaveBeenCalledTimes(1);
   });
 
   it("stays quiet while the tab is in view", () => {
@@ -117,5 +133,42 @@ describe("notifications", () => {
     writeNotifyChoice("dora", true);
     rerender({ u: "dora", read: ok([item({ package_id: "WP-9" })]) });
     expect(FakeNotification.shown).toEqual([]);
+  });
+
+  it("uses the native desktop notification bridge when running inside the desktop app", () => {
+    const notify = vi.fn().mockResolvedValue(true);
+    const closeNotification = vi.fn().mockResolvedValue(undefined);
+    let openHandler: ((route: string) => void) | undefined;
+    const onOpenInbox = vi.fn((fn: (route: string) => void) => {
+      openHandler = fn;
+      return () => {
+        openHandler = undefined;
+      };
+    });
+    (window as unknown as { controlrodDesktop?: unknown }).controlrodDesktop = {
+      isDesktop: true,
+      notify,
+      closeNotification,
+      onOpenInbox,
+    };
+    try {
+      const { rerender, unmount, open } = mount("ben", ok([]));
+      rerender({ u: "ben", read: ok([item({ kind: "accept" })]) });
+      expect(FakeNotification.shown).toEqual([]);
+      expect(notify).toHaveBeenCalledWith({
+        title: "Needs you: Accept",
+        body: "Open Control Rod to see it.",
+        route: "/inbox",
+      });
+      expect(closeNotification).not.toHaveBeenCalled();
+      rerender({ u: "ben", read: ok([]) });
+      expect(closeNotification).toHaveBeenCalledTimes(1);
+      openHandler?.("/inbox");
+      expect(open).toHaveBeenCalledOnce();
+      unmount();
+      expect(closeNotification).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (window as unknown as { controlrodDesktop?: unknown }).controlrodDesktop;
+    }
   });
 });

@@ -5,7 +5,7 @@ import axe from "axe-core";
 import type { SubscriptionView } from "../api/types.js";
 import { renderPage } from "../test/render.js";
 import { server } from "../test/server.js";
-import { Subscriptions } from "./Subscriptions.js";
+import { ProviderDetails } from "./Subscriptions.js";
 
 const digest = (value: string) => ({ algorithm: "sha256" as const, value });
 
@@ -45,7 +45,7 @@ function view(over: Partial<SubscriptionView> = {}): SubscriptionView {
     checkers: [
       { id: "claude-sonnet-4-5", harness: "claude", vendor_family: "Anthropic", deciding: true, local: false, hosts: ["api.anthropic.com"] },
       { id: "gpt-5-codex", harness: "codex", vendor_family: "OpenAI", deciding: true, local: false, hosts: ["api.openai.com"] },
-      { id: "local-ollama", harness: "codex", vendor_family: "local", deciding: true, local: true, hosts: ["127.0.0.1"] },
+      { id: "local-omlx", harness: "codex", vendor_family: "local", deciding: true, local: true, hosts: ["127.0.0.1"] },
     ],
     tiers: [
       { grade: "safety", required: 2, rule: "Safety needs 2 checkers from different vendor families." },
@@ -82,7 +82,7 @@ async function expectClean(container: HTMLElement) {
 describe("subscriptions", () => {
   it("shows the daemon's probes, pins, checker list and tiers, and has no token field", async () => {
     serve(view());
-    const { container } = await renderPage(<Subscriptions />);
+    const { container } = await renderPage(<ProviderDetails />);
     const table = await screen.findByRole("table", { name: "Provider CLIs" });
     const claude = row(table, "Claude Code");
     expect(claude.textContent).toContain("Installed");
@@ -99,7 +99,7 @@ describe("subscriptions", () => {
     expect(screen.getByText(/Safety needs 2 checkers from different vendor families/)).toBeTruthy();
     expect(screen.getByText("A local model cannot be the deciding checker on Safety or Material.")).toBeTruthy();
     const checkers = screen.getByRole("table", { name: "Models in the daemon registry" });
-    expect(within(checkers).getByRole("row", { name: /local-ollama/ }).textContent).toContain("cannot be the deciding checker");
+    expect(within(checkers).getByRole("row", { name: /local-omlx/ }).textContent).toContain("cannot be the deciding checker");
     expect(screen.queryByText("agy")).toBeNull();
     expect(screen.queryByText("Grok")).toBeNull();
     expect(container.querySelector("input, textarea")).toBeNull();
@@ -110,7 +110,7 @@ describe("subscriptions", () => {
   it("does not invent a probe when the daemon has not reported", async () => {
     const { reported_at: _reportedAt, platform: _platform, ...rest } = view();
     serve({ ...rest, reported: false, probes: [], checkers: [], pins: [] });
-    const { container } = await renderPage(<Subscriptions />);
+    const { container } = await renderPage(<ProviderDetails />);
     expect(await screen.findByText(/No daemon has reported yet/)).toBeTruthy();
     expect(screen.queryByText("Claude Code")).toBeNull();
     expect(screen.queryByText("Codex")).toBeNull();
@@ -120,7 +120,7 @@ describe("subscriptions", () => {
 
   it("says when the probes could not be loaded", async () => {
     serve({ status: 500 });
-    const { container } = await renderPage(<Subscriptions />);
+    const { container } = await renderPage(<ProviderDetails />);
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.queryByText("Claude Code")).toBeNull();
     await expectClean(container);

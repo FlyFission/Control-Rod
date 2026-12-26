@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { type EffectiveSigning, type SigningPolicy, effectiveSigning, parseSteps, policySummary, signPolicy } from "./signing-policy.js";
 import type { Db, Tx } from "./db/index.js";
 import { appendEvent } from "./events.js";
 import type { Caller } from "./admin.js";
 import { checkSchema, createProject, type DataLane } from "./tenancy.js";
 import { Refusal } from "./refusal.js";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { isContainedIn, isSafeRepoIdentifier, resolveSafeWorkspaceRoot, unresolvedWorkspaceRoot } from "./repo-paths.js";
+import { localRepoName } from "./repos.js";
+import { repoFolders } from "./repo-folders.js";
+import { type WorkLaneSet, laneSetOf, proposePreset, resolveChoice } from "./work-lanes.js";
+import { refusePracticePick } from "./practice.js";
 
 const projectIdFor = () => `prj_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
@@ -24,6 +32,8 @@ export interface ProjectWorkspacePrefs {
   author: AgentRuntimeSelection;
   checker: AgentRuntimeSelection;
   laneAgents?: Record<string, string>;
+  /** false turns off the dependency install the daemon runs in a new worktree before the author starts. */
+  setup?: boolean;
 }
 
 export interface WorkspaceProjectView {
@@ -38,6 +48,16 @@ export interface WorkspaceProjectView {
   author: AgentRuntimeSelection;
   checker: AgentRuntimeSelection;
   laneAgents?: Record<string, string>;
+  /** false when the project turned off the install from its lockfile in new worktrees. */
+  setup?: boolean;
+  /** The work lanes the Plant's bays follow. An old project reads as the capital-project preset. */
+  work_lanes: WorkLaneSet;
+  /** What needs a passkey on this project's routine cards, when the owner has chosen. */
+  signing?: { preset: string; steps: Record<string, string>; version: number; signed_by: string; signed_at: string };
+  /** Which signed policy governs the project's routine cards: its own, the install default, or none. */
+  effective_signing?: EffectiveSigning;
+  /** True for the practice project, whose cards run only on the bundled practice agents. */
+  practice?: boolean;
   createdAt: string;
 }
 
@@ -56,21 +76,37 @@ const DEFAULT_PREFS: ProjectWorkspacePrefs = {
 
 const prefsKey = (orgId: string) => `workspace_project_prefs:${orgId}`;
 
-async function readPrefsMap(q: { query: Db["query"] }, orgId: string): Promise<Record<string, Partial<ProjectWorkspacePrefs>>> {
-  const r = await q.query<{ value: string }>("select value from settings where key = $1", [prefsKey(orgId)]);
-  if (!r.rows[0]) return {};
+type PrefsMap = Record<string, Partial<ProjectWorkspacePrefs>>;
+
+/** The stored map, or null when the stored text is not a JSON object. */
+function parsePrefsMap(raw: string): PrefsMap | null {
   try {
-    const parsed = JSON.parse(r.rows[0].value) as unknown;
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, Partial<ProjectWorkspacePrefs>>)
-      : {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as PrefsMap) : null;
   } catch {
-    return {};
+    return null;
   }
 }
 
+async function readPrefsMap(q: { query: Db["query"] }, orgId: string): Promise<PrefsMap> {
+  const r = await q.query<{ value: string }>("select value from settings where key = $1", [prefsKey(orgId)]);
+  if (!r.rows[0]) return {};
+  return parsePrefsMap(r.rows[0].value) ?? {};
+}
+
+/** Where an unreadable map is kept before a write replaces it. */
+export const unreadablePrefsKey = (orgId: string, at: string) => `${prefsKey(orgId)}:unreadable:${at}`;
+
 // Creation and update hold runAdmin's organization lock across the map read and write.
-async function writePrefsMap(c: Tx, orgId: string, map: Record<string, Partial<ProjectWorkspacePrefs>>): Promise<void> {
+// A stored map that cannot be read is copied aside first, so one damaged value never wipes every
+// project's preferences without a trace.
+async function writePrefsMap(c: Tx, orgId: string, map: PrefsMap): Promise<void> {
+  const stored = (await c.query<{ value: string }>("select value from settings where key = $1 for update", [prefsKey(orgId)])).rows[0];
+  if (stored && parsePrefsMap(stored.value) === null) {
+    const aside = unreadablePrefsKey(orgId, new Date().toISOString());
+    await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do nothing", [aside, stored.value]);
+    console.error(`[control-rod] project preferences for ${orgId} could not be read; the stored value was kept under ${aside}`);
+  }
   await c.query(
     "insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value",
     [prefsKey(orgId), JSON.stringify(map)],
@@ -99,32 +135,30 @@ function cleanLaneAgents(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function ecosystemOf(selection: string): string {
-  return selection.split("/")[0]!.trim().toLowerCase();
-}
-
-function assertO6Independence(prefs: ProjectWorkspacePrefs): void {
-  if (prefs.author.ecosystem === prefs.checker.ecosystem) {
-    throw new Refusal(409, "o6-independence", "Default Author and Checker must use distinct CLI ecosystems (O6 independence)");
-  }
-  const draftingEco = prefs.laneAgents?.drafting
-    ? ecosystemOf(prefs.laneAgents.drafting)
-    : prefs.author.ecosystem.toLowerCase();
-  const checkEco = prefs.laneAgents?.["agent-check"]
-    ? ecosystemOf(prefs.laneAgents["agent-check"])
-    : prefs.checker.ecosystem.toLowerCase();
-  if (draftingEco === checkEco) {
-    throw new Refusal(409, "o6-independence", "Drafting and Agent-check lanes must use distinct CLI ecosystems (O6 independence)");
-  }
-}
-
-function resolveWorkspaceMode(body: Record<string, unknown>): EngineeringMode {
+export function resolveWorkspaceMode(body: Record<string, unknown>): EngineeringMode {
   if (Array.isArray(body.qa_overlays) && body.qa_overlays.includes("nuclear-grade")) {
     return "nuclear-grade";
   }
   const modeRaw = String(body.mode ?? "software");
   if (modeRaw === "nuclear-grade") return "nuclear-grade";
   return modeRaw === "capital-projects" ? "capital-projects" : "software";
+}
+
+/**
+ * The names at the top of a local clone, to propose a work-lane preset from. Names only: no file is read.
+ * A GitHub name, an unsafe name, a clone that is not inside the workspace root or one that is unreadable
+ * gives no entries, and the proposal then falls back to the project's mode.
+ */
+export function repoRootEntries(repo: string, workspaceRoot: string): string[] {
+  try {
+    if (!repo || repo.includes("/") || !isSafeRepoIdentifier(repo)) return [];
+    const root = resolveSafeWorkspaceRoot(workspaceRoot || undefined);
+    const dir = join(root, repo);
+    if (!isContainedIn(root, dir)) return [];
+    return readdirSync(dir).slice(0, 500);
+  } catch {
+    return [];
+  }
 }
 
 function mergePrefs(raw?: Partial<ProjectWorkspacePrefs>): ProjectWorkspacePrefs {
@@ -137,6 +171,7 @@ function mergePrefs(raw?: Partial<ProjectWorkspacePrefs>): ProjectWorkspacePrefs
     author: cleanSelection(raw?.author, DEFAULT_PREFS.author),
     checker: cleanSelection(raw?.checker, DEFAULT_PREFS.checker),
     ...(laneAgents ? { laneAgents } : {}),
+    ...(raw?.setup === false ? { setup: false } : {}),
   };
 }
 
@@ -150,7 +185,10 @@ export async function projectRuntimePrefs(
   checker?: string;
   authorModel?: string;
   checkerModel?: string;
+  authorReasoning?: string;
+  checkerReasoning?: string;
   laneAgents?: Record<string, string>;
+  setup: boolean;
 } | null> {
   const ref = projectRef.trim();
   if (!ref) return null;
@@ -172,8 +210,23 @@ export async function projectRuntimePrefs(
     checker: prefs.checker.ecosystem,
     authorModel: prefs.author?.model,
     checkerModel: prefs.checker?.model,
+    authorReasoning: prefs.author?.reasoning,
+    checkerReasoning: prefs.checker?.reasoning,
     ...(prefs.laneAgents ? { laneAgents: prefs.laneAgents } : {}),
+    setup: prefs.setup !== false,
   };
+}
+
+/**
+ * The data lane a workspace project sets for its new cards, read from the server's own record, or
+ * undefined when the capture names no active project of this organization. A capture is never
+ * classified below it, whatever lane a browser with a stale copy of the project sends.
+ */
+export async function projectDefaultLane(q: { query: Db["query"] }, orgId: string, projectId: string): Promise<DataLane | undefined> {
+  // An archived project keeps its floor: a stale tab must not lower the lane of work tagged to it.
+  const r = await q.query("select 1 from projects where id = $1 and org_id = $2", [projectId, orgId]);
+  if (!r.rowCount) return undefined;
+  return mergePrefs((await readPrefsMap(q, orgId))[projectId]).lane;
 }
 
 /** Lists active projects for the caller's organization with their workspace defaults. */
@@ -183,18 +236,24 @@ export async function listWorkspaceProjects(db: Db, orgId: string): Promise<Work
     [orgId],
   );
   const prefsMap = await readPrefsMap(db, orgId);
-  return rows.rows.map((r) => {
+  const out: WorkspaceProjectView[] = [];
+  for (const r of rows.rows) {
     const mode = resolveWorkspaceMode(r.body);
     const prefs = mergePrefs(prefsMap[r.id]);
-    return {
+    out.push({
       id: r.id,
       name: String(r.body.name ?? r.id),
       mode,
       status: String(r.body.status ?? "active"),
       ...prefs,
+      work_lanes: laneSetOf(r.body.work_lanes),
+      ...policySummary(r.body),
+      effective_signing: await effectiveSigning(db, { ...r.body, org_id: orgId }, mode === "nuclear-grade", prefs.lane),
+      ...(r.body.practice === true ? { practice: true } : {}),
       createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
-    };
-  });
+    });
+  }
+  return out;
 }
 
 /** Creates a project and stores its defaults inside the signed administrative command. */
@@ -202,7 +261,12 @@ export async function createWorkspaceProject(
   c: Tx,
   caller: Caller,
   input: Record<string, unknown>,
+  signed?: { subject: string; nonce?: string; assertion: SigningPolicy["assertion"] },
+  internal?: { practice?: boolean; via?: "cli" },
 ): Promise<WorkspaceProjectView> {
+  const practice = internal?.practice === true;
+  // The practice agents belong to the practice project, which only Control Rod makes.
+  if (!practice) refusePracticePick(agentPicks(input));
   const name = typeof input.name === "string" ? input.name.trim() : "";
   if (!name || name.length > 120) throw new Refusal(400, "invalid", "Project name is required (max 120 chars)");
   const mode = typeof input.mode === "string" && VALID_MODES.has(input.mode as EngineeringMode)
@@ -217,7 +281,13 @@ export async function createWorkspaceProject(
     ...(input.checker !== undefined ? { checker: input.checker as AgentRuntimeSelection } : {}),
     ...(input.laneAgents !== undefined ? { laneAgents: input.laneAgents as Record<string, string> } : {}),
   });
-  assertO6Independence(prefs);
+  // A shared author and checker CLI is allowed here; the pre-check holds for an independent runtime
+  // or the owner's override before acceptance, so the protection sits where it matters.
+  // The lanes the person chose, or the preset the repository and mode propose. Either way they are the
+  // project's setting from the start and its setting changes them.
+  const lanes = input.work_lanes !== undefined
+    ? resolveChoice(input.work_lanes)
+    : resolveChoice({ preset: proposePreset({ entries: repoRootEntries(prefs.repo, prefs.workspaceRoot), mode }).preset });
   const actor = { kind: "human" as const, id: caller.userName };
   const id = projectIdFor();
   await createProject(c, {
@@ -231,7 +301,17 @@ export async function createWorkspaceProject(
     qa_overlays: mode === "nuclear-grade" ? ["nuclear-grade"] : [],
     autonomy_level: 0,
     status: "active",
-  }, actor);
+    work_lanes: lanes,
+    ...(practice ? { practice: true } : {}),
+  }, actor, internal?.via);
+  // A signing preset chosen in the create form is signed by the same passkey as the project.
+  // Nuclear-grade projects sign every step whatever is chosen, so none is stored for them.
+  if (input.signing_preset !== undefined && signed && mode !== "nuclear-grade") {
+    const { preset, steps } = parseSteps(input.signing_preset, undefined);
+    const policy = signPolicy({ prior: null, preset, steps, signedBy: caller.userName, ...signed });
+    await c.query("update projects set body = jsonb_set(body, '{signing_policy}', $2::jsonb) where id = $1", [id, policy]);
+    await appendEvent(c, "project.signing-policy-set", id, actor, { policy: policy.id, version: policy.version, preset, steps });
+  }
   const map = await readPrefsMap(c, caller.orgId);
   map[id] = prefs;
   await writePrefsMap(c, caller.orgId, map);
@@ -249,9 +329,22 @@ export async function createWorkspaceProject(
     mode,
     status: "active",
     ...prefs,
+    work_lanes: lanes,
+    ...(practice ? { practice: true } : {}),
     createdAt: new Date().toISOString(),
   };
 }
+
+/** Every agent a create or update input names: the author, the checker and each lane's agent. */
+function agentPicks(input: Record<string, unknown>): unknown[] {
+  const lanes = input.laneAgents && typeof input.laneAgents === "object" && !Array.isArray(input.laneAgents)
+    ? Object.values(input.laneAgents as Record<string, unknown>)
+    : [];
+  return [input.author, input.checker, ...lanes];
+}
+
+/** What may change on the practice project: its lanes on the board, and nothing that picks an agent or a repository. */
+const PRACTICE_EDITABLE = new Set(["work_lanes"]);
 
 /** Updates a project's workspace defaults (never mutating mode) with an audited hash-chain event. */
 export async function updateWorkspaceProject(
@@ -269,9 +362,17 @@ export async function updateWorkspaceProject(
     [projectId, caller.orgId],
   );
   if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
+  if (r.rows[0].body.practice === true) {
+    const fixed = Object.keys(patch).filter((k) => patch[k] !== undefined && !PRACTICE_EDITABLE.has(k));
+    if (fixed.length) {
+      throw new Refusal(409, "practice-fixed", "The practice project keeps its sample, its agents and its settings. Make a project of your own for real work.");
+    }
+  } else {
+    refusePracticePick(agentPicks(patch));
+  }
   const map = await readPrefsMap(c, caller.orgId);
   const current = mergePrefs(map[projectId]);
-  const { laneAgents: currentLaneAgents, ...baseCurrent } = current;
+  const { laneAgents: currentLaneAgents, setup: currentSetup, ...baseCurrent } = current;
   const nextLaneAgents =
     patch.laneAgents === null
       ? undefined
@@ -287,8 +388,38 @@ export async function updateWorkspaceProject(
     ...(patch.author !== undefined ? { author: patch.author as AgentRuntimeSelection } : {}),
     ...(patch.checker !== undefined ? { checker: patch.checker as AgentRuntimeSelection } : {}),
     ...(nextLaneAgents !== undefined ? { laneAgents: nextLaneAgents } : {}),
+    ...((typeof patch.setup === "boolean" ? patch.setup : currentSetup) === false ? { setup: false } : {}),
   });
-  assertO6Independence(next);
+  // Work lanes live on the project record, beside its other settings, and are checked against the spec.
+  let body = r.rows[0].body;
+  if (patch.name !== undefined) {
+    const name = typeof patch.name === "string" ? patch.name.trim() : "";
+    if (!name || name.length > 120) throw new Refusal(400, "invalid", "Project name is required (max 120 chars)");
+    if (name !== body.name) {
+      // Older cards may name the project by its name instead of its ID; a rename would cut them off.
+      const legacy = await c.query<{ count: string }>(
+        `select count(*)::text as count from packages p
+         join object_owners o on o.object_kind = 'package' and o.object_id = p.id and o.org_id = $1
+         where p.body->>'project' <> $2 and lower(p.body->>'project') = lower($3)`,
+        [caller.orgId, projectId, String(body.name ?? "")],
+      );
+      const n = Number(legacy.rows[0]?.count ?? 0);
+      if (n > 0) {
+        throw new Refusal(409, "invalid", `${n} older ${n === 1 ? "card names" : "cards name"} this project by its name, so renaming it would separate ${n === 1 ? "it" : "them"} from the project. Keep the name for now.`);
+      }
+      body = { ...body, name };
+      checkSchema("Project.json", body);
+      await c.query("update projects set body = $2 where id = $1", [projectId, body]);
+      await appendEvent(c, "project.renamed", projectId, actor, { name });
+    }
+  }
+  let lanes = laneSetOf(body.work_lanes);
+  if (patch.work_lanes !== undefined) {
+    lanes = resolveChoice(patch.work_lanes);
+    body = { ...body, work_lanes: lanes };
+    checkSchema("Project.json", body);
+    await c.query("update projects set body = $2 where id = $1", [projectId, body]);
+  }
   map[projectId] = next;
   await writePrefsMap(c, caller.orgId, map);
   await appendEvent(c, "project.workspace-updated", projectId, actor, {
@@ -298,18 +429,25 @@ export async function updateWorkspaceProject(
     author: next.author.ecosystem,
     checker: next.checker.ecosystem,
     ...(next.laneAgents ? { lane_agents: next.laneAgents } : {}),
+    ...(patch.work_lanes !== undefined ? { work_lanes: lanes.preset } : {}),
+    ...(typeof patch.setup === "boolean" ? { setup: patch.setup } : {}),
   });
   return {
     id: projectId,
-    name: String(r.rows[0].body.name ?? projectId),
+    name: String(body.name ?? projectId),
     mode: resolveWorkspaceMode(r.rows[0].body),
     status: String(r.rows[0].body.status ?? "active"),
     ...next,
+    work_lanes: lanes,
+    ...(r.rows[0].body.practice === true ? { practice: true } : {}),
     createdAt: r.rows[0].created_at instanceof Date ? r.rows[0].created_at.toISOString() : String(r.rows[0].created_at),
   };
 }
 
-/** Soft-archives a project (refusing if any package in the project awaits a signature). */
+/**
+ * Archives a project (refusing if any package in the project awaits a signature). It leaves the
+ * project list and can be restored. Projects archived before restore existed are retired, which is final.
+ */
 export async function archiveWorkspaceProject(c: Tx, caller: Caller, projectId: string): Promise<{ id: string; status: "archived" }> {
   const actor = { kind: "human" as const, id: caller.userName };
   const r = await c.query<{ body: Record<string, unknown> }>(
@@ -318,7 +456,7 @@ export async function archiveWorkspaceProject(c: Tx, caller: Caller, projectId: 
   );
   const project = r.rows[0]?.body;
   if (!project) throw new Refusal(404, "not-found", "No such project");
-  if (project.status === "retired") return { id: projectId, status: "archived" as const };
+  if (project.status === "retired" || project.status === "suspended") return { id: projectId, status: "archived" as const };
   const name = String(project.name ?? "");
   const pending = await c.query<{ count: string }>(
     `select count(*)::text as count from packages p
@@ -328,11 +466,99 @@ export async function archiveWorkspaceProject(c: Tx, caller: Caller, projectId: 
     [caller.orgId, projectId, name],
   );
   if (Number(pending.rows[0]?.count ?? 0) > 0) {
-    throw new Refusal(409, "pending-signatures", "Cannot archive a project while packages are awaiting verification or signature");
+    const n = Number(pending.rows[0]?.count ?? 0);
+    throw new Refusal(409, "pending-signatures", `${n} ${n === 1 ? "card in this project is" : "cards in this project are"} being checked or waiting for your sign-off. Finish or close ${n === 1 ? "it" : "them"} first, then archive.`);
   }
-  const next = { ...project, status: "retired" };
+  // Suspended, not retired: the lifecycle rules make retirement final, and an archive can be undone.
+  const next = { ...project, status: "suspended" };
   checkSchema("Project.json", next);
   await c.query("update projects set body = $2 where id = $1", [projectId, next]);
   await appendEvent(c, "project.archived", projectId, actor, { name });
   return { id: projectId, status: "archived" as const };
+}
+
+/** Archived projects of the organization, newest first: archive is never a dead end. */
+export async function listArchivedProjects(db: Db, orgId: string): Promise<{ id: string; name: string; mode: EngineeringMode; restorable: boolean }[]> {
+  const rows = await db.query<{ id: string; body: Record<string, unknown> }>(
+    "select id, body from projects where org_id = $1 and body->>'status' in ('suspended', 'retired') order by created_at desc, id desc",
+    [orgId],
+  );
+  return rows.rows.map((r) => ({ id: r.id, name: String(r.body.name ?? r.id), mode: resolveWorkspaceMode(r.body), restorable: r.body.status === "suspended" }));
+}
+
+/** Brings an archived project back as it was: its settings and cards were kept. */
+export async function restoreWorkspaceProject(c: Tx, caller: Caller, projectId: string): Promise<{ id: string; status: "active" }> {
+  const actor = { kind: "human" as const, id: caller.userName };
+  const r = await c.query<{ body: Record<string, unknown> }>(
+    "select body from projects where id = $1 and org_id = $2 for update",
+    [projectId, caller.orgId],
+  );
+  const project = r.rows[0]?.body;
+  if (!project) throw new Refusal(404, "not-found", "No such project");
+  if (project.status === "active") return { id: projectId, status: "active" as const };
+  if (project.status !== "suspended") {
+    throw new Refusal(409, "invalid", "This project was archived before archives could be undone, so it stays archived. Make a new project on the same repository; its cards are kept.");
+  }
+  const next = { ...project, status: "active" };
+  checkSchema("Project.json", next);
+  await c.query("update projects set body = $2 where id = $1", [projectId, next]);
+  await appendEvent(c, "project.restored", projectId, actor, { name: String(project.name ?? "") });
+  return { id: projectId, status: "active" as const };
+}
+
+export interface ProjectRepair { project_id: string; name: string; repo: string; missing_path: string; suggested_path?: string }
+
+const isDirectory = (p: string): boolean => {
+  try { return statSync(p).isDirectory(); } catch { return false; }
+};
+
+/**
+ * Projects whose local repository folder cannot be found: the workspace root plus the repo name is not
+ * a folder. A name found directly under an available Repo folder is suggested. A GitHub owner/name is looked for by its
+ * name part, the folder the app clones or finds it in.
+ */
+export async function projectRepairs(db: Db, orgId: string): Promise<ProjectRepair[]> {
+  const out: ProjectRepair[] = [];
+  const folders = repoFolders().filter((f) => f.available);
+  for (const p of await listWorkspaceProjects(db, orgId)) {
+    if (!p.repo || !isSafeRepoIdentifier(p.repo)) continue;
+    const name = localRepoName(p.repo);
+    let root: string;
+    try {
+      root = resolveSafeWorkspaceRoot(p.workspaceRoot || undefined);
+    } catch {
+      root = unresolvedWorkspaceRoot(p.workspaceRoot);
+    }
+    const missing = join(root, name);
+    if (isDirectory(missing)) continue;
+    const found = folders.map((f) => join(f.real, name)).find((c) => isDirectory(c));
+    out.push({ project_id: p.id, name: p.name, repo: name, missing_path: missing, ...(found ? { suggested_path: found } : {}) });
+  }
+  return out;
+}
+
+/** Points a project at another workspace root, when that root is allowed and holds the project's repository. */
+export async function repointWorkspaceProject(c: Tx, caller: Caller, projectId: string, workspaceRoot: unknown): Promise<{ project_id: string; workspace_root: string }> {
+  if (typeof workspaceRoot !== "string" || !workspaceRoot.trim()) {
+    throw new Refusal(400, "invalid-workspace-root", "Name the folder that holds the repository.");
+  }
+  const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [projectId, caller.orgId]);
+  if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
+  if (r.rows[0].body.practice === true) {
+    throw new Refusal(409, "practice-fixed", "The practice project keeps its sample, its agents and its settings. Make a project of your own for real work.");
+  }
+  const map = await readPrefsMap(c, caller.orgId);
+  const current = mergePrefs(map[projectId]);
+  if (!current.repo || !isSafeRepoIdentifier(current.repo)) {
+    throw new Refusal(409, "repo-not-found", "This project has no repository named. Set one on the project first.");
+  }
+  const name = localRepoName(current.repo);
+  const root = resolveSafeWorkspaceRoot(workspaceRoot);
+  if (!isDirectory(join(root, name))) {
+    throw new Refusal(404, "repo-not-found", `${join(root, name)} was not found. Choose the folder that holds ${name}.`);
+  }
+  map[projectId] = mergePrefs({ ...current, workspaceRoot: root });
+  await writePrefsMap(c, caller.orgId, map);
+  await appendEvent(c, "project.updated", projectId, { kind: "human", id: caller.userName }, { fields: ["workspace_root"] });
+  return { project_id: projectId, workspace_root: root };
 }

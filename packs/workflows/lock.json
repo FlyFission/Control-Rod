@@ -1,6 +1,8 @@
 {
   "note": "Digests of every manifest, workflow map and stage card the API composes briefs from. Written by `node scripts/generate-workflow-packs.mjs --lock`; never edit by hand.",
   "files": {
+    "agent-skills/manifest.json": "sha256:5771b8511cf2e23b4d829ba5412ca49b2155ab72fbab4a8e0903813aaaca0c0d",
+    "cloudflare-security/manifest.json": "sha256:aff1c4adf37468809aaaf399af04c2f9fb5bcab489e7afdba54039050337f3b4",
     "pocock-superpowers/stages/author.md": "sha256:384e3c48677102670f7d94cd15141b8bf0dc6e2458306e134f8ed78ba0baf7e9",
     "pocock-superpowers/stages/intake.md": "sha256:d223891080404b8c1fadbd0bf55874964d59f97f30f8a56f95bd19be5f7361f9",
     "pocock-superpowers/stages/pre-check.md": "sha256:ec77a08ad603f45950ff3623b45eb89796e77bf49c84a010316ab6ab92c69421",

@@ -96,6 +96,9 @@ def build() -> str:
         for site in where:
             fn = site.split(" ", 1)[1]
             reach |= {"startup (after migrations)"} if fn == "openDb" else callers(files, fn)
+        if name == "auth.session-touch":
+            # sessionUser sits behind the person guard closure in app.ts, which the static trace cannot follow.
+            reach = {"every request that carries a session (the `person` guard in `app.ts`)"}
         lines.append(f"| `{name}` | {principal} | {signature} | {spec} | {'<br>'.join(sorted(set(where))) or 'unused'} | "
                      f"{', '.join(sorted(reach)) or 'no production caller yet (declared seam)'} |")
     lines += [

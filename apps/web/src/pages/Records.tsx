@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client.js";
 import type { PackageProof, RecordsVerification, SealCheck, WindowExport } from "../api/types.js";
-import { type Passkeys, browserPasskeys, signAdmin } from "../lib/decide.js";
+import { GovernanceMatrixPanel } from "../components/GovernanceMatrixPanel.js";
+import { NOTE_FALLBACK, type Passkeys, browserPasskeys, noteOr, signAdmin } from "../lib/decide.js";
 import { shortDigest, time } from "../lib/format.js";
 
 /**
@@ -11,6 +12,9 @@ import { shortDigest, time } from "../lib/format.js";
  * it stands; and a package's inclusion proof. Interim tamper evidence: this is a local chain that
  * nothing outside the database witnesses, and every view here says so.
  */
+
+/** The server's page size for the chain (GET /events). A shorter page is the oldest one. */
+const EVENT_PAGE = 500;
 
 const NOT_WITNESSED =
   "Local chain, not witnessed. Nothing outside this database vouches for it yet, and a database alone cannot prove that a sealed stretch was not cut short.";
@@ -30,21 +34,38 @@ const RESULT_WORDS: Record<SealCheck["result"], string> = {
 };
 
 export function Records({ passkeys = browserPasskeys }: { passkeys?: Passkeys } = {}) {
-  const q = useQuery({ queryKey: ["events", "all"], queryFn: () => api.allEvents() });
-  const events = [...(q.data ?? [])].sort((a, b) => b.seq - a.seq);
+  // The chain a page at a time, newest first, so a long history never loads whole.
+  const q = useInfiniteQuery({
+    queryKey: ["events", "pages"],
+    queryFn: ({ pageParam }) => api.eventsBefore(pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.length < EVENT_PAGE ? undefined : last[last.length - 1]?.seq),
+  });
+  const events = (q.data?.pages ?? []).flat();
   return (
     <div className="place">
       <header className="place-head">
         <h1>Records</h1>
-        <p className="muted">The event chain: every controlled change, each entry carrying the digest of the one before it, sealed by Members with their passkeys.</p>
-        <p className="small" role="note">
+        <p className="muted">
+          Everything that was decided here, in order. Each entry is chained to the one before it, so a later change shows up when you
+          verify the record.
+        </p>
+        <p className="small muted" role="note">
           {NOT_WITNESSED}
         </p>
       </header>
       <Verification />
-      <Seal passkeys={passkeys} />
-      <Proof />
-      <Export />
+      {/* Sealing, proofs and exports, and the auditor's control matrix: there when asked for, closed by default. */}
+      <details className="records-more">
+        <summary>Seal, prove or export the record</summary>
+        <Seal passkeys={passkeys} />
+        <Proof />
+        <Export />
+      </details>
+      <details className="records-more">
+        <summary>For auditors: governance and oversight controls</summary>
+        <GovernanceMatrixPanel />
+      </details>
       <section className="panel" aria-labelledby="rec-title">
         <h2 id="rec-title">The chain</h2>
         {q.isLoading && <p className="muted">Loading</p>}
@@ -81,6 +102,16 @@ export function Records({ passkeys = browserPasskeys }: { passkeys?: Passkeys } 
             </tbody>
           </table>
         </div>
+        {q.hasNextPage && (
+          <button type="button" className="btn small" onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage}>
+            {q.isFetchingNextPage ? "Loading older entries" : "Show older entries"}
+          </button>
+        )}
+        {q.isFetchNextPageError && (
+          <p className="error" role="alert">
+            The older entries could not be loaded.
+          </p>
+        )}
       </section>
     </div>
   );
@@ -167,7 +198,7 @@ function Seal({ passkeys }: { passkeys: Passkeys }) {
   const h = head.data?.head;
   const seal = useMutation({
     // What the screen shows is what is signed: this head, this purpose, this moment.
-    mutationFn: () => signAdmin<{ payload: { head_seq: number } }>("chain.seal", { head_seq: h!.head_seq, head_digest: h!.head_digest.value, purpose: purpose.trim(), sealed_at: new Date().toISOString() }, passkeys),
+    mutationFn: () => signAdmin<{ payload: { head_seq: number } }>("chain.seal", { head_seq: h!.head_seq, head_digest: h!.head_digest.value, purpose: noteOr(purpose, NOTE_FALLBACK.seal), sealed_at: new Date().toISOString() }, passkeys),
     onSuccess: () => {
       setPurpose("");
       void qc.invalidateQueries({ queryKey: ["records-verify"] });
@@ -194,10 +225,10 @@ function Seal({ passkeys }: { passkeys: Passkeys }) {
             This seals the chain through entry <span className="mono">{h.head_seq}</span>, digest <span className="mono">{h.head_digest.value}</span>.
           </p>
           <label className="field">
-            <span>Purpose (required)</span>
-            <input value={purpose} maxLength={200} onChange={(e) => setPurpose(e.target.value)} />
+            <span>Purpose (optional)</span>
+            <input value={purpose} placeholder="Optional" maxLength={200} onChange={(e) => setPurpose(e.target.value)} />
           </label>
-          <button type="button" className="btn small" disabled={!purpose.trim()} onClick={() => seal.mutate()}>
+          <button type="button" className="btn small" disabled={seal.isPending} onClick={() => seal.mutate()}>
             Sign with your passkey and seal
           </button>
         </fieldset>
@@ -274,7 +305,7 @@ function Proof() {
           )}
           {href && (
             <p className="muted small">
-              Anyone holding the file can check it without this app: <code>pnpm cr verify {p.bundle.package_id}-inclusion-proof.json</code>
+              Anyone holding the file can check it without this app: <code>controlrod verify {p.bundle.package_id}-inclusion-proof.json</code>
             </p>
           )}
         </div>
@@ -359,7 +390,7 @@ function Export() {
             Download the export
           </button>
           <p className="muted small">
-            Check it without this app: <code>pnpm cr verify {file}</code>
+            Check it without this app: <code>controlrod verify {file}</code>
           </p>
         </div>
       )}

@@ -1,14 +1,11 @@
 import type { Db, Tx } from "../db/index.js";
 import { digest } from "../kernel.js";
-import {
-  currentPackage,
-  subjectOf,
-  Refusal,
-  type PackageRow,
-  type WorkConfig,
-} from "../work.js";
+import { currentPackage, subjectOf } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { PackageRow, WorkConfig } from "../work-types.js";
 import { requireAuthorOutputs } from "./artifacts.js";
-import { rawSha256, captureInput, readBasisFile, readRepositoryBasis, resolveBasis } from "./basis.js";
+import { captureInput, readBasisFile, readRepositoryBasis, resolveBasis } from "./basis.js";
+import { rawSha256 } from "./raw-digest.js";
 import type { PreparationContent } from "./types.js";
 type Basis = PreparationContent["basis"][number];
 export function matchingInputSources(doc: string, basis: Basis[]) {

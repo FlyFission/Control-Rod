@@ -27,6 +27,10 @@
         "runtime": {
             "$ref": "RuntimeRef.json"
         },
+        "checkout": {
+            "$ref": "CheckoutBinding.json",
+            "description": "Frozen when queued, for an author only. A daemon must refuse an unavailable or changed checkout."
+        },
         "round": {
             "type": "integer",
             "minimum": 1,
@@ -60,8 +64,16 @@
         "error": {
             "type": "string"
         },
+        "failure_kind": {
+            "$ref": "FailureKind.json",
+            "description": "Why the run failed, when the daemon could place it. Absent for older runs and errors it could not place."
+        },
         "trace": {
             "$ref": "ExecutionTrace.json"
+        },
+        "tests": {
+            "$ref": "TestRun.json",
+            "description": "The project's tests as the daemon ran them after this author run. Author runs in a checkout only."
         },
         "lease_expires_at": {
             "type": "string",
@@ -137,9 +149,22 @@
                 {
                     "type": "string",
                     "const": "sandbox"
+                },
+                {
+                    "type": "string",
+                    "const": "usage-limit"
+                },
+                {
+                    "type": "string",
+                    "const": "service-outage"
                 }
             ],
             "description": "The kind of hold, so it reaches whoever may resolve it (the Inbox routes on it)."
+        },
+        "retry_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "For a run queued again after a service outage: it is not handed out before this time."
         },
         "waiting_key": {
             "type": "string",

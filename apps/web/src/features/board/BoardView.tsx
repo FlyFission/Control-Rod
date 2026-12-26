@@ -1,10 +1,17 @@
+import { useOpenNewWork } from "../../lib/newWork.js";
+import { useAgentNow } from "../../lib/agentNow.js";
+import { CLI_ECOSYSTEMS, runnableHere, unavailableNote } from "../../lib/runtimes.js";
+import { selfCheck } from "../../lib/selfCheck.js";
 import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useRouterState } from "@tanstack/react-router";
+import { AutonomyOffer } from "./AutonomyOffer.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { api, explain } from "../../api/client.js";
-import type { WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
-import { COLUMNS } from "../../lib/board.js";
-import { browserPasskeys } from "../../lib/decide.js";
+import { browserPasskeys, passkeysDeferred, signAdmin } from "../../lib/decide.js";
+import type { DataLane, WorkspaceProjectArchivePayload, WorkspaceProjectUpdatePayload } from "../../api/types.js";
+import { useActionLock } from "../../lib/scramLock.js";
+import { COLUMNS, type ColumnId } from "../../lib/board.js";
+import { StopForMe, type StopStep } from "./StopForMe.js";
 import { type Kind, useLook } from "../../lib/kind.js";
 import {
   COLOR_BY_LABEL,
@@ -28,8 +35,15 @@ import {
   selectProject,
   switchModeAndSyncProject,
   useActiveProject,
+  useProjects,
   WorkspaceProjectUser,
 } from "../../lib/projects.js";
+import { useAgentPlatform, useRuntimeHolds, useAgents } from "../../lib/useAgents.js";
+import { PRACTICE_NOTE, usePracticeProjectIds } from "../../lib/practice.js";
+import { FirstRunGuide, type GuideState, guideOpen, wasReleased, useGuideHidden } from "./FirstRunGuide.js";
+import { ALL_SIGNED, cardFlowLine, projectSteps, stepsAsMet } from "../../lib/signing.js";
+import { usePasskeySetting } from "../../lib/passkeySetting.js";
+import type { SigningSteps } from "../../api/types.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { BoardListView } from "./BoardListView.js";
 import { BoardReviewDrawer } from "./BoardReviewDrawer.js";
@@ -38,6 +52,10 @@ import { CaptureCard } from "./CaptureCard.js";
 import { CaptureDrawer } from "./CaptureDrawer.js";
 import { CardActions } from "./CardActions.js";
 import { LensBar } from "./LensBar.js";
+import { AgentMark } from "../../components/AgentMark.js";
+import { NOT_STARTED, councilLanes, laneCounts, laneWords } from "../../lib/council.js";
+import { PromptBar } from "./PromptBar.js";
+import { IssuePicker } from "./IssuePicker.js";
 import { QuickAdd } from "./QuickAdd.js";
 import { type SavedView, deleteView, loadViews, saveView } from "./savedViews.js";
 import { DaemonNotice } from "../../components/DaemonNotice.js";
@@ -45,6 +63,9 @@ import { attentionFirst } from "./boardOrder.js";
 import { OPEN_MODAL, singleKeysOn } from "../../lib/singleKeys.js";
 import { type BoardCard, useBoardData } from "./useBoardData.js";
 import { readString, writeString } from "../../lib/storage.js";
+import { WorkLanesSetting } from "./WorkLanesSetting.js";
+import { CardLink } from "../../components/CardPanel.js";
+import { LANES, LOCAL_ONLY, defaultLaneFor, laneEffect } from "../../components/LanePicker.js";
 import "./board.css";
 
 const VIEW_MODE_KEY = "cr.board-view";
@@ -61,7 +82,7 @@ function readInitialLens(): Lens {
   return parseLens(new URLSearchParams(window.location.search));
 }
 
-type Swimlane = { key: string; label: string; cards: BoardCard[] };
+type Swimlane = { key: string; label: string; cards: BoardCard[]; agent?: boolean };
 
 function BoardColumns({
   children,
@@ -105,11 +126,20 @@ export function BoardView() {
   const mode = useMode();
   const projectUser = useContext(WorkspaceProjectUser);
   const activeProject = useActiveProject();
+  const scramLock = useActionLock();
   const copy = MODE_COPY[mode];
   const otherModes: EngineeringMode[] = (["software", "capital-projects", "nuclear-grade"] as const).filter(
     (m) => m !== mode,
   );
   const [projectError, setProjectError] = useState<string | null>(null);
+  // "Project settings" in a project's ⋯ menu lands here with #project-settings: open it and show it.
+  const projectSettings = useRef<HTMLDetailsElement>(null);
+  const hash = useRouterState({ select: (st) => st.location.hash });
+  useEffect(() => {
+    if (hash !== "project-settings" || !projectSettings.current) return;
+    projectSettings.current.open = true;
+    projectSettings.current.scrollIntoView({ block: "nearest" });
+  }, [hash, activeProject?.id]);
   const [projectPending, setProjectPending] = useState(false);
 
   async function applyProjectChange(change: ProjectChange, fallback: string) {
@@ -119,13 +149,20 @@ export function BoardView() {
     setProjectError(null);
     setProjectPending(true);
     try {
-      const { options } = await api.adminCommandOptions(change.command, change.payload);
-      if (!stillCurrent(startedUnder)) return;
-      const assertion = await browserPasskeys.get(options);
-      if (!stillCurrent(startedUnder)) return;
+      // Project settings and archiving are presses: no passkey. Lowering the default data lane widens
+      // where data may go, so that one change is signed with the passkey.
+      const newLane = change.command === "project.workspace-update" ? change.payload.patch?.lane : undefined;
+      const order = LANES.map((l) => l.value as string);
+      let assertion: Record<string, unknown> | undefined;
+      if (newLane && activeProject && order.indexOf(newLane) < order.indexOf(defaultLaneFor(activeProject)) && !(await passkeysDeferred())) {
+        const { options } = await api.adminCommandOptions(change.command, change.payload);
+        if (!stillCurrent(startedUnder)) return;
+        assertion = await browserPasskeys.get(options);
+        if (!stillCurrent(startedUnder)) return;
+      }
       const saved = change.command === "project.workspace-update"
         ? await api.updateWorkspaceProject(change.payload, assertion)
-        : await api.archiveWorkspaceProject(change.payload, assertion);
+        : await api.archiveWorkspaceProject(change.payload);
       if (!stillCurrent(startedUnder)) return;
       await qc.cancelQueries({ queryKey });
       if (!stillCurrent(startedUnder)) return;
@@ -137,6 +174,8 @@ export function BoardView() {
       qc.setQueryData(queryKey, loadProjects(projectUser));
       void qc.invalidateQueries({ queryKey });
       void qc.invalidateQueries({ queryKey: ["admin"] });
+      // The Plant names its bays by the project's lanes.
+      void qc.invalidateQueries({ queryKey: ["office-figures"] });
     } catch (err) {
       if (stillCurrent(startedUnder)) setProjectError(explain(err, fallback));
     } finally {
@@ -150,6 +189,10 @@ export function BoardView() {
     enabled: activeProject !== null,
   });
 
+  const closedHere = useMemo(
+    () => data.closed.filter((p) => packageMatchesScope(p, mode, activeProject)),
+    [data.closed, mode, activeProject],
+  );
   const scopedCards = useMemo(
     () => data.cards.filter((c) => packageMatchesScope(c.pkg, mode, activeProject)),
     [data.cards, mode, activeProject],
@@ -166,6 +209,10 @@ export function BoardView() {
   const searchRef = useRef<HTMLInputElement>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedCaptureId, setSelectedCaptureId] = useState<string | null>(null);
+  // The card whose words are open in the editor the moment its drawer shows (from its menu or "Edit" after sending).
+  const [editing, setEditing] = useState<{ kind: "card" | "capture"; id: string } | null>(null);
+  // A card just sent from the prompt or Quick add whose Edit was pressed before the board had read it.
+  const [sentToEdit, setSentToEdit] = useState<string | null>(null);
   const [expandedCols, setExpandedCols] = useState<Record<string, boolean>>({});
   const [draggingCard, setDraggingCard] = useState<string | null>(null);
   const [trashOver, setTrashOver] = useState(false);
@@ -226,6 +273,42 @@ export function BoardView() {
   const unknown = data.status === "unknown";
   // An empty board is only claimed from a successful, empty read.
   const empty = !data.loading && data.problems.length === 0 && scopedCards.length === 0 && scopedCaptures.length === 0;
+
+  // The guided first run: each step is ticked from what the server and the person's settings say.
+  const agents = useAgents();
+  const platform = useAgentPlatform();
+  const hold = useRuntimeHolds();
+  const projects = useProjects();
+  const practiceIds = usePracticeProjectIds();
+  const [guideHidden, hideGuide] = useGuideHidden(data.me);
+  // The signing settings a new card here would follow: the active project's, or every step signed
+  // when the board is in Nuclear-grade mode. Unknown with no active project: each project has its own.
+  const boardSigning = mode === "nuclear-grade" ? ALL_SIGNED : activeProject ? projectSteps(activeProject) : undefined;
+  // The board's words follow the real setting: while passkeys are off, a passkey step is a press.
+  const passkeys = usePasskeySetting();
+  const guide: GuideState = {
+    ...(boardSigning ? { signing: boardSigning } : {}),
+    agentReady: agents.rows.some((r) => r.seated && r.state === "ready"),
+    hasRepoProject: projects.some((p) => (p.repo ?? "").trim().length > 0),
+    // The change steps read this board's scope, so the button can always reach the card they name.
+    hasCard: scopedCards.length > 0 || scopedCaptures.length > 0,
+    released: scopedCards.some((c) => wasReleased(c.pkg.status)),
+    // Any accepted change anywhere means the person has done the whole loop once. Practice cards do
+    // not count, so the guide stays until the first real change.
+    accepted: data.cards.some((c) => c.pkg.status === "accepted" && !practiceIds.has(String(c.pkg.project ?? ""))),
+  };
+  const onPractice = activeProject?.practice === true;
+  const showGuide = !data.loading && data.problems.length === 0 && !agents.loading && data.me !== "" && guideOpen(guide, guideHidden);
+  // Until the first card exists the board has nothing to filter, sort or show: the task line, the
+  // agents' state and the guide are the whole first screen. Hiding the guide brings the board back.
+  const firstVisit = showGuide && !onPractice && empty && data.cards.length === 0;
+  const guideCard = guide.released
+    ? scopedCards.find((c) => c.column === "needs-signature" || c.column === "person-verifies")
+    : scopedCards.find((c) => c.pkg.status === "draft");
+  const openNewWork = useOpenNewWork();
+  const openNewChange = () => {
+    if (!scramLock.locked) openNewWork?.();
+  };
   // Counts are facts only after a successful read; after a failed refresh, a drop not yet recovered
   // from, or while the stream is unknown they are what was last read, and before any read they are
   // not shown. Each count also needs every read it is made from (Codex round 3).
@@ -296,7 +379,7 @@ export function BoardView() {
     [scopedCards],
   );
   const scopedAgentsRunning = useMemo(
-    () => scopedCards.filter((c) => c.runActive).length,
+    () => scopedCards.filter((c) => c.runUnderway ?? c.runActive).length,
     [scopedCards],
   );
 
@@ -315,6 +398,8 @@ export function BoardView() {
         }))
         .filter((l) => l.cards.length > 0);
     }
+    // The council: one lane per agent at the table, with what each is doing and waiting on you for.
+    if (lens.groupBy === "agent") return councilLanes(filteredCards).map((l) => ({ ...l, agent: l.key !== NOT_STARTED }));
     if (lens.groupBy === "person") {
       const map = new Map<string, BoardCard[]>();
       for (const c of filteredCards) {
@@ -363,12 +448,30 @@ export function BoardView() {
   const closeDrawer = useCallback(() => {
     setSelectedId(null);
     setSelectedCaptureId(null);
+    setEditing(null);
     const el = triggerRef.current;
     triggerRef.current = null;
     if (el) {
       requestAnimationFrame(() => el.focus());
     }
   }, []);
+
+  // "Edit" on a card just sent: open it once the board has read it; say so if intake already took it in.
+  useEffect(() => {
+    if (sentToEdit === null) return;
+    if (data.captures.some((c) => c.id === sentToEdit)) {
+      setSelectedId(null);
+      setSelectedCaptureId(sentToEdit);
+      setEditing({ kind: "capture", id: sentToEdit });
+      setSentToEdit(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      setSentToEdit(null);
+      setJumpNote("That card has already been taken in. Open it on the board and press Edit.");
+    }, 8000);
+    return () => clearTimeout(t);
+  }, [sentToEdit, data.captures]);
 
   // J / K move across visible board card titles; N jumps to the next one marked Needs you or Blocked.
   // N reads the stream through a ref, so a card's tone is trusted only while the board is live.
@@ -386,6 +489,8 @@ export function BoardView() {
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+      // Keys typed in the side panel (a card, its terminal) belong to it, not to the board behind.
+      if (target?.closest?.(".side-panel")) return;
       if (document.querySelector(OPEN_MODAL)) return;
       if (!singleKeysOn()) return;
       const key = e.key.toLowerCase();
@@ -439,21 +544,49 @@ export function BoardView() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  function handleLaneAgentChange(colId: "drafting" | "agent-check", eco: "claude" | "codex") {
+  // The agents the two columns name now (the column pick, else the project's own), and whether one
+  // agent checks its own work, with a ready agent from another maker to check instead.
+  const runtimesQuery = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes, enabled: activeProject !== null });
+  const draftingAgent = activeProject ? (activeProject.laneAgents?.drafting ?? activeProject.author.ecosystem) : undefined;
+  const checkAgent = activeProject ? (activeProject.laneAgents?.["agent-check"] ?? activeProject.checker.ecosystem) : undefined;
+  // Said under the column pick when that agent can't take new work now (used up or not ready).
+  const agentNow = useAgentNow();
+  const ownCheck = selfCheck(
+    draftingAgent,
+    checkAgent,
+    (runtimesQuery.data?.runtimes ?? []).filter((r) => r.ready).map((r) => r.runtime),
+    COLUMN_AGENTS.filter((a) => runnableHere(a, platform)).map((a) => a.id),
+  );
+
+  function handleLaneAgentChange(colId: "drafting" | "agent-check", eco: string) {
     if (!activeProject) return;
+    // One agent may do both jobs (the checker still works blind, in a fresh context): the pick is kept as made.
     const laneAgents = { ...activeProject.laneAgents, [colId]: eco };
-    const effectiveAuthor = laneAgents.drafting ?? activeProject.author.ecosystem;
-    const effectiveChecker = laneAgents["agent-check"] ?? activeProject.checker.ecosystem;
-    if (effectiveAuthor === effectiveChecker) {
-      laneAgents[colId === "drafting" ? "agent-check" : "drafting"] = eco === "claude" ? "codex" : "claude";
-    }
     void applyProjectChange({
       command: "project.workspace-update",
       payload: { project_id: activeProject.id, patch: { laneAgents } },
     }, "Could not update lane agent oversight.");
   }
 
-  const COLUMN_FOLD_LIMIT = 8;
+  // "Three-way" (above Ready) and "Stop for me" (above sign-off) at the top of the two gated columns: off lets cards pass on their own, on stops
+  // them there for a press. Nuclear-grade boards always stop, so they show no toggle.
+  const STOP_STEP: Partial<Record<ColumnId, StopStep>> = { ready: "release", "needs-signature": "accept" };
+  async function handleStopChange(steps: SigningSteps) {
+    if (!activeProject || projectPending) return;
+    setProjectError(null);
+    setProjectPending(true);
+    try {
+      await signAdmin("project.set-signing-policy", { project_id: activeProject.id, steps });
+      for (const key of ["workspace-projects", "actions", "packages", "office", "inbox"]) await qc.invalidateQueries({ queryKey: [key] });
+    } catch (e) {
+      setProjectError(explain(e, "Could not change where cards stop."));
+    } finally {
+      setProjectPending(false);
+    }
+  }
+
+  // Compact cards are one line each, so a column holds three times as many before it folds.
+  const COLUMN_FOLD_LIMIT = lens.density === "compact" ? 24 : 8;
 
   const renderColumns = (cards: BoardCard[], includeReadyExtras: boolean, Heading: "h2" | "h3", idPrefix: string) =>
     COLUMNS.map((c) => {
@@ -475,6 +608,9 @@ export function BoardView() {
           <div className="bd-col-head">
             <Heading id={headingId}>{copy.boardColumns[c.id]}</Heading>
             <div className="bd-col-head-right">
+              {STOP_STEP[c.id] && activeProject && boardSigning && mode !== "nuclear-grade" && (
+                <StopForMe step={STOP_STEP[c.id]!} steps={boardSigning} pending={projectPending} onChange={(steps) => void handleStopChange(steps)} />
+              )}
               {laneAgentCol && activeProject && laneAgentValue && (
                 <select
                   className="bd-col-agent-select"
@@ -482,10 +618,14 @@ export function BoardView() {
                   title={`Agent runtime for ${copy.boardColumns[c.id]}`}
                   value={laneAgentValue}
                   disabled={projectPending}
-                  onChange={(e) => handleLaneAgentChange(laneAgentCol, e.target.value as "claude" | "codex")}
+                  onChange={(e) => handleLaneAgentChange(laneAgentCol, e.target.value)}
                 >
-                  <option value="claude">Claude</option>
-                  <option value="codex">Codex</option>
+                  {COLUMN_AGENTS.map((a) => (
+                    <option key={a.id} value={a.id} disabled={a.id !== laneAgentValue && !runnableHere(a, platform)} title={hold(a.id).reason}>
+                      {a.short}
+                      {unavailableNote(a, platform) || hold(a.id).note}
+                    </option>
+                  ))}
                 </select>
               )}
               {countsKnown ? (
@@ -498,6 +638,30 @@ export function BoardView() {
               )}
             </div>
           </div>
+          {c.id === "agent-check" && ownCheck && (
+            <p className="bd-col-note small" role="note">
+              {`${agentShort(ownCheck.agent)} is set to both write and check here. A second agent catches more mistakes.`}
+              {ownCheck.instead ? (
+                <>
+                  {" "}
+                  <button type="button" className="btn ghost small" disabled={projectPending} onClick={() => handleLaneAgentChange("agent-check", ownCheck.instead!)}>
+                    {`Let ${agentShort(ownCheck.instead)} check`}
+                  </button>
+                </>
+              ) : runtimesQuery.isSuccess ? (
+                <>
+                  {" "}
+                  <Link to="/agents">Add a second agent</Link>
+                </>
+              ) : null}
+            </p>
+          )}
+          {c.id === "drafting" && draftingAgent && agentNow(draftingAgent, "author") && (
+            <p className="bd-col-note small" role="note">{agentNow(draftingAgent, "author")}</p>
+          )}
+          {c.id === "agent-check" && checkAgent && agentNow(checkAgent, "checker", draftingAgent) && (
+            <p className="bd-col-note small" role="note">{agentNow(checkAgent, "checker", draftingAgent)}</p>
+          )}
           {laneSkills.length > 0 && (
             <details className="bd-col-skills-wrap" aria-label={`Wired PRO skills for ${copy.boardColumns[c.id]}`}>
               <summary className="bd-col-skills-toggle">PRO skills ({laneSkills.length})</summary>
@@ -511,7 +675,8 @@ export function BoardView() {
               </ul>
             </details>
           )}
-          {includeReadyExtras && c.id === "ready" && <QuickAdd />}
+          {includeReadyExtras && c.id === "ready" && <QuickAdd onEditSent={setSentToEdit} />}
+          {includeReadyExtras && c.id === "ready" && <IssuePicker />}
           {includeReadyExtras &&
             c.id === "ready" &&
             visibleCaptures.map((cap) => (
@@ -529,6 +694,13 @@ export function BoardView() {
                   triggerRef.current = document.activeElement as HTMLElement | null;
                   setSelectedId(null);
                   setSelectedCaptureId(cap.id);
+                  setEditing(null);
+                }}
+                onEdit={() => {
+                  triggerRef.current = document.activeElement as HTMLElement | null;
+                  setSelectedId(null);
+                  setSelectedCaptureId(cap.id);
+                  setEditing({ kind: "capture", id: cap.id });
                 }}
               />
             ))}
@@ -541,19 +713,49 @@ export function BoardView() {
               column={x.column}
               stream={data.status}
               runRunning={x.runRunning === true}
+              {...(x.author ? { author: x.author } : {})}
+              {...(x.checker ? { checker: x.checker } : {})}
+              {...(x.facts ? { facts: x.facts } : {})}
               lastKnown={x.lastKnown}
               nuclear={x.nuclear}
+              practice={practiceIds.has(String(x.pkg.project ?? ""))}
               selected={selectedId === x.pkg.id}
               edgeColor={edgeColor(x, lens)}
               compact={lens.density === "compact"}
-              actions={<CardActions card={x} />}
+              {...(data.splits.get(x.pkg.id) ? { split: data.splits.get(x.pkg.id)! } : {})}
+              actions={
+                <CardActions
+                  card={x}
+                  onEdit={() => {
+                    triggerRef.current = document.activeElement as HTMLElement | null;
+                    setSelectedCaptureId(null);
+                    setSelectedId(x.pkg.id);
+                    setEditing({ kind: "card", id: x.pkg.id });
+                  }}
+                  onReview={() => {
+                    triggerRef.current = document.activeElement as HTMLElement | null;
+                    setSelectedCaptureId(null);
+                    setSelectedId(x.pkg.id);
+                    setEditing(null);
+                  }}
+                />
+              }
               {...(data.unknownSince ? { unknownSince: data.unknownSince } : {})}
               {...(x.owner ? { owner: x.owner } : {})}
               {...(x.retry ? { onRetry: x.retry } : {})}
+              {...(x.waitingOn ? { waitingOn: x.waitingOn } : {})}
+              {...(x.runningRunId ? { runningRunId: x.runningRunId } : {})}
               onOpen={() => {
                 triggerRef.current = document.activeElement as HTMLElement | null;
                 setSelectedCaptureId(null);
                 setSelectedId(x.pkg.id);
+                setEditing(null);
+              }}
+              onOpenCard={(id) => {
+                triggerRef.current = document.activeElement as HTMLElement | null;
+                setSelectedCaptureId(null);
+                setSelectedId(id);
+                setEditing(null);
               }}
             />
           ))}
@@ -581,6 +783,7 @@ export function BoardView() {
 
   return (
     <div className="bd" data-look={look} data-mode={mode} data-density={lens.density}>
+      <PromptBar mode={mode} onEditSent={setSentToEdit} />
       <header className="bd-head">
         <div className="bd-head-top">
           <h1 id="board-title">{activeProject ? activeProject.name : "Board"}</h1>
@@ -605,7 +808,7 @@ export function BoardView() {
           ) : (
             <p className="bd-counts">Counts unknown until the work is read</p>
           )}
-          <div className="bd-head-controls">
+          {!firstVisit && <div className="bd-head-controls">
             <input
               ref={searchRef}
               type="search"
@@ -633,10 +836,13 @@ export function BoardView() {
                 List
               </button>
             </div>
-          </div>
+          </div>}
         </div>
         {activeProject && (
           <div className="bd-project-bar" role="region" aria-label="Active project settings">
+            {/* Set once and rarely touched: folded away so the board leads with the work. */}
+            <details className="bd-project-settings" id="project-settings" ref={projectSettings}>
+              <summary className="btn small">Project settings</summary>
             <div className="bd-project-bar-left">
               <span className="tag">{copy.label}</span>
               <label className="bd-project-repo-ctl">
@@ -679,30 +885,49 @@ export function BoardView() {
                     )}
                 </select>
               </label>
-              <span className="mono small muted">
-                {activeProject.laneAgents?.drafting ?? activeProject.author.ecosystem} →{" "}
-                {activeProject.laneAgents?.["agent-check"] ?? activeProject.checker.ecosystem}
-              </span>
+              <label className="bd-project-repo-ctl" title={laneEffect(defaultLaneFor(activeProject))}>
+                <span className="small muted">New cards' data lane:</span>
+                <select
+                  aria-label="Project default data lane"
+                  className="bd-lens-select"
+                  value={defaultLaneFor(activeProject)}
+                  disabled={projectPending}
+                  onChange={(e) => {
+                    void applyProjectChange({
+                      command: "project.workspace-update",
+                      payload: { project_id: activeProject.id, patch: { lane: e.target.value as DataLane } },
+                    }, "Could not update the project's data lane.");
+                  }}
+                >
+                  {LANES.map((l) => (
+                    <option key={l.value} value={l.value}>
+                      {l.label}{LOCAL_ONLY.has(l.value) ? " (stays on this computer)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <WorkLanesSetting
+                key={`${activeProject.id}:${JSON.stringify(activeProject.work_lanes ?? null)}`}
+                current={activeProject.work_lanes}
+                pending={projectPending}
+                onSave={(work_lanes) =>
+                  void applyProjectChange({
+                    command: "project.workspace-update",
+                    payload: { project_id: activeProject.id, patch: { work_lanes } },
+                  }, "Could not update the Plant bays.")
+                }
+              />
+              <p className="small muted">Rename or archive it from the ⋯ beside its name under Projects.</p>
             </div>
+            </details>
             <div className="bd-project-bar-actions">
               <button type="button" className="btn small" onClick={() => selectProject(projectUser, null)}>
                 All {copy.label}
               </button>
-              <button
-                type="button"
-                className="btn small"
-                disabled={projectPending}
-                onClick={() => void applyProjectChange({
-                  command: "project.workspace-archive",
-                  payload: { project_id: activeProject.id },
-                }, "Could not archive project.")}
-              >
-                Archive project
-              </button>
             </div>
           </div>
         )}
-        <LensBar
+        {!firstVisit && <LensBar
           lens={lens}
           cards={scopedCards}
           countsStatus={data.counts}
@@ -710,7 +935,7 @@ export function BoardView() {
           onChange={updateLens}
           onSaveView={handleSaveView}
           onDeleteView={handleDeleteView}
-        />
+        />}
         <DaemonNotice running={data.agentsRunning} />
         {unknown && (
           <p className="bd-unknown" role="status">
@@ -734,6 +959,8 @@ export function BoardView() {
           </p>
         )}
       </header>
+      {/* One banner above the columns at a time: the first-run guide comes first, the autonomy offer after it. */}
+      {activeProject && !showGuide && <AutonomyOffer key={activeProject.id} project={activeProject} />}
       <p className="sr-only" role="status">
         {jumpNote ?? ""}
       </p>
@@ -763,7 +990,8 @@ export function BoardView() {
           </button>
         </div>
       )}
-      {otherModeGroups.length > 0 && hiddenProtected === 0 && (
+      {/* Work in another mode is mentioned only when this view has nothing to show, not on every visit. */}
+      {otherModeGroups.length > 0 && hiddenProtected === 0 && empty && (
         <div className="bd-guard" role="status">
           <span>
             {otherModeGroups
@@ -801,7 +1029,29 @@ export function BoardView() {
           </button>
         </div>
       )}
-      {empty && (
+      {onPractice && (
+        <section className="bd-practice-note" aria-labelledby="bd-practice-title">
+          <h2 id="bd-practice-title" className="small">Practice run</h2>
+          <p className="small">{PRACTICE_NOTE}</p>
+          <ol className="small muted">
+            <li>The practice agent reads the request and writes a plan. The card then waits in Ready for you.</li>
+            <li>Open the card, read the plan and press Release.{passkeys === "on" ? " Your passkey signs it." : ""}</li>
+            <li>The practice agent does the work, and the practice checker checks it.</li>
+            <li>Open the card again, read the result and press Accept. No pull request is opened.</li>
+          </ol>
+        </section>
+      )}
+      {showGuide && !onPractice && (
+        <FirstRunGuide
+          state={guide}
+          mode={mode}
+          onNewChange={openNewChange}
+          onHide={hideGuide}
+          newChangeLocked={scramLock.locked ? (scramLock.why ?? "Held by a SCRAM") : undefined}
+          onOpenCard={guideCard ? () => setSelectedId(guideCard.pkg.id) : undefined}
+        />
+      )}
+      {empty && !showGuide && !onPractice && (
         <section className="bd-empty-card" aria-label="Getting started">
           <div className="bd-empty-copy">
             <h2>
@@ -812,24 +1062,24 @@ export function BoardView() {
                   : "No software changes in flight yet"}
             </h2>
             <p className="small muted">
-              Add a card to capture a task. Choose its data lane before an agent starts drafting.
+              Describe what you want done. An agent drafts a plan.{" "}
+              {boardSigning ? cardFlowLine(stepsAsMet(boardSigning, passkeys)) : "Each project's settings, under What needs your passkey, say whether it starts on its own and how it is accepted."}
             </p>
           </div>
           <div className="bd-empty-actions">
             <button
               type="button"
               className="btn primary"
-              onClick={() => document.querySelector<HTMLButtonElement>(".places-cta")?.click()}
+              disabled={scramLock.locked}
+              title={scramLock.why}
+              onClick={openNewChange}
             >
               + {copy.newCta} <kbd>C</kbd>
             </button>
-            <Link to="/packages" className="btn">
-              Open Packages
-            </Link>
           </div>
         </section>
       )}
-      <div className={hasDrawer ? "bd-workspace has-drawer" : "bd-workspace"}>
+      {!firstVisit && <div className={hasDrawer ? "bd-workspace has-drawer" : "bd-workspace"}>
         {viewMode === "list" ? (
           <BoardListView
             cards={filteredCards}
@@ -855,10 +1105,12 @@ export function BoardView() {
             {lanes.map((lane, idx) => (
               <section key={lane.key} className="bd-lane" aria-labelledby={`bd-lane-${lane.key}`}>
                 <div className="bd-lane-head">
+                  {lane.agent && <AgentMark id={lane.key} name={lane.label} size={22} />}
                   <h2 id={`bd-lane-${lane.key}`}>{lane.label}</h2>
                   <span className="mono muted">
                     {data.counts === "last-known" ? `Last known: ${lane.cards.length}` : lane.cards.length}
                   </span>
+                  {lens.groupBy === "agent" && laneWords(laneCounts(lane.cards)) && <span className="bd-lane-council small">{laneWords(laneCounts(lane.cards))}</span>}
                 </div>
                 <BoardColumns label={`${lane.label} stages`} columnLabels={copy.boardColumns}>
                   {renderColumns(lane.cards, idx === 0, "h3", `bd-col-${lane.key}`)}
@@ -873,14 +1125,24 @@ export function BoardView() {
         )}
         {selectedId && (
           <BoardReviewDrawer
+            key={editing?.kind === "card" && editing.id === selectedId ? `${selectedId}:edit` : selectedId}
             packageId={selectedId}
+            startEditing={editing?.kind === "card" && editing.id === selectedId}
             {...(selectedCard ? { initialPkg: selectedCard.pkg } : {})}
             mode={mode}
             onClose={closeDrawer}
           />
         )}
-        {selectedCapture && <CaptureDrawer key={selectedCapture.id} capture={selectedCapture} onClose={closeDrawer} />}
-      </div>
+        {selectedCapture && (
+          <CaptureDrawer
+            key={`${selectedCapture.id}${editing?.kind === "capture" && editing.id === selectedCapture.id ? ":edit" : ""}`}
+            capture={selectedCapture}
+            startEditing={editing?.kind === "capture" && editing.id === selectedCapture.id}
+            onReplaced={() => closeDrawer()}
+            onClose={closeDrawer}
+          />
+        )}
+      </div>}
       {draggingCard && (
         <div
           className={trashOver ? "bd-trash-zone active" : "bd-trash-zone"}
@@ -907,7 +1169,7 @@ export function BoardView() {
           </span>
         </div>
       )}
-      <div className="bd-legend" aria-label="Color legend">
+      {!firstVisit && <div className="bd-legend" aria-label="Color legend">
         <span className="bd-legend-title">Color: {COLOR_BY_LABEL[lens.colorBy]}</span>
         {legendItems.map((item) => (
           <span key={item.label} className="bd-legend-item">
@@ -922,7 +1184,32 @@ export function BoardView() {
               ? `Last known: ${filteredCards.length} of ${scopedCards.length}`
               : `${filteredCards.length} of ${scopedCards.length}`}
         </span>
-      </div>
+      </div>}
+      {closedHere.length > 0 && (
+        <details className="bd-closed">
+          <summary className="bd-link small">Closed cards ({closedHere.length})</summary>
+          <ul className="bd-closed-list">
+            {closedHere.map((p) => (
+              <li key={p.id}>
+                <CardLink id={p.id} className="bd-closed-row">
+                  <span>{p.title}</span>
+                  <span className="mono small muted">{p.id}</span>
+                </CardLink>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }
+
+/** An agent's short name, as the column picker shows it. */
+const agentShort = (id: string) => COLUMN_AGENTS.find((a) => a.id === id)?.short ?? id;
+
+/** Every agent Control Rod can run, by the short name the column picker shows. */
+const COLUMN_AGENTS = CLI_ECOSYSTEMS.filter((e) => e.runnable).map((e) => ({
+  id: e.id,
+  runnable: e.runnable,
+  short: e.id === "agy" ? "Antigravity" : e.label.replace(/ (Code|CLI)( \(.*\))?$/, ""),
+}));

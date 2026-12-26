@@ -1,0 +1,16 @@
+$ python3 (script at the end of this file) over the verdict table in docs/research/architecture-audit-2026-12/03-threat-model-recheck.md
+partly: 12
+holds, with a note: 3
+holds: 1
+rows: 16
+
+script:
+import re,collections
+t=open('03-threat-model-recheck.md').read()
+sec=t.split('## Verdict table')[1].split('Counts by verdict')[0]
+c=collections.Counter()
+for l in sec.splitlines():
+    m=re.match(r'\| (\d+) \| (.*?) \| (.*?) \| (.*?) \| (.*?) \|$',l)
+    if m: c[m.group(3)]+=1
+for k,v in c.items(): print(f"{k}: {v}")
+print("rows:",sum(c.values()))

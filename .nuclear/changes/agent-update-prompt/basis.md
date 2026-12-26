@@ -27,6 +27,14 @@ The owner chose, on 2026-11-22, to extend the contract for a panel in the web ap
 
 The idea is Orchestrator's; no code was copied (THIRD_PARTY_NOTICES.md).
 
+## Amendment 2026-12-08
+
+- Claude Code and Codex found outside npm's global folder are now offered their own updater (`claude update`, `codex update`) in the app card and in `controlrod agents update`, which still shows the command and asks first.
+- R-11 holds: `Status.Command` stays nil for it, so the daemon reports `npm_global` false and no command text; the app builds the command from a fixed table by agent id, and only when the daemon's note says the agent was found outside npm (a row kept from an incomplete check, R-12, has no such note and offers no command).
+- R-03's stop condition "a command offered for a non-npm install" is narrowed to "an npm command offered for a non-npm install": the agent's own updater updates the copy it belongs to.
+- The vendor's updater chooses the version and the method; Control Rod does not fix the version for it.
+- No owner decision is recorded for this amendment: it is the authoring agent's choice, open to the owner.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

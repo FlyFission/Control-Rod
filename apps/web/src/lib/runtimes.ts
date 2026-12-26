@@ -2,6 +2,24 @@
  * Integrated and planned CLI ecosystems, models, and reasoning effort levels
  * for Author (Originator) and Checker (Verifier) agent assignments.
  */
+import registry from "../../../../daemon/internal/runner/models.json";
+
+/** One entry of the daemon's model registry, the one list of models Control Rod will run. */
+interface RegisteredModel {
+  id: string;
+  harness: string;
+  deciding: boolean;
+}
+
+/**
+ * The models the daemon registers for a runnable CLI, deciding models first, after the CLI's own
+ * default. Read from daemon/internal/runner/models.json at build time, so the pickers never offer a
+ * model the daemon would refuse, and a model added there shows here without a second list.
+ */
+function registered(harness: string): string[] {
+  const own = (registry.models as readonly RegisteredModel[]).filter((m) => m.harness === harness);
+  return ["default", ...own.filter((m) => m.deciding).map((m) => m.id), ...own.filter((m) => !m.deciding).map((m) => m.id)];
+}
 
 export type CliEcosystemId =
   | "claude"
@@ -12,8 +30,7 @@ export type CliEcosystemId =
   | "cursor"
   | "copilot"
   | "aider"
-  | "cline"
-  | "ollama";
+  | "cline";
 export type ReasoningLevel =
   | "default"
   | "off"
@@ -37,21 +54,43 @@ export interface CliEcosystem {
   modelDefaultReasoning?: Readonly<Record<string, ReasoningLevel>>;
 }
 
+/**
+ * The runtimes a person can pick to author in a repository checkout. Antigravity's file tools can
+ * only be fenced outside the home folder, so it never authors there. Grok CLI and OpenCode author
+ * in a checkout when picked; the dispatcher never seats them there on its own yet (API runtimes.ts
+ * CHECKOUT_AUTHORS_WHEN_PICKED).
+ */
+export const CHECKOUT_AUTHORS: readonly CliEcosystemId[] = ["claude", "codex", "grok", "opencode"];
+
+/**
+ * The runtimes Control Rod starts on macOS only: their sandboxes have been checked there alone
+ * (daemon adapter_agy.go ConfinementGap). Elsewhere the daemon never starts them. Grok CLI and
+ * OpenCode are fenced on macOS and Linux (adapter_grok.go, adapter_opencode.go).
+ */
+export const MACOS_ONLY: readonly CliEcosystemId[] = ["agy"];
+
+/**
+ * Whether Control Rod can start this runtime on the platform the daemon reported ("darwin", "linux",
+ * "wsl2"). An unknown platform (no daemon report yet) is not gated, so nothing is hidden on a guess.
+ */
+export function runnableHere(eco: Pick<CliEcosystem, "id" | "runnable">, platform: string | undefined): boolean {
+  if (!eco.runnable) return false;
+  return !MACOS_ONLY.includes(eco.id) || platform === undefined || platform === "darwin";
+}
+
+/** Words after a runtime's name in a picker when it cannot be chosen here, or "" when it can. */
+export function unavailableNote(eco: Pick<CliEcosystem, "id" | "runnable">, platform: string | undefined): string {
+  if (!eco.runnable) return ": not yet runnable";
+  return runnableHere(eco, platform) ? "" : ": macOS only";
+}
+
 export const CLI_ECOSYSTEMS: readonly CliEcosystem[] = [
   {
     id: "claude",
     label: "Claude Code",
     cliCommand: "claude",
     runnable: true,
-    models: [
-      "default",
-      "claude-sonnet-4-6",
-      "claude-opus-4-6",
-      "claude-haiku-4-5",
-      "claude-sonnet-4-5",
-      "claude-opus-4-5",
-      "claude-sonnet-5-5",
-    ],
+    models: registered("claude"),
     reasoningLevels: ["default", "low", "medium", "high", "max"],
     modelReasoningLevels: {
       default: ["default", "low", "medium", "high", "max"],
@@ -84,17 +123,7 @@ export const CLI_ECOSYSTEMS: readonly CliEcosystem[] = [
     label: "Codex CLI",
     cliCommand: "codex",
     runnable: true,
-    models: [
-      "default",
-      "gpt-5-codex",
-      "gpt-6.2-sol",
-      "gpt-6.2-astra",
-      "gpt-6.1-sol",
-      "gpt-6.1-terra",
-      "gpt-6-sol",
-      "gpt-6-astra",
-      "gpt-5.6-sol",
-    ],
+    models: registered("codex"),
     reasoningLevels: ["default", "low", "medium", "high", "xhigh"],
     modelReasoningLevels: {
       default: ["default", "low", "medium", "high", "xhigh"],
@@ -112,57 +141,38 @@ export const CLI_ECOSYSTEMS: readonly CliEcosystem[] = [
     id: "agy",
     label: "Antigravity CLI (AGY)",
     cliCommand: "agy",
-    runnable: false,
-    models: ["argon", "gemini-2.5-pro", "gemini-2.5-flash"],
-    reasoningLevels: ["low", "medium", "high", "max"],
-    modelReasoningLevels: {
-      argon: ["low", "medium", "high", "max"],
-      "gemini-2.5-pro": ["low", "medium", "high"],
-      "gemini-2.5-flash": ["off", "minimal", "low", "medium", "high"],
-    },
-    defaultModel: "argon",
-    defaultReasoning: "high",
-    modelDefaultReasoning: {
-      "gemini-2.5-pro": "medium",
-      "gemini-2.5-flash": "medium",
-    },
+    runnable: true,
+    // Antigravity model ids carry their own effort.
+    models: registered("agy"),
+    reasoningLevels: ["default"],
+    defaultModel: "default",
+    defaultReasoning: "default",
   },
+
   {
     id: "opencode",
     label: "OpenCode",
     cliCommand: "opencode",
-    runnable: false,
-    models: ["default", "claude-sonnet-4-5", "gpt-5.4", "deepseek-r1"],
-    reasoningLevels: ["default", "low", "medium", "high"],
-    modelReasoningLevels: {
-      default: ["default"],
-      "claude-sonnet-4-5": ["low", "medium", "high", "max"],
-      "gpt-5.4": ["low", "medium", "high", "xhigh"],
-      "deepseek-r1": ["low", "medium", "high"],
-    },
+    runnable: true,
+    // Open models only, written provider/model. "default" is OpenCode Zen's free model (daemon
+    // adapter_opencode.go opencodeDefaultModel); the others are free Zen models `opencode models`
+    // listed in OpenCode 1.19.6. Claude, GPT, Gemini and Grok models have their own seats.
+    models: ["default", "opencode/glm-5.3-flash-free", "opencode/deepseek-v4.1-flash-free"],
+    reasoningLevels: ["default"],
     defaultModel: "default",
     defaultReasoning: "default",
-    modelDefaultReasoning: {
-      "claude-sonnet-4-5": "medium",
-      "gpt-5.4": "medium",
-      "deepseek-r1": "medium",
-    },
   },
   {
     id: "grok",
     label: "Grok CLI",
     cliCommand: "grok",
-    runnable: false,
-    models: ["grok-code-fast-1", "grok-4", "grok-3"],
-    reasoningLevels: ["low", "medium", "high"],
-    modelReasoningLevels: {
-      "grok-code-fast-1": ["off", "low", "medium"],
-      "grok-4": ["low", "medium", "high"],
-      "grok-3": ["off", "low", "high"],
-    },
-    defaultModel: "grok-code-fast-1",
-    defaultReasoning: "medium",
+    runnable: true,
+    models: registered("grok"),
+    reasoningLevels: ["default"],
+    defaultModel: "default",
+    defaultReasoning: "default",
   },
+
   {
     id: "cursor",
     label: "Cursor Agent",
@@ -235,25 +245,6 @@ export const CLI_ECOSYSTEMS: readonly CliEcosystem[] = [
     modelDefaultReasoning: {
       "claude-sonnet-4-5": "medium",
       "deepseek-r1": "medium",
-    },
-  },
-  {
-    id: "ollama",
-    label: "Ollama Local",
-    cliCommand: "ollama",
-    runnable: false,
-    models: ["qwen2.5-coder:32b", "deepseek-r1:32b", "llama3.3:70b"],
-    reasoningLevels: ["off", "low", "medium", "high"],
-    modelReasoningLevels: {
-      "qwen2.5-coder:32b": ["off", "low", "medium", "high"],
-      "deepseek-r1:32b": ["low", "medium", "high"],
-      "llama3.3:70b": ["off"],
-    },
-    defaultModel: "qwen2.5-coder:32b",
-    defaultReasoning: "off",
-    modelDefaultReasoning: {
-      "deepseek-r1:32b": "medium",
-      "llama3.3:70b": "off",
     },
   },
 ];

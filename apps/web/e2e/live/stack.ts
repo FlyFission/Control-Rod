@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { makeAttestation, type Attestation } from "./passkey.js";
 
 export const repoRoot = resolve(fileURLToPath(new URL("../../../../", import.meta.url)));
-const AGENT_BINARIES = ["claude", "codex", "opencode", "grok", "gemini", "antigravity", "ollama", "agy"];
+const AGENT_BINARIES = ["claude", "codex", "opencode", "grok", "gemini", "antigravity", "agy"];
 
 function freePort(): Promise<number> {
   return new Promise((ok, bad) => {
@@ -122,6 +122,9 @@ export async function startStack(opts: { name: string; env?: Record<string, stri
     CONTROLROD_PORT: String(port),
     CONTROLROD_PG_PORT: String(pgPort),
     CONTROLROD_FAKE_SCRIPTS: fake,
+    // Passkeys are deferred by default (.nuclear/changes/passkeys-where-they-protect); these suites drive the real
+    // ceremony with a software passkey, so they start the control plane with passkeys on, as the API test harness does.
+    CONTROLROD_PASSKEYS: "on",
     ...opts.env,
   };
   const daemonBin = opts.daemon === false ? "" : daemonBinary();
@@ -153,7 +156,8 @@ export async function startStack(opts: { name: string; env?: Record<string, stri
     log: (w) => (existsSync(logs[w]) ? readFileSync(logs[w], "utf8") : ""),
     daemonRunning: () => !!daemon && daemon.exitCode === null && daemon.signalCode === null,
     async startApi() {
-      api = launch("node", [join(repoRoot, "services/api/dist/server.js")], env, logs.api, as);
+      // The control plane offers the daemon's fake runtime only where this is set, as the daemon does.
+      api = launch("node", [join(repoRoot, "services/api/dist/server.js")], { ...env, CONTROLROD_ALLOW_FAKE: "1" }, logs.api, as);
       await health(true);
     },
     async stopApi(signal = "SIGTERM") {

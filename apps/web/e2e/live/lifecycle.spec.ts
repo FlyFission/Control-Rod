@@ -2,12 +2,12 @@
  * Functional pass (@functional): one card's whole life on the real stack, in each browser, with a
  * screenshot and an axe WCAG 2.2 AA scan at every step a person stops at.
  *
- * capture -> classify lane -> intake drafts two packages -> release (passkey) -> author run ->
+ * capture (in the project's data lane) -> intake drafts two packages -> release (passkey) -> author run ->
  * pre-check held for an independent runtime -> owner override (passkey) -> pre-check passes ->
  * accept (passkey) -> Accepted. Then the dependent package becomes releasable.
  */
 import { expect, test } from "./fixtures.js";
-import { addCard, card, classify, column, decisionsOf, drawer, openCase, SCOPE_REQUEST, signOverride, waitForText, packages } from "./flows.js";
+import { addCard, card, column, decisionsOf, drawer, openCase, SCOPE_REQUEST, signOverride, waitForText, packages } from "./flows.js";
 
 test.describe("@functional card lifecycle", () => {
   test("a request goes from a typed line to an accepted package", async ({ page, journal, stack, owner }) => {
@@ -16,9 +16,8 @@ test.describe("@functional card lifecycle", () => {
 
     const request = `${SCOPE_REQUEST} (lifecycle)`;
     await addCard(page, request);
-    await journal.step("capture-unclassified");
+    await journal.step("capture-added");
 
-    await classify(page, request);
     await expect.poll(async () => (await packages(page, stack)).filter((p) => !before.has(p.id)).length, { timeout: 60000 }).toBe(2);
     const fresh = (await packages(page, stack)).filter((p) => !before.has(p.id));
     const survey = fresh.find((p) => p.id.endsWith("-SURVEY"))!.id;
@@ -27,7 +26,7 @@ test.describe("@functional card lifecycle", () => {
     await journal.step("intake-drafted");
 
     await card(page, survey).locator(".bd-title").click();
-    const release = drawer(page).getByRole("button", { name: "Release", exact: true });
+    const release = drawer(page).getByRole("button", { name: "Yes, start it", exact: true });
     await expect(release).toBeVisible();
     await journal.step("review-drawer-draft");
     const asked = owner.ceremonies.length;
@@ -37,18 +36,24 @@ test.describe("@functional card lifecycle", () => {
     await page.keyboard.press("Escape");
 
     await openCase(page, stack, survey);
-    await waitForText(page, "Held: waiting for an independent runtime");
+    // The hold is said in plain words since #430 (2ab768ce): the author cannot check its own card and no other agent is ready.
+    await waitForText(page, /so it can't also check it, and no other agent is ready/);
     await journal.step("precheck-held");
-    // The board's next step for a held pre-check is the hold, not "Return for revision".
+    // The board's next step for a held pre-check is the hold, not "Return for revision" (the card reads "Check waiting: ..." since #250, 063d08b7).
     await page.goto(stack.url + "/board");
-    await expect(card(page, survey), "the board says the pre-check is held").toContainText(/Pre-check held/, { timeout: 30000 });
+    await expect(card(page, survey), "the board says the pre-check is held").toContainText(/Check waiting/, { timeout: 30000 });
     await openCase(page, stack, survey);
     await signOverride(page);
     await waitForText(page, /Pre-check[\s\S]*pass/i);
     await journal.step("precheck-passed");
 
-    const accept = page.getByRole("button", { name: "Accept", exact: true });
-    await expect(accept).toBeVisible({ timeout: 30000 });
+    // The "Accept" in the card's head only takes the person to the signing bar on the Review tab, where the evidence is
+    // (cd7bb994, "Open now" group); the decision is signed there, in "Your decision".
+    const headAccept = page.getByRole("group", { name: "Open now" }).getByRole("button", { name: "Accept", exact: true });
+    await expect(headAccept).toBeVisible({ timeout: 30000 });
+    await headAccept.click();
+    const accept = page.getByRole("region", { name: "Your decision" }).getByRole("button", { name: "Accept", exact: true });
+    await expect(accept).toBeVisible();
     await accept.click();
     await expect.poll(async () => (await decisionsOf(page, stack, survey)).map((d) => d.kind)).toEqual(["release", "accept"]);
     await expect(page.getByText(/Accept rev 0 by/)).toBeVisible({ timeout: 30000 });
@@ -60,7 +65,7 @@ test.describe("@functional card lifecycle", () => {
 
     // The dependent package now has its input accepted: releasing it must be open.
     await card(page, sow).locator(".bd-title").click();
-    await expect(drawer(page).getByRole("button", { name: "Release", exact: true })).toBeEnabled();
+    await expect(drawer(page).getByRole("button", { name: "Yes, start it", exact: true })).toBeEnabled();
     expect(journal.pageErrors).toEqual([]);
   });
 });

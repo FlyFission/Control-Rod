@@ -6,13 +6,17 @@ const GROUND = ["#101012"];
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const tokensCss = read("./tokens.css");
-const tokens = tokenColors(tokensCss);
+// The control room palette (--plant-*, generated from design/art/palette.json) is measured like any token.
+const tokens = { ...tokenColors(tokensCss), ...tokenColors(read("./plant-palette.css")) };
 const GROUNDS = ["ground", "surface", "panel"] as const;
 const files = {
   "styles.css": read("../styles.css"),
-  "floor.css": read("../features/floor/floor.css"),
   "office.css": read("../features/office/office.css"),
   "board.css": read("../features/board/board.css"),
+  "screens.css": read("../pages/screens.css"),
+  "control-room.css": read("../pages/control-room.css"),
+  "agents.css": read("../components/agents.css"),
+  "shell.css": read("../components/shell.css"),
 };
 
 /**
@@ -40,6 +44,26 @@ describe("text contrast", () => {
 
   it("keeps text on its own fill at AA", () => {
     expect(ratio(tokens["accent-ink"]!, tokens["accent"]!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("keeps [data-contrast=\"high\"] tokens at AAA for text and AA+ for states", () => {
+    const hcMatch = /\[data-contrast="high"\]\s*\{([^{}]*)\}/.exec(tokensCss);
+    expect(hcMatch).not.toBeNull();
+    const hc: Record<string, string> = { ...tokens };
+    for (const m of hcMatch![1]!.matchAll(/--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{3,6})\s*;/g)) {
+      hc[m[1]!] = m[2]!;
+    }
+    for (const name of ["text", "text-2", "muted", "needs", "stuck"]) {
+      for (const g of GROUNDS) {
+        expect(ratio(hc[name]!, hc[g]!), `high-contrast --${name} on --${g}`).toBeGreaterThanOrEqual(7);
+      }
+    }
+    for (const name of ["accent", "changed", "done", "idle"]) {
+      for (const g of GROUNDS) {
+        expect(ratio(hc[name]!, hc[g]!), `high-contrast --${name} on --${g}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(ratio(hc["accent-ink"]!, hc["accent"]!)).toBeGreaterThanOrEqual(7);
   });
 
   const grounds = GROUNDS.map((g) => tokens[g]!);
@@ -99,13 +123,6 @@ describe("the contrast scan itself", () => {
    * written in a form the scan reads or added below, with a look at how it renders.
    */
   const RECORDED_EXCEPTIONS: string[] = [
-    // Near-opaque 8-digit hex fills (alpha 0.85 to 0.96) on scene labels and a gallery badge. What
-    // shows through is art the scan cannot see. Treated as opaque they measure 13.39:1 to 16.62:1
-    // (.nuclear/changes/reading-comfort/evidence/unmeasured-fills-opaque.txt).
-    "floor.css .floor-station-label > span: background #162330e8",
-    "floor.css .floor-station-label small: background #122030ef",
-    "floor.css .floor-actor-code, .floor-actor-status: background #0e1b2af5",
-    "floor.css .floor-theme-number: background #10202bd9",
     // The plate colour is a custom property each office theme may set; the browser harness measures
     // plate contrast as drawn, for every theme (e2e/office-harness.spec.ts).
     "office.css .office-figure-code: background var(--office-plate)",

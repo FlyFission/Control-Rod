@@ -1,14 +1,19 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { CloseX } from "../../components/CloseX.js";
+import { backdropClose } from "../../lib/dismiss.js";
+import "./scram-banner.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client.js";
 import type { ScramDetail, ScramEvent, ScramSummary } from "../../api/types.js";
-import { type Passkeys, browserPasskeys, signAdmin } from "../../lib/decide.js";
+import { NOTE_FALLBACK, type Passkeys, browserPasskeys, noteOr, signAdmin } from "../../lib/decide.js";
 import { time } from "../../lib/format.js";
+import { projectDisplayName, useActiveProject, useProjects } from "../../lib/projects.js";
+import { markScram } from "../../lib/scramTiming.js";
 
 /**
  * SCRAM from the office (specification 22a; plan task 4.10; OV-12). The scope, and what it will stop,
  * is stated before anything fires, counted by the control plane with the pull's own selection; firing
- * needs a reason and the person's passkey; the control plane stops the runs, revokes their credentials
+ * needs a reason and one press (stopping is always safe, so no passkey); the control plane stops the runs, revokes their credentials
  * and quarantines whatever they report. The office then shows the stop as it happens and its recorded
  * latency, and the staged way back: review what each stopped run reported, then restart by package,
  * discipline or everything, each with a reason.
@@ -23,36 +28,21 @@ export const COUNT_PATIENCE_MS = 6000;
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, a[href], [tabindex]:not([tabindex="-1"])';
 
 /**
- * The SCRAM control. It stays available while presenting, since an emergency stop is never hidden;
- * presenting, its count names no runs.
+ * The SCRAM dialog, opened from the top bar's switch (components/ScramSwitch.tsx). SCRAM stays available
+ * while presenting, since an emergency stop is never hidden; presenting, its count names no runs.
  */
-export function ScramControl({ passkeys = browserPasskeys, presenting = false, patienceMs = COUNT_PATIENCE_MS }: { passkeys?: Passkeys; presenting?: boolean; patienceMs?: number }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  // Focus goes back to the control that opened the dialog.
-  const close = () => {
-    setOpen(false);
-    queueMicrotask(() => trigger.current?.focus());
-  };
-  return (
-    <>
-      <button ref={trigger} type="button" className="btn small danger scram-trigger" onClick={() => setOpen(true)} aria-haspopup="dialog">
-        SCRAM
-      </button>
-      {open && <ScramDialog passkeys={passkeys} presenting={presenting} patienceMs={patienceMs} onClose={close} />}
-    </>
-  );
-}
-
-function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: Passkeys; presenting: boolean; patienceMs: number; onClose: () => void }) {
+export function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: Passkeys; presenting: boolean; patienceMs: number; onClose: () => void }) {
   const qc = useQueryClient();
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const firstScope = useRef<HTMLInputElement>(null);
   const admin = useQuery({ queryKey: ["admin"], queryFn: () => api.admin() });
-  const [scope, setScope] = useState<"organization" | "project">("organization");
-  const [project, setProject] = useState("");
-  const [reason, setReason] = useState("");
+  // Starts on the project open in the sidebar, if one is: the usual reason to reach for SCRAM.
+  const active = useActiveProject();
+  const [scope, setScope] = useState<"organization" | "project">(active ? "project" : "organization");
+  const [project, setProject] = useState(active?.id ?? "");
+  // Prefilled so an emergency stop is never held up by typing; the person can say more.
+  const [reason, setReason] = useState("Emergency stop.");
   const [drill, setDrill] = useState(false);
   const [uncounted, setUncounted] = useState(false);
   const chosen = scope === "organization" || project !== "";
@@ -63,10 +53,13 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
     enabled: chosen,
     refetchInterval: 5000,
   });
-  const projects = admin.data?.projects ?? [];
+  // The organization's projects; the workspace list stands in until (or if) that read has none.
+  const workspace = useProjects();
+  const adminProjects = admin.data?.projects ?? [];
+  const projects: { id: string; name: string }[] = adminProjects.length > 0 ? adminProjects : workspace;
   const where = scope === "organization" ? "the whole organization" : `the project ${projects.find((p) => p.id === project)?.name ?? project}`;
   const pull = useMutation({
-    mutationFn: () => signAdmin<ScramEvent>("scram.pull", { scope, ...(scope === "project" ? { project_id: project } : {}), reason: reason.trim(), ...(drill ? { drill: true } : {}) }, passkeys),
+    mutationFn: () => api.adminPress<ScramEvent>("scram.pull", { scope, ...(scope === "project" ? { project_id: project } : {}), reason: noteOr(reason, NOTE_FALLBACK["scram-pull"]), ...(drill ? { drill: true } : {}) }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["scrams"] });
       void qc.invalidateQueries({ queryKey: ["office-figures"] });
@@ -85,8 +78,16 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
   }, [scope, project, chosen, patienceMs]);
   const waivable = !preview.isSuccess && (preview.isError || stalled);
   const counted = preview.isSuccess || (waivable && uncounted);
-  const ready = reason.trim().length > 0 && chosen && counted;
-  // Once the signed stop is in flight its payload is fixed, so nothing in the form may change.
+  const ready = chosen && counted;
+  // A disabled button always says why, in one line, next to it.
+  const blocker = !chosen
+    ? "Choose the project to stop, or choose the whole organization."
+    : !counted
+      ? waivable
+        ? "Tick \u201cStop without a count\u201d to stop now."
+        : "Still counting what this stops. It can fire once the count is in."
+      : undefined;
+  // Once the stop is in flight its payload is fixed, so nothing in the form may change.
   const frozen = pull.isPending;
 
   // A native modal: the page behind it is inert. Where showModal is missing it still opens.
@@ -102,7 +103,7 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
       if (typeof d.close === "function") d.close();
     };
   }, []);
-  // Nothing closes the dialog while the signed stop is in flight: closing would not cancel it.
+  // Nothing closes the dialog while the stop is in flight: closing would not cancel it.
   const dismiss = () => {
     if (!pull.isPending) onClose();
   };
@@ -135,15 +136,21 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
       aria-labelledby={titleId}
       className="office-dialog"
       onKeyDown={onKeyDown}
+      onClick={backdropClose(dismiss, () => pull.isPending)}
       onCancel={(e) => {
         e.preventDefault();
         dismiss();
       }}
     >
-      <p className="office-dialog-eyebrow" aria-hidden="true">
-        Emergency reactor trip
-      </p>
-      <h2 id={titleId}>Pull SCRAM</h2>
+      <div className="office-dialog-head">
+        <div>
+          <p className="office-dialog-eyebrow" aria-hidden="true">
+            Emergency reactor trip
+          </p>
+          <h2 id={titleId}>Pull SCRAM</h2>
+        </div>
+        <CloseX onClose={dismiss} label="Close SCRAM" disabled={pull.isPending} />
+      </div>
       <fieldset disabled={frozen}>
         <legend>Scope</legend>
         <label className="office-choice">
@@ -156,7 +163,7 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
           <label className="field">
             <span>Project</span>
             <select value={project} onChange={(e) => setProject(e.target.value)}>
-              <option value="">Choose a project</option>
+              <option value="">{projects.length > 0 ? "Choose a project" : "No projects yet: stop the whole organization"}</option>
               {projects.map((x) => (
                 <option key={x.id} value={x.id}>
                   {x.name}
@@ -188,7 +195,7 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
               {p.running_count === 1 ? "stops" : "stop"}, and {plural(p.queued_count, "queued run is", "queued runs are")} held. Their credentials are revoked at once and
               anything they report afterwards is quarantined, never applied.
             </p>
-            <p className="small">SCRAM selects again at the moment it fires, so a run that starts before you sign is stopped too.</p>
+            <p className="small">SCRAM selects again at the moment it fires, so a run that starts before you press Stop is stopped too.</p>
             {p.presenting ? (
               <p className="small">Which runs is not shown while presenting.</p>
             ) : (
@@ -210,8 +217,8 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
         )}
       </div>
       <label className="field">
-        <span>Why (required)</span>
-        <textarea rows={2} value={reason} disabled={frozen} onChange={(e) => setReason(e.target.value)} />
+        <span>Why (optional)</span>
+        <textarea rows={2} value={reason} disabled={frozen} data-prefilled={reason === "Emergency stop." ? "" : undefined} onChange={(e) => setReason(e.target.value)} />
       </label>
       <label className="office-choice">
         <input type="checkbox" checked={drill} disabled={frozen} onChange={(e) => setDrill(e.target.checked)} /> This is a drill (everything still stops for real; the time to stop is recorded as a drill)
@@ -223,30 +230,66 @@ function ScramDialog({ passkeys, presenting, patienceMs, onClose }: { passkeys: 
       )}
       <div className="office-dialog-actions">
         <button type="button" className="btn small danger scram-confirm" disabled={!ready || pull.isPending} onClick={() => pull.mutate()}>
-          {pull.isPending ? "Signing and stopping…" : "Sign with your passkey and stop"}
+          {pull.isPending ? "Stopping…" : "Stop now"}
         </button>
         <button type="button" className="btn small" disabled={pull.isPending} onClick={dismiss}>
           Cancel
         </button>
       </div>
+      {blocker && !pull.isPending && (
+        <p className="small office-scram-blocker" role="status">
+          {blocker}
+        </p>
+      )}
     </dialog>
   );
 }
 
 /**
- * Every SCRAM in force, above the floor, with its stop as it happens and the way back. Presenting, the
- * control plane sends only that each holds and over what scope, and the review and restart are not offered.
+ * The SCRAMs in force. One read shared by the shell (banner, rod gauge, locks) and the Plant (rods),
+ * so they never disagree. It polls every 2 s while a stop is still landing and every 30 s otherwise;
+ * a live `scram` event invalidates it sooner (lib/live.ts).
  */
-export function ScramBanner({ passkeys = browserPasskeys, presenting = false }: { passkeys?: Passkeys; presenting?: boolean }) {
+export function useScrams(presenting = false) {
   const q = useQuery({
     queryKey: ["scrams", presenting],
     queryFn: () => api.scrams(presenting),
     refetchInterval: (query) => (query.state.data?.scrams.some((s) => !s.stopped) ? 2000 : 30_000),
   });
+  // Dev only: the second of the three moments in the 1 s budget (lib/scramTiming.ts).
+  useEffect(() => {
+    if (q.dataUpdatedAt > 0) markScram("refreshed");
+  }, [q.dataUpdatedAt]);
+  return q;
+}
+
+const SCOPE_GLYPH = <path d="M3 3 L13 13 M13 3 L3 13" />;
+
+/** The scope in words: "organization" or "project <name>". */
+export function scopeWords(scram: ScramSummary["scram"], projects: readonly { id: string; name: string }[]): string {
+  return scram.scope === "organization" ? "organization" : `project ${projectDisplayName(scram.project_id ?? "unknown", projects as never)}`;
+}
+
+/**
+ * Every SCRAM in force, as a hazard banner: a diagonal stripe edge, a solid dark body, a shape glyph
+ * and words, with the scope named ("SCRAM: organization", "SCRAM: project <name>"). It sits in the
+ * shell, so it shows on every screen. A drill is a striped DRILL plate and never the trip palette.
+ * It shows the stop as it happens and its recorded latency, and the way back. Presenting, the control
+ * plane sends only that each holds and over what scope, and the review and restart are not offered.
+ */
+export function ScramBanner({ passkeys = browserPasskeys, presenting = false }: { passkeys?: Passkeys; presenting?: boolean }) {
+  const q = useScrams(presenting);
+  const shown = q.data?.scrams.length ?? 0;
+  // Dev only: the third moment, once the banner has been drawn.
+  useEffect(() => {
+    if (shown === 0) return;
+    const id = requestAnimationFrame(() => markScram("visible"));
+    return () => cancelAnimationFrame(id);
+  }, [shown]);
   if (q.isError) return <p className="office-error" role="alert">Whether a SCRAM is in force could not be loaded.</p>;
   if (!q.data?.scrams.length) return null;
   return (
-    <section className="office-scram" aria-label="SCRAM in force">
+    <section className="scram-banner" aria-label="SCRAM in force">
       {q.data.scrams.map((s) => (
         <ScramStatus key={s.scram.id} summary={s} passkeys={passkeys} presenting={presenting} />
       ))}
@@ -256,16 +299,24 @@ export function ScramBanner({ passkeys = browserPasskeys, presenting = false }: 
 
 function ScramStatus({ summary: s, passkeys, presenting }: { summary: ScramSummary; passkeys: Passkeys; presenting: boolean }) {
   const [open, setOpen] = useState(false);
+  const projects = useProjects();
+  const drill = Boolean(s.scram.drill);
   const scope = s.scram.scope === "organization" ? "the whole organization" : `project ${s.scram.project_id}`;
   const reason = "reason" in s.scram ? s.scram.reason : undefined;
   return (
-    <div className="office-scram-item">
-      <p className="office-scram-eyebrow" aria-hidden="true">
-        {s.scram.drill ? "Reactor trip — SCRAM drill hold" : "Reactor trip — SCRAM hold"}
-      </p>
+    <div className="scram-banner-item" data-kind={drill ? "drill" : "trip"} data-scope={s.scram.scope}>
+      <div className="scram-banner-head">
+        <svg className="scram-banner-glyph" viewBox="0 0 16 16" width="22" height="22" aria-hidden="true" focusable="false">
+          {SCOPE_GLYPH}
+        </svg>
+        {drill && <span className="scram-banner-plate">DRILL</span>}
+        <p className="scram-banner-scope">
+          {drill ? "SCRAM drill" : "SCRAM"}: {scopeWords(s.scram, projects)}
+        </p>
+      </div>
       {/* Pulled is not stopped: the stop is claimed only once the control plane records it. */}
       <p>
-        <strong>SCRAM {s.scram.id}</strong> {s.scram.drill ? "(drill) " : ""}pulled on {scope}
+        <strong>SCRAM {s.scram.id}</strong> {drill ? "(drill) " : ""}pulled on {scope}
         {s.pulled_at ? ` at ${time(s.pulled_at)}` : ""}
         {reason ? `: ${reason}` : ""}
       </p>
@@ -294,7 +345,7 @@ function ScramDetailPanel({ id, passkeys }: { id: string; passkeys: Passkeys }) 
   if (q.isError) return <p className="error" role="alert">This SCRAM could not be loaded.</p>;
   if (!q.data) return <p className="office-note">Loading…</p>;
   return (
-    <div className="office-scram-detail">
+    <div className="office-scram-detail" role="region" aria-label="Review and restart" tabIndex={0}>
       <h3>What it stopped</h3>
       {q.data.runs.length === 0 ? (
         <p className="small">No run was running when it was pulled; nothing is quarantined.</p>
@@ -328,7 +379,7 @@ function RunReview({ scramId, run: r, passkeys }: { scramId: string; run: Stoppe
   const reviewedThrough = Math.max(0, ...r.reviews.map((v) => v.covers_batch ?? 0));
   const needsReview = r.status !== "running" && (r.reviews.length === 0 || reviewedThrough < newest);
   const review = useMutation({
-    mutationFn: () => signAdmin("scram.review", { scram_id: scramId, run_id: r.run_id, disposition, reason: reason.trim(), ...(basis > 0 ? { covers_batch: basis } : {}) }, passkeys),
+    mutationFn: () => signAdmin("scram.review", { scram_id: scramId, run_id: r.run_id, disposition, reason: noteOr(reason, NOTE_FALLBACK["scram-review"]), ...(basis > 0 ? { covers_batch: basis } : {}) }, passkeys),
     onSuccess: () => {
       setReason("");
       setDisposition("discard");
@@ -385,10 +436,10 @@ function RunReview({ scramId, run: r, passkeys }: { scramId: string; run: Stoppe
             <input type="radio" name={`disp-${r.run_id}`} checked={disposition === "retain"} onChange={() => setDisposition("retain")} /> Keep it as reference only, never applied
           </label>
           <label className="field">
-            <span>What the review found (required)</span>
-            <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+            <span>What the review found (optional)</span>
+            <textarea rows={2} placeholder="Optional" value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
-          <button type="button" className="btn small" disabled={!reason.trim() || moved || review.isPending} onClick={() => review.mutate()}>
+          <button type="button" className="btn small" disabled={moved || review.isPending} onClick={() => review.mutate()}>
             {basis > 0 ? `Sign the review of reports 1 to ${basis}` : "Sign the review"}
           </button>
           {review.error && (
@@ -441,7 +492,7 @@ function Restart({ detail, passkeys }: { detail: ScramDetail; passkeys: Passkeys
         scram_id: detail.scram.id,
         scope,
         ...(scope === "package" ? { package_id: target } : scope === "discipline" ? { discipline: target } : {}),
-        reason: reason.trim(),
+        reason: noteOr(reason, NOTE_FALLBACK["scram-restart"]),
       }, passkeys),
     onSuccess: () => {
       setReason("");
@@ -451,7 +502,7 @@ function Restart({ detail, passkeys }: { detail: ScramDetail; passkeys: Passkeys
       void qc.invalidateQueries({ queryKey: ["office-figures"] });
     },
   });
-  const ready = reason.trim().length > 0 && valid;
+  const ready = valid;
   const pkg = held.find((p) => p.id === target);
   const inDiscipline = held.filter((p) => p.discipline === target);
   const stoppedIn = (ids: Set<string>) => detail.runs.filter((r) => r.subject === "package" && ids.has(r.subject_id)).length;
@@ -514,8 +565,8 @@ function Restart({ detail, passkeys }: { detail: ScramDetail; passkeys: Passkeys
         </p>
       )}
       <label className="field">
-        <span>Why it is safe to restart (required)</span>
-        <textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+        <span>Why it is safe to restart (optional)</span>
+        <textarea rows={2} placeholder="Optional" value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
       <p className="muted small">The control plane refuses a restart while anything in its scope has an unknown outcome or unreviewed quarantine, and says what.</p>
       <button type="button" className="btn small" disabled={!ready || restart.isPending} onClick={() => restart.mutate()}>

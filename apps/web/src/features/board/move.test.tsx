@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { act } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
@@ -39,7 +39,7 @@ function passkeys(calls: unknown[]): Passkeys {
 describe("menuItems", () => {
   it("lists decisions by their decision labels, never column names", () => {
     const items = menuItems([allow("release"), allow("accept"), allow("return"), allow("reject"), allow("accept-with-findings")], false);
-    expect(items.map((i) => i.label)).toEqual(["Release", "Accept", "Accept with findings", "Return with direction", "Reject"]);
+    expect(items.map((i) => i.label)).toEqual(["Release", "Accept", "Accept with findings", "Return with direction", "Close card"]);
     const columnTitles = COLUMNS.map((c) => c.title);
     for (const i of items) expect(columnTitles).not.toContain(i.label);
   });
@@ -87,6 +87,20 @@ describe("CardActions", () => {
     expect(await screen.findByRole("status")).toHaveProperty("textContent", "Accept recorded.");
     expect(signed).toHaveLength(1);
     expect(sent).toMatchObject({ kind: "accept", package_revision: 2 });
+  });
+
+  it("opens the change instead of signing when the board gives it somewhere to review", async () => {
+    let asked = false;
+    server.use(http.post("*/packages/WP-7/decisions/options", () => { asked = true; return HttpResponse.json({}, { status: 500 }); }));
+    const onReview = vi.fn();
+    await renderPage(<CardActions card={card()} passkeys={passkeys([])} onReview={onReview} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Review and accept" }));
+    // The Move to menu is no way round it.
+    await user.click(screen.getByRole("button", { name: /Move to/ }));
+    await user.click(screen.getByRole("menuitem", { name: "Accept" }));
+    expect(onReview).toHaveBeenCalledTimes(2);
+    expect(asked).toBe(false);
   });
 
   it("shows the server's refusal in the card and sends nothing more", async () => {
@@ -148,9 +162,9 @@ describe("CardActions", () => {
     await user.click(screen.getByRole("button", { name: /Move to/ }));
     await user.click(screen.getByRole("menuitem", { name: "Return with direction" }));
     const sign = screen.getByRole("button", { name: "Sign: Return with direction" });
-    expect(sign).toHaveProperty("disabled", true);
+    expect(sign).toHaveProperty("disabled", false);
     expect(signed).toHaveLength(0);
-    await user.type(screen.getByLabelText("Direction for the next revision"), "Use the vendor curve");
+    await user.type(screen.getByLabelText("What should change in the next revision?"), "Use the vendor curve");
     await user.click(sign);
     await waitFor(() => expect(sent).toMatchObject({ kind: "return", reason: "Use the vendor curve" }));
   });
@@ -173,7 +187,7 @@ describe("CardActions", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /Move to/ }));
     await user.click(screen.getByRole("menuitem", { name: "Return with direction" }));
-    await user.type(screen.getByLabelText("Direction for the next revision"), "Use the vendor curve");
+    await user.type(screen.getByLabelText("What should change in the next revision?"), "Use the vendor curve");
     act(() => setCard(card({ offered: [allow("accept"), refuse("return", "The package moved on", "Read the new revision")] })));
     expect(screen.queryByRole("button", { name: "Sign: Return with direction" })).toBeNull();
     const alert = screen.getByRole("alert");
@@ -239,5 +253,36 @@ describe("CardActions", () => {
     await user.click(screen.getByRole("menuitem", { name: "Stop run" }));
     await waitFor(() => expect(stopped).toBe(true));
     expect(await screen.findByRole("status")).toHaveProperty("textContent", expect.stringContaining("Stop requested"));
+  });
+});
+
+describe("Run again on a card whose run ended without a result", () => {
+  it("queues the run again from the card face and puts Return behind Move to", async () => {
+    let requeued = "";
+    server.use(
+      http.post("*/packages/WP-7/runs/:runId/requeue", ({ params }) => {
+        requeued = String(params.runId);
+        return HttpResponse.json({ id: "R-2", role: "pre-check", status: "queued", queued_at: "2026-11-24T18:20:00Z" });
+      }),
+    );
+    const c = card({ offered: [refuse("accept", "The pre-check has not passed", "Run the check"), allow("return")], requeueRunId: "R-1", next: { tone: "needs", text: "The check could not finish. Run it again", command: "requeue", runId: "R-1" } });
+    await renderPage(<CardActions card={c} />);
+    expect(screen.queryByRole("button", { name: "Return with direction" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Run again" }));
+    await waitFor(() => expect(requeued).toBe("R-1"));
+    expect(await screen.findByText(/Queued again/)).toBeTruthy();
+  });
+
+  it("shows Run again even when no decision is offered", async () => {
+    await renderPage(<CardActions card={card({ offered: [], requeueRunId: "R-1" })} />);
+    expect(screen.getByRole("button", { name: "Run again" })).toBeTruthy();
+  });
+});
+
+describe("a run whose outcome is unknown", () => {
+  it("sends the person to its run log, not to Run again", async () => {
+    await renderPage(<CardActions card={card({ offered: [allow("return")], settleRunId: "R-1" })} />);
+    expect(screen.getByRole("link", { name: "Open run log" }).getAttribute("href")).toBe("/packages/WP-7#run-R-1");
+    expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
   });
 });

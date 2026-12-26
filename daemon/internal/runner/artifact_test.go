@@ -99,6 +99,49 @@ func TestResolveArtifactFollowsTheCodexWrapperToItsNativeTree(t *testing.T) {
 	}
 }
 
+func TestStandaloneCodexKeepsItsHelpersWhenStaged(t *testing.T) {
+	dir := realTempDir(t)
+	release := filepath.Join(dir, "releases", "0.172.0", "bin")
+	exe := filepath.Join(release, "codex")
+	writeFile(t, exe, append(append([]byte{}, elf...), "codex"...), 0o755)
+	writeFile(t, filepath.Join(release, "codex-code-mode-host"), append(append([]byte{}, elf...), "host"...), 0o755)
+	writeFile(t, filepath.Join(release, "codex-exec-server"), append(append([]byte{}, elf...), "exec"...), 0o755)
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(exe, filepath.Join(bin, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	a, err := ResolveArtifact("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Path != exe || a.Root != release || a.exeSum == "" {
+		t.Fatalf("the artifact is codex and the helpers beside it: %+v", a)
+	}
+	got, err := StageArtifact(a, filepath.Join(t.TempDir(), "stage"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"codex", "codex-code-mode-host", "codex-exec-server"} {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(got.Path), h)); err != nil {
+			t.Fatalf("the staged copy lacks %s, which Codex starts from beside itself: %v", h, err)
+		}
+	}
+	// A changed helper is a changed artifact.
+	writeFile(t, filepath.Join(release, "codex-exec-server"), append(append([]byte{}, elf...), "exec-2"...), 0o755)
+	if b, err := ResolveArtifact("codex"); err != nil || b.Digest.Value == a.Digest.Value {
+		t.Fatalf("replacing a helper must change the digest: %v", err)
+	}
+	// A shared folder with other programs in it stays a single-file artifact.
+	writeFile(t, filepath.Join(release, "git"), append(append([]byte{}, elf...), "git"...), 0o755)
+	if c, err := ResolveArtifact("codex"); err != nil || c.Root != "" {
+		t.Fatalf("a shared bin folder must not be taken in: %+v %v", c, err)
+	}
+}
+
 func TestLaunchIsRefusedWhenTheExecutableIsNotTheExpectedArtifact(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "claude")
 	writeFile(t, path, append(append([]byte{}, elf...), "claude"...), 0o755)
@@ -117,8 +160,17 @@ func TestLaunchIsRefusedWhenTheExecutableIsNotTheExpectedArtifact(t *testing.T) 
 	}
 	pinned.Digest.Value = sum
 	l, err := VerifyLaunch("claude", pinned, nil)
-	if err != nil || l.Path != path || l.Digest.Value != sum || l.File == nil {
-		t.Fatalf("the pinned artifact launches from an open descriptor: %+v %v", l, err)
+	// On Linux the install's own descriptor runs. Elsewhere a runtime starts by its path, so Claude
+	// Code starts from a copy of the checked bytes in the private stage folder (review DMN-17).
+	want := path
+	if launchGOOS != "linux" {
+		want = filepath.Join(StageRoot(), sum, "claude")
+	}
+	if err != nil || l.Path != want || l.Digest.Value != sum || l.File == nil {
+		t.Fatalf("the pinned artifact launches from an open descriptor of %s: %+v %v", want, l, err)
+	}
+	if b, rerr := os.ReadFile(l.Path); rerr != nil || hexsum(b) != sum {
+		t.Fatalf("the launched file is not the checked bytes: %v", rerr)
 	}
 	l.Close()
 	probed := &RuntimeArtifact{Path: path, Digest: Digest{Algorithm: "sha256", Value: strings.Repeat("c", 64)}}
@@ -134,6 +186,11 @@ func TestLaunchIsRefusedWhenTheExecutableIsNotTheExpectedArtifact(t *testing.T) 
 		t.Fatalf("unpinned, the probed artifact launches: %v", err)
 	}
 	l.Close()
+	// Unpinned, the probed file is its registration, so a check by it can count.
+	defer UnregisterHarnessForTest(sum)
+	if h, ok := HarnessForDigest(sum, nil); !ok || h != "claude" {
+		t.Fatalf("the probed, launched artifact must be a registered harness: %q %v", h, ok)
+	}
 
 	// The digest is taken from the opened file, not from what resolution reported.
 	writeFile(t, path, append(append([]byte{}, elf...), "swapped"...), 0o755)
@@ -228,12 +285,13 @@ func TestCodexTreeRefusesLinks(t *testing.T) {
 	}
 }
 
-// verifiedCopy copies a system executable to a temporary runtime path and verifies it, pinned.
-func verifiedCopy(t *testing.T, name string) (string, *VerifiedLaunch) {
+// verifiedCopy copies this test binary to a temporary runtime path and verifies it, pinned. Run it
+// with sleepRuntime.
+func verifiedCopy(t *testing.T) (string, *VerifiedLaunch) {
 	t.Helper()
-	src, err := exec.LookPath(name)
+	src, err := os.Executable()
 	if err != nil {
-		t.Skipf("needs %s", name)
+		t.Skipf("needs the test binary: %v", err)
 	}
 	b, err := os.ReadFile(src)
 	if err != nil {
@@ -262,8 +320,8 @@ func TestConfirmProvesTheStartedProcessRunsTheVerifiedBytes(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Confirm is Linux only")
 	}
-	path, l := verifiedCopy(t, "sleep")
-	cmd := exec.Command(path, "5")
+	path, l := verifiedCopy(t)
+	cmd := sleepRuntime(path, 60)
 	l.Apply(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -285,7 +343,7 @@ func TestAWriteBetweenCheckAndStartIsBlockedAndCaught(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("leases are Linux only")
 	}
-	path, l := verifiedCopy(t, "sleep")
+	path, l := verifiedCopy(t)
 	if !l.leased {
 		t.Skip("this filesystem gives no leases")
 	}
@@ -297,7 +355,7 @@ func TestAWriteBetweenCheckAndStartIsBlockedAndCaught(t *testing.T) {
 	} else if !errors.Is(err, syscall.EWOULDBLOCK) {
 		t.Fatalf("expected the open to wait on the lease, got %v", err)
 	}
-	cmd := exec.Command(path, "5")
+	cmd := sleepRuntime(path, 60)
 	l.Apply(cmd)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -342,7 +400,7 @@ func TestConfirmFailsClosedWhenTheProcessNeverRunsTheRuntime(t *testing.T) {
 	old := confirmWait
 	confirmWait = 200 * time.Millisecond
 	defer func() { confirmWait = old }()
-	_, l := verifiedCopy(t, "sleep")
+	_, l := verifiedCopy(t)
 	other := exec.Command("sleep", "5")
 	if err := other.Start(); err != nil {
 		t.Fatal(err)
@@ -357,7 +415,7 @@ func TestTheGuardIsCheckedAgainImmediatelyBeforeTheStart(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("leases are Linux only")
 	}
-	path, l := verifiedCopy(t, "sleep")
+	path, l := verifiedCopy(t)
 	if !l.leased {
 		t.Skip("this filesystem gives no leases")
 	}
@@ -376,4 +434,122 @@ func TestTheGuardIsCheckedAgainImmediatelyBeforeTheStart(t *testing.T) {
 	if err := l.Ready(); !errors.Is(err, ErrArtifactMismatch) || !strings.Contains(err.Error(), "opened the runtime for writing") {
 		t.Fatalf("a broken lease must refuse the start: %v", err)
 	}
+}
+
+// The macOS launch path, taken on any platform: the install is checked first with the usual
+// refusals, then a copy of exactly those bytes in the private stage folder is what starts
+// (review DMN-17).
+func TestOutsideLinuxClaudeStartsFromACopyOfTheCheckedBytes(t *testing.T) {
+	oldOS := launchGOOS
+	launchGOOS = "darwin"
+	t.Cleanup(func() { launchGOOS = oldOS })
+	TestLaunchIsRefusedWhenTheExecutableIsNotTheExpectedArtifact(t)
+
+	// A runtime that changed since its probe is refused as changed, before anything is copied.
+	path := filepath.Join(t.TempDir(), "claude")
+	writeFile(t, path, append(append([]byte{}, elf...), "claude-changed"...), 0o755)
+	sum, err := fileDigest(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := resolveArtifact
+	resolveArtifact = func(string) (RuntimeArtifact, error) {
+		return RuntimeArtifact{Path: path, Digest: Digest{Algorithm: "sha256", Value: strings.Repeat("a", 64)}}, nil
+	}
+	defer func() { resolveArtifact = old }()
+	probed := &RuntimeArtifact{Path: path, Digest: Digest{Algorithm: "sha256", Value: strings.Repeat("a", 64)}}
+	if _, err := VerifyLaunch("claude", nil, probed); !errors.Is(err, ErrArtifactMismatch) || !strings.Contains(err.Error(), "changed after it was last checked") {
+		t.Fatalf("a changed runtime must be refused as changed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(StageRoot(), sum)); err == nil {
+		t.Fatal("a refused runtime was copied")
+	}
+}
+
+// claudeNpmInstall lays out an npm install of Claude Code whose install step did not run: the
+// package's bin/claude.exe is a script, and PATH has a link to it.
+func claudeNpmInstall(t *testing.T, version string) (dir, pkg, platform string) {
+	t.Helper()
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	osName := map[string]string{"linux": "linux", "darwin": "darwin"}[runtime.GOOS]
+	if arch == "" || osName == "" {
+		t.Skip("no Claude Code platform package for this platform")
+	}
+	dir = realTempDir(t)
+	pkg = filepath.Join(dir, "lib", "node_modules", "@anthropic-ai", "claude-code")
+	writeFile(t, filepath.Join(pkg, "package.json"), []byte(`{"name":"@anthropic-ai/claude-code","version":"`+version+`"}`), 0o644)
+	writeFile(t, filepath.Join(pkg, "bin", "claude.exe"), []byte("echo \"Error: claude native binary not installed.\" >&2\nexit 1\n"), 0o755)
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(pkg, "bin", "claude.exe"), filepath.Join(bin, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	return dir, pkg, "claude-code-" + osName + "-" + arch
+}
+
+func writeClaudePlatform(t *testing.T, at, name, version, body string) string {
+	t.Helper()
+	writeFile(t, filepath.Join(at, "package.json"), []byte(`{"name":"@anthropic-ai/`+name+`","version":"`+version+`"}`), 0o644)
+	exe := filepath.Join(at, "claude")
+	writeFile(t, exe, append(append([]byte{}, elf...), body...), 0o755)
+	return exe
+}
+
+func TestResolveArtifactFollowsClaudeCodesNpmPackageToItsNativeBinary(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		dir, pkg, platform := claudeNpmInstall(t, "2.1.332")
+		at := filepath.Join(dir, "lib", "node_modules", "@anthropic-ai", platform)
+		if nested {
+			at = filepath.Join(pkg, "node_modules", "@anthropic-ai", platform)
+		}
+		exe := writeClaudePlatform(t, at, platform, "2.1.332", "claude")
+		a, err := ResolveArtifact("claude")
+		if err != nil {
+			t.Fatalf("nested=%v: %v", nested, err)
+		}
+		if a.Path != exe || a.Root != "" || len(a.Digest.Value) != 64 {
+			t.Fatalf("nested=%v: the artifact is the platform binary alone: %+v", nested, a)
+		}
+		want, _ := fileDigest(exe)
+		if a.Digest.Value != want {
+			t.Fatalf("nested=%v: the digest is the native binary's own", nested)
+		}
+	}
+}
+
+func TestResolveArtifactRefusesClaudeNpmInstallsItCannotPin(t *testing.T) {
+	t.Run("missing native binary", func(t *testing.T) {
+		claudeNpmInstall(t, "2.1.332")
+		_, err := ResolveArtifact("claude")
+		if !errors.Is(err, ErrUnsupportedLauncher) || !strings.Contains(err.Error(), ClaudeNativeInstall) {
+			t.Fatalf("a stub with no native binary is refused with the install command: %v", err)
+		}
+	})
+	t.Run("another version", func(t *testing.T) {
+		dir, _, platform := claudeNpmInstall(t, "2.1.332")
+		writeClaudePlatform(t, filepath.Join(dir, "lib", "node_modules", "@anthropic-ai", platform), platform, "2.1.300", "old")
+		if _, err := ResolveArtifact("claude"); !errors.Is(err, ErrUnsupportedLauncher) {
+			t.Fatalf("a platform package of another version is never the one that runs: %v", err)
+		}
+	})
+	t.Run("two copies", func(t *testing.T) {
+		dir, pkg, platform := claudeNpmInstall(t, "2.1.332")
+		writeClaudePlatform(t, filepath.Join(dir, "lib", "node_modules", "@anthropic-ai", platform), platform, "2.1.332", "one")
+		writeClaudePlatform(t, filepath.Join(pkg, "node_modules", "@anthropic-ai", platform), platform, "2.1.332", "two")
+		_, err := ResolveArtifact("claude")
+		if !errors.Is(err, ErrUnsupportedLauncher) || !strings.Contains(err.Error(), "two native binaries") {
+			t.Fatalf("two copies are refused rather than one picked: %v", err)
+		}
+	})
+	t.Run("another package", func(t *testing.T) {
+		dir, pkg, platform := claudeNpmInstall(t, "2.1.332")
+		writeFile(t, filepath.Join(pkg, "package.json"), []byte(`{"name":"not-claude","version":"2.1.332"}`), 0o644)
+		writeClaudePlatform(t, filepath.Join(dir, "lib", "node_modules", "@anthropic-ai", platform), platform, "2.1.332", "x")
+		if _, err := ResolveArtifact("claude"); !errors.Is(err, ErrUnsupportedLauncher) {
+			t.Fatalf("only Claude Code's own package is followed: %v", err)
+		}
+	})
 }

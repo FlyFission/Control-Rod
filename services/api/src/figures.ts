@@ -5,7 +5,9 @@ import { budgetOfHold, budgetStatuses } from "./budgets.js";
 import { callerFor } from "./admin.js";
 import { effectiveLane } from "./markings.js";
 import { scramHoldIndex } from "./scram.js";
-import type { WorkConfig } from "./work.js";
+import type { WorkConfig } from "./work-types.js";
+import { type WorkLaneSet, laneSetOf, placeWork } from "./work-lanes.js";
+import { touchedFiles } from "./change-files.js";
 
 /**
  * The AgentFigure projection (specification 13 and 18; plan task 4.6): one figure per agent at the
@@ -26,24 +28,8 @@ const withSpend = <T>(spend: T | undefined) => (spend === undefined ? {} : { spe
 /** Lanes shown in presenting mode; everything above internal is left out and only counted. */
 const PRESENTABLE = new Set(["public", "internal"]);
 
-/**
- * A package's discipline, as free text, to its cube set. Matched by the words a discipline name uses;
- * an unset or unmatched discipline stands in Process and the figure says so.
- */
-const CUBE_WORDS: [Place, RegExp][] = [
-  // Project controls first: "controls" alone means instrumentation and controls.
-  ["project-controls", /project|schedul|cost|estimat|procure/],
-  ["mechanical", /mechanical|piping|hvac|plumbing|fire/],
-  ["electrical", /electrical|instrument|controls?\b|i&c|power/],
-  ["civil", /civil|structural|architect|geotech|site/],
-  ["assurance", /quality|safety|regulat|licens|assurance|nqa/],
-  ["process", /process|chemical|nuclear|reactor|fuel/],
-];
-export function cubeFor(discipline: unknown): { place: Place; defaulted: boolean } {
-  const d = typeof discipline === "string" ? discipline.toLowerCase() : "";
-  for (const [place, words] of CUBE_WORDS) if (d && words.test(d)) return { place, defaulted: false };
-  return { place: "process", defaulted: true };
-}
+// A package's discipline to a bay, and the project lanes behind it, live in work-lanes.ts.
+export { cubeFor } from "./work-lanes.js";
 
 const ROLE_WORDS: Record<string, string> = {
   author: "Author run",
@@ -171,6 +157,32 @@ export async function officeFigures(db: Db, cfg: WorkConfig, user: string, prese
       "select object_kind, object_id, project_id from object_owners where object_kind in ('package', 'capture') and project_id is not null",
     )).rows.map((o) => [`${o.object_kind}:${o.object_id}`, o.project_id!]),
   );
+  // Each project's work lanes, and the repository paths each package's recorded outputs touch, so a
+  // figure's bay follows its project's lanes. Two reads, whatever the number of packages.
+  const laneSets = new Map(
+    (await db.query<{ id: string; lanes: unknown }>("select id, body->'work_lanes' as lanes from projects where org_id = $1", [orgId])).rows.map((r) => [r.id, laneSetOf(r.lanes)]),
+  );
+  // Paths come from the outputs of the latest author run that has any: the files its change patch touches on a checkout
+  // card, otherwise the output names (change-files.ts). Only patch bytes are loaded.
+  const latestOutputs = new Map<string, { name: string; bytes: Buffer | null }[]>();
+  for (const r of (
+    await db.query<{ package_id: string; name: string; bytes: Buffer | null }>(
+      `select o.package_id, o.name, case when o.name ~* '\\.(patch|diff)$' then o.bytes end as bytes
+         from outputs o
+         join (select distinct on (r.package_id) r.id
+                 from runs r join (select distinct on (id) id, revision from packages order by id, revision desc) c
+                   on c.id = r.package_id and c.revision = r.package_revision
+                where r.role = 'author' and exists (select 1 from outputs x where x.run_id = r.id)
+                order by r.package_id, r.round desc, r.created_at desc, r.id desc) a on a.id = o.run_id
+        order by o.package_id, o.name`,
+    )
+  ).rows) {
+    const list = latestOutputs.get(r.package_id) ?? [];
+    list.push({ name: r.name, bytes: r.bytes });
+    latestOutputs.set(r.package_id, list);
+  }
+  const touched = new Map([...latestOutputs].map(([id, outs]) => [id, touchedFiles(outs)]));
+  const shownSets = new Map<string, WorkLaneSet>();
   // SCRAM holds for every agent from one load of the active SCRAMs, owners and restarts.
   const holdOf = await scramHoldIndex(db);
   const currentRevision = new Map(packages.map((p) => [p.id, p.revision]));
@@ -190,7 +202,11 @@ export async function officeFigures(db: Db, cfg: WorkConfig, user: string, prese
       continue;
     }
     const held = holdOf({ kind: "package", id: p.id, ...(typeof p.body.discipline === "string" ? { discipline: p.body.discipline } : {}) });
-    const cube = cubeFor(p.body.discipline);
+    const projectId = projects.get(`package:${p.id}`);
+    const set = (projectId && laneSets.get(projectId)) || laneSetOf(undefined);
+    const placed = placeWork(set, { discipline: p.body.discipline, paths: touched.get(p.id) ?? [] });
+    const cube = { place: placed.slot as Place, defaulted: placed.defaulted };
+    if (projectId && laneSets.has(projectId)) shownSets.set(projectId, set);
     const pending = pendingFor.get(p.id) ?? [];
     const changed = changedInput(deps.get(p.id) ?? [], pinned.get(p.id), currentRevision);
     const { hash, ...figure } = project({
@@ -207,6 +223,8 @@ export async function officeFigures(db: Db, cfg: WorkConfig, user: string, prese
       role: run.role,
       ...figure,
       ...(cube.defaulted && figure.place === cube.place ? { place_defaulted: true } : {}),
+      // The lane is named only where the figure stands in the bay it placed the work in.
+      ...(figure.place === cube.place ? { lane: placed.lane.id, lane_name: placed.lane.name } : {}),
       marks: {
         gate: pending.some((i) => i.kind === "release" || i.kind === "accept" || i.kind === "confirm"),
         ...(changed.changed ? { changed_input: changed.changed.input } : {}),
@@ -287,6 +305,7 @@ export async function officeFigures(db: Db, cfg: WorkConfig, user: string, prese
     // Everything the Inbox holds for the viewer, agents or not, so the floor never claims less.
     inbox_items: box.items.length,
     hidden,
+    lane_sets: [...shownSets].map(([project_id, work_lanes]) => ({ project_id, work_lanes })).sort((a, b) => a.project_id.localeCompare(b.project_id)),
     generated_at: new Date().toISOString(),
   };
 }
@@ -342,7 +361,7 @@ function project(a: {
       `${run.status === "stopped" || r.scram_id ? `${role} stopped by` : "Held by"} SCRAM ${held.id}${held.reason && !a.presenting ? `: ${held.reason}` : ""}`,
       at(held.recorded_at ?? held.pulled_at ?? r.finished_at ?? r.queued_at), { key: `scram:${held.id}` });
   if (own) return out("needs", "your-office", String(own.detail ?? own.title), String(own.since), { hash: String(own.href?.hash ?? "decide") });
-  if (theirs && (theirs.kind === "dispute" || theirs.kind === "lost")) {
+  if (theirs && (theirs.kind === "dispute" || theirs.kind === "unfinished" || theirs.kind === "lost")) {
     const who = String(theirs.waiting_on ?? "someone else");
     return out("stuck", "review", theirs.reason ? `${theirs.detail} Waiting on ${who}: ${theirs.reason}.` : String(theirs.detail ?? theirs.title), String(theirs.since), { waiting_on: who });
   }

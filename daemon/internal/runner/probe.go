@@ -25,6 +25,11 @@ type RuntimeStatus struct {
 	Artifact *RuntimeArtifact `json:"artifact,omitempty"`
 	// Models are the model names or aliases discovered for this CLI on this host.
 	Models []string `json:"models,omitempty"`
+	// SwitchedOff are Codex features this version turns on that Control Rod has not qualified, so
+	// every launch of Artifact switches them off (PreflightSwitches).
+	SwitchedOff []string `json:"switched_off,omitempty"`
+	// Note is a non-blocking remark on a ready runtime, such as a version newer than tested.
+	Note string `json:"note,omitempty"`
 	// timedOut is set when the probe stopped because one of its commands ran past probeTimeout, not
 	// because the CLI answered. It is never reported: it only lets the daemon tell a slow host from
 	// a runtime that is gone (see Daemon.probe).
@@ -55,6 +60,11 @@ func ExecRunner(ctx context.Context, name string, args ...string) (string, int, 
 	// The same PATH and allowlisted environment as a launch, so a login the run could not see (an
 	// API key in the daemon's environment) never makes a runtime look ready.
 	env := AgentEnv(os.Environ())
+	// A run hands Grok its login folder as GROK_HOME (grokProcessEnv), which the allowlist does not
+	// carry. Grok's own commands get it here too, so the login checked is the one a run would use.
+	if v := os.Getenv("GROK_HOME"); v != "" && name == (grokAdapter{}).Binary() {
+		env = append(env, "GROK_HOME="+v)
+	}
 	var path string
 	if art, ok := ctx.Value(probeArtifactKey{}).(RuntimeArtifact); ok {
 		if art.Path == "" {

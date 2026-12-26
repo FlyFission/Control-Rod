@@ -4,6 +4,7 @@ import type { Db, Tx } from "./db/index.js";
 import { appendEvent, type Actor } from "./events.js";
 import { digest } from "./kernel.js";
 import { loadValidator } from "./schemas.js";
+import type { WorkLaneSet } from "./work-lanes.js";
 
 /** Storage for tenancy, people and authority (specification 5.1). Commands that authorize these writes land in task 1.5. */
 
@@ -40,6 +41,10 @@ export interface Project {
   default_context_profile?: "light" | "nuclear";
   /** The workflow a package carries when it names none. Absent means the playbook. */
   default_workflow?: "playbook" | "superpowers" | "pocock" | "pocock-superpowers";
+  /** The work lanes the Plant's bays follow. Absent means the capital-project preset. */
+  work_lanes?: WorkLaneSet;
+  /** True for the practice project: its cards run only on the bundled practice agents. */
+  practice?: boolean;
   lanes: DataLane[]; qa_overlays: string[]; autonomy_level: number; status: LifecycleStatus;
 }
 export interface RepoBinding { id: string; org_id: string; project_id: string; url: string; default_branch: string; status: LifecycleStatus }
@@ -251,10 +256,11 @@ export async function recordDelegation(c: Tx, d: Delegation, actor: Actor): Prom
   return { record: d, digest: value };
 }
 
-export async function createProject(c: Tx, p: Project, actor: Actor): Promise<Project> {
+/** `via` records a project the command line's first request made, so no record says the person pressed Create project. */
+export async function createProject(c: Tx, p: Project, actor: Actor, via?: "cli"): Promise<Project> {
   checkSchema("Project.json", p);
   await c.query("insert into projects (body) values ($1)", [p]);
-  await appendEvent(c, "project.created", p.id, actor, { org_id: p.org_id, mode: p.mode });
+  await appendEvent(c, "project.created", p.id, actor, { org_id: p.org_id, mode: p.mode, ...(via ? { via } : {}) });
   return p;
 }
 

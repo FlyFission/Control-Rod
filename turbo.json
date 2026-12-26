@@ -1,5 +1,8 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  // Each worktree keeps its own cache: the shared one lives in the main checkout, which a card's
+  // sandbox cannot write.
+  "cacheDir": ".turbo/cache",
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**", "generated/**"] },
     "typecheck": { "dependsOn": ["^build"] },

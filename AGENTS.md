@@ -1,19 +1,20 @@
 # Working in this repository
 
-This file is the short brief for any agent or person working here. Details live in the files it points to; load them when the task needs them.
+The short brief for anyone working here, agent or person. Load the files it points to when the task needs them.
 
 ## Rules
 
-1. Start from a change record. Every change has one under `.nuclear/changes/<slug>/`; read it and the files it names before touching anything else.
-2. Never edit trust surfaces without a human signature: `policies/`, `tests/redteam/`, `.github/workflows/`, `spec/` major versions, and kernel decision functions in `kernel/`. While CODEOWNERS names a single maintainer, that maintainer's recorded yes is the signature, under the conditions in [docs/collaboration.md](docs/collaboration.md#sole-maintainer-sign-off).
+1. Keep process to what protects approval. A change record under `.nuclear/changes/<slug>/` (and, for trust surfaces, the signature in rule 2) is needed only when a change touches how work gets approved, signed or trusted: trust surfaces, sign-in, decisions, signing policy, or what an agent may do on its own. Everything else is a normal pull request that merges on green CI. When a record exists for the area, read it first.
+2. Never edit trust surfaces without a human signature: the paths in `.github/CODEOWNERS`, listed in [docs/collaboration.md](docs/collaboration.md#who-reviews-what). While CODEOWNERS names one maintainer, that maintainer's recorded yes is the signature, on the terms in [docs/collaboration.md](docs/collaboration.md#sole-maintainer-sign-off).
 3. Contracts in `spec/` are the source of truth. Regenerate; never hand-edit generated code.
-4. Shipped code uses permissive licenses only. Do not copy code from AGPL, GPL, SSPL, BSL, Elastic or source-available projects; port ideas from pattern notes instead.
-5. No engineering number is typed by a model. Values come from scripts or tools with recorded inputs, outputs and digests.
+4. Shipped code uses permissive licenses only. Never copy code from AGPL, GPL, SSPL, BSL, Elastic or source-available projects; port ideas from pattern notes.
+5. No engineering number is typed by a model. Values come from tools with recorded inputs, outputs and digests.
 6. Keep context lean. Read by section and ID; do not paste whole documents.
 
 ## Where things are
 
 - Decisions: `docs/adr/`
 - Threat model: `docs/threat-model.md`
+- Visual references and the visual bar: `design/references/` (read before any visual change)
 - Software quality assurance: `docs/sqa/`
-- The plan and architecture: the Control Rod Platform Plan (linked from `docs/README.md`)
+- The Platform Plan: owner-held, not in this repo (see `docs/README.md`)

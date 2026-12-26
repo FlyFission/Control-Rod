@@ -1,6 +1,6 @@
 import { isLane } from "../disclosure.js";
 import { validateRawJson } from "../kernel.js";
-import type { WorkConfig } from "../work.js";
+import type { WorkConfig } from "../work-types.js";
 /**
  * Owner-managed source allowlist. It grants provenance reads, never agent repository access. Each
  * source may carry a data `lane`; a source without one is unclassified, so no preparation may pin it.

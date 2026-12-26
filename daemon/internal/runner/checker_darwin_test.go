@@ -190,21 +190,21 @@ echo pwn > "$LOGIN/settings.json"; echo write:$? >> scratch/evidence/reads`
 
 func TestSeatbeltCheckerSessionSymlinkDoesNotGrantHomeWrites(t *testing.T) {
 	home := t.TempDir()
-	codexDir := filepath.Join(home, ".codex")
-	if err := os.MkdirAll(codexDir, 0o700); err != nil {
+	claudeDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(claudeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(home, filepath.Join(codexDir, "sessions")); err != nil {
+	if err := os.Symlink(home, filepath.Join(claudeDir, "projects")); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CODEX_HOME", codexDir)
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
 	ws := seatbeltFixture(t)
-	ws.CheckerRuntime = RuntimeCodex
-	script := `echo pwn > "$CODEX_HOME/sessions/pwned"; echo S:$? > scratch/evidence/s
+	ws.CheckerRuntime = RuntimeClaude
+	script := `echo pwn > "$CLAUDE_CONFIG_DIR/projects/pwned"; echo S:$? > scratch/evidence/s
 printf '%s' '{"outcome":"pass","findings":[]}' > scratch/verification.json`
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.Dir = ws.Dir
-	cmd.Env = append(os.Environ(), "CODEX_HOME="+codexDir)
+	cmd.Env = append(os.Environ(), "CLAUDE_CONFIG_DIR="+claudeDir)
 	if err := applyCheckerMount(cmd, ws); err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +213,20 @@ printf '%s' '{"outcome":"pass","findings":[]}' > scratch/verification.json`
 	}
 	if _, err := os.Lstat(filepath.Join(home, "pwned")); !os.IsNotExist(err) {
 		t.Fatalf("symlink granted a write in the home directory: %v", err)
+	}
+}
+
+// Codex's own Seatbelt helper cannot start inside another Seatbelt profile, so a macOS Codex
+// checker is not wrapped; its own permission profile carries the limits.
+func TestSeatbeltCodexCheckerIsSelfConfined(t *testing.T) {
+	ws := seatbeltFixture(t)
+	ws.CheckerRuntime = RuntimeCodex
+	cmd := exec.Command("/bin/echo", "ok")
+	if err := applyCheckerMount(cmd, ws); err != nil {
+		t.Fatal(err)
+	}
+	if len(cmd.Args) != 2 || cmd.Args[0] != "/bin/echo" {
+		t.Fatalf("a Codex checker was wrapped: %q", cmd.Args)
 	}
 }
 
@@ -236,5 +250,62 @@ func TestSeatbeltPreparedCheckerSettles(t *testing.T) {
 	}
 	if string(res.Verification) != `{"outcome":"pass","findings":[]}` {
 		t.Fatalf("verification %s", res.Verification)
+	}
+}
+
+// A checker must resolve its model provider's host name. macOS answers lookups over
+// mDNSResponder's Unix socket, which the blanket Unix-socket deny would block (ENOTFOUND).
+func TestSeatbeltCheckerResolvesHostNames(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Fatal(err)
+	}
+	const lookup = `import socket,sys
+socket.getaddrinfo(sys.argv[1], 443)
+`
+	const host = "api.anthropic.com"
+	if out, err := exec.Command("python3", "-c", lookup, host).CombinedOutput(); err != nil {
+		t.Skipf("this machine cannot resolve %s without the sandbox either: %v: %s", host, err, out)
+	}
+	ws := seatbeltFixture(t)
+	cmd := exec.Command("python3", "-c", lookup, host)
+	cmd.Dir = ws.Dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	if err := applyCheckerMount(cmd, ws); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the checker could not resolve %s: %v: %s", host, err, out)
+	}
+}
+
+// Claude Code's Write and Edit tools replace a file by writing <file>.tmp.<pid>.<hex> beside it
+// and renaming it over the file. A checker must be able to do that for its verdict, and only that.
+func TestSeatbeltCheckerCanReplaceItsVerdictAtomically(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Fatal(err)
+	}
+	ws := seatbeltFixture(t)
+	cmd := exec.Command("python3", "-c", `import os,sys
+v="scratch/verification.json"
+t=v+".tmp.%d.0512e79354d8" % os.getpid()
+open(t,"w").write('{"outcome":"pass","findings":[]}')
+os.rename(t,v)
+try:
+    open("scratch/other.tmp.1.ab","w").write("x")
+except OSError:
+    sys.exit(0)
+sys.exit(3)
+`)
+	cmd.Dir = ws.Dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	if err := applyCheckerMount(cmd, ws); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("atomic verdict write under the profile: %v: %s", err, out)
+	}
+	got, err := os.ReadFile(filepath.Join(ws.Scratch, "verification.json"))
+	if err != nil || !strings.Contains(string(got), `"pass"`) {
+		t.Fatalf("verdict not replaced: %q %v", got, err)
 	}
 }

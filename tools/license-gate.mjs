@@ -1,17 +1,26 @@
 // Fails if any production Node dependency uses a license outside the allowlist.
 import { execFileSync } from "node:child_process";
+import { expressionAllowed } from "./spdx.mjs";
 
 const allowed = new Set([
-  "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "0BSD", "BlueOak-1.0.0", "CC0-1.0", "Unlicense",
+  "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "0BSD", "BlueOak-1.0.0", "CC0-1.0", "Unlicense", "Zlib",
+]);
+
+// Packages whose package.json names no license, so pnpm reports "Unknown", but whose bundled license
+// file was read and is on the allowlist. Keyed by exact name@version: a new version is read again.
+const readByHand = new Map([
+  ["khroma@2.1.0", "MIT: the package's own `license` file (a Mermaid dependency)"],
 ]);
 
 const raw = execFileSync("pnpm", ["licenses", "list", "--json", "--prod"], { encoding: "utf8" });
 const byLicense = JSON.parse(raw);
 const violations = [];
 for (const [license, packages] of Object.entries(byLicense)) {
-  const options = license.replace(/[()]/g, "").split(/\s+OR\s+/);
-  if (!options.some((l) => allowed.has(l.trim()))) {
-    for (const pkg of packages) violations.push(`${pkg.name}@${pkg.versions?.join(",") ?? "?"}: ${license}`);
+  if (!expressionAllowed(license, allowed)) {
+    for (const pkg of packages) {
+      if (license === "Unknown" && (pkg.versions?.length ?? 0) > 0 && pkg.versions.every((v) => readByHand.has(`${pkg.name}@${v}`))) continue;
+      violations.push(`${pkg.name}@${pkg.versions?.join(",") ?? "?"}: ${license}`);
+    }
   }
 }
 if (violations.length > 0) {

@@ -1,0 +1,8 @@
+import os, sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from greet import greet
+
+
+def test_greet():
+    assert greet("Ada") == "Hello, Ada!"

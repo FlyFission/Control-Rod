@@ -1,26 +1,23 @@
-import { useEffect, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { plainItem } from "../lib/plainError.js";
+import { AGENTS } from "../lib/agents.js";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { api } from "../api/client.js";
 import type { AttentionItem, InboxView } from "../api/types.js";
-import { StateMark, type StateKind } from "../components/StateMark.js";
+import { StateMark } from "../components/StateMark.js";
 import { BoardReviewDrawer } from "../features/board/BoardReviewDrawer.js";
 import { useMode } from "../lib/mode.js";
 import { age } from "../lib/office.js";
 import { lastSeenKey, readNumber, writeNumber } from "../lib/storage.js";
-import { ATTENTION_LABEL, attentionKey } from "../lib/attention.js";
+import { attentionKey } from "../lib/attention.js";
 import { NotifyToggle } from "../components/NotifyToggle.js";
+import { AttentionTarget } from "../components/AttentionTarget.js";
+import { RiskBand } from "../components/RiskBand.js";
+import { shortDigest } from "../lib/format.js";
+import { severityOf } from "../lib/severity.js";
+import "./screens.css";
 
-const KIND_LABEL = ATTENTION_LABEL;
-
-/** A mark by gate risk, shape as well as colour: a security hold or held agent is stuck, a decision needs you. */
-const markFor = (item: AttentionItem): StateKind =>
-  item.kind === "scram" || item.kind === "lost" ? "stuck" : item.kind === "permission" || item.kind === "dispute" ? "changed" : "needs";
-
-const DECISION_WORDS: Record<string, string> = {
-  confirm: "confirm the requirements",
-  release: "release", accept: "accept", "accept-with-findings": "accept with findings", return: "return", reject: "reject",
-};
 
 /**
  * Inbox (specification 12; plan task 3.3): what waits on you, by gate risk then age, each decision
@@ -40,7 +37,15 @@ export function Inbox() {
   // Moving the cursor (first visit, Mark as seen) keeps showing the list while the new digest loads.
   const q = useQuery({ queryKey: ["inbox", user ?? "", lastSeen ?? null], queryFn: () => api.inbox(lastSeen), placeholderData: (previous) => previous, enabled: user !== undefined });
   const rt = useQuery({ queryKey: ["runtimes"], queryFn: api.runtimes });
-  const notReady = (rt.data?.runtimes ?? []).filter((r) => !r.ready);
+  const setup = useQuery({ queryKey: ["setup"], queryFn: api.setup });
+  // Only agents that would be given work and can't take it: one Control Rod can't run yet, or one the
+  // person took off the table on Setup, waits on nobody, so it is no alert here (Setup lists it).
+  const notReady = (rt.data?.runtimes ?? []).filter(
+    (r) =>
+      !r.ready &&
+      AGENTS.find((a) => a.id === r.runtime)?.runnable === true &&
+      setup.data?.seats.find((s) => s.runtime === r.runtime)?.seated !== false,
+  );
   const view: InboxView | undefined = q.data;
 
   // A first visit on this browser starts counting from now.
@@ -69,12 +74,32 @@ export function Inbox() {
     }
   }, [selectedMissing]);
 
-  const activePkgId =
-    selectedMissing
-      ? null
-      : selectedPkgId === undefined
-        ? (view?.items.find((i) => i.package_id !== undefined)?.package_id ?? null)
-        : selectedPkgId;
+  // The review drawer is the docked cockpit and covers most of the page at 1440, so it opens only when
+  // the person asks to inspect an item, never by itself; the list stays readable until then.
+  const activePkgId = selectedMissing || typeof selectedPkgId !== "string" ? null : selectedPkgId;
+
+  // Closing the drawer returns focus to the "Inspect and sign" button that opened it, never to the page body.
+  const openedFrom = useRef<string | null>(null);
+  useEffect(() => {
+    if (activePkgId !== null) {
+      openedFrom.current = activePkgId;
+      return;
+    }
+    const id = openedFrom.current;
+    openedFrom.current = null;
+    if (id === null) return;
+    const opener = [...document.querySelectorAll<HTMLElement>("[data-inspect-for]")].find((el) => el.dataset.inspectFor === id);
+    if (opener && (document.activeElement === null || document.activeElement === document.body)) opener.focus();
+  }, [activePkgId]);
+
+  const row = (item: AttentionItem) => (
+    <Item
+      key={itemKey(item)}
+      item={item}
+      selected={item.package_id !== undefined && item.package_id === activePkgId}
+      onInspect={item.package_id !== undefined ? () => setSelectedPkgId(item.package_id!) : undefined}
+    />
+  );
 
   return (
     <div className={activePkgId ? "place inbox inbox-has-drawer" : "place inbox"}>
@@ -82,18 +107,9 @@ export function Inbox() {
         <section className="panel" aria-labelledby="inbox-title">
           <div className="panel-head">
             <h1 id="inbox-title">Inbox</h1>
-            <span className="muted small">Riskiest first: security holds, waiting agents, unknown outcomes, disputes, then decisions by consequence; oldest first within each.</span>
+            <span className="muted small">Most urgent first.</span>
           </div>
           <NotifyToggle user={user} />
-          {notReady.length > 0 && (
-            <ul className="runtime-alerts" aria-label="Runtimes not ready">
-              {notReady.map((r) => (
-                <li key={r.runtime} className="error">
-                  <strong>{r.runtime} is not ready and is not offered for work.</strong> {r.reason ?? "The daemon gave no reason."}
-                </li>
-              ))}
-            </ul>
-          )}
           {q.isLoading && <p className="muted">Loading</p>}
           {q.isError && (
             <div role="alert" className="error">
@@ -103,18 +119,43 @@ export function Inbox() {
               </button>
             </div>
           )}
-          {q.isSuccess && view !== undefined && view.items.length === 0 && <p className="muted">Nothing waits on you. Decisions and held work arrive here as they need you.</p>}
+          {q.isSuccess && view !== undefined && view.items.length === 0 && (
+            <div className="calm calm-large" role="status">
+              <span className="calm-tick" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="28" height="28" focusable="false"><path d="M5 12.5 10 17.5 19 7" /></svg>
+              </span>
+              <div>
+                <p className="calm-title">Nothing waits on you.</p>
+                <p className="muted">Decisions and held work arrive here as they need you, riskiest first.</p>
+              </div>
+            </div>
+          )}
           {view !== undefined && view.items.length > 0 && (
-            <ol className="office-list" aria-label={`${view.items.length} waiting on you`}>
-              {view.items.map((item) => (
-                <Item
-                  key={itemKey(item)}
-                  item={item}
-                  selected={item.package_id !== undefined && item.package_id === activePkgId}
-                  onInspect={item.package_id !== undefined ? () => setSelectedPkgId(item.package_id!) : undefined}
-                />
-              ))}
+            <ol className="office-list inbox-list" aria-label={`${view.items.length} waiting on you`}>
+              {view.items.slice(0, VISIBLE).map(row)}
             </ol>
+          )}
+          {view !== undefined && view.items.length > VISIBLE && (
+            // Focus writing rule 8: five in view, most urgent first; the rest are one press away, never dropped.
+            <details className="inbox-rest">
+              <summary>
+                Show {view.items.length - VISIBLE} more <span className="muted">(less urgent)</span>
+              </summary>
+              <ol className="office-list inbox-list" start={VISIBLE + 1}>
+                {view.items.slice(VISIBLE).map(row)}
+              </ol>
+            </details>
+          )}
+          {notReady.length > 0 && (
+            // Machine setup, not a decision (lib/severity.ts): grey lines, under what waits on you.
+            <ul className="runtime-alerts" aria-label="Agents not ready" data-severity={severityOf("setup")}>
+              {notReady.map((r) => (
+                <li key={r.runtime} className="sev-note">
+                  <strong>{agentDisplayName(r.runtime)} can't take work right now.</strong> {sentence(r.reason) ?? "Control Rod's check did not say why."}{" "}
+                  <Link to="/setup">Open Setup</Link> to fix it.
+                </li>
+              ))}
+            </ul>
           )}
           {view !== undefined && view.waiting_on_others.length > 0 && (
             <details className="waiting-others">
@@ -135,7 +176,7 @@ export function Inbox() {
         <BoardReviewDrawer
           packageId={activePkgId}
           mode={mode}
-          autoFocus={selectedPkgId !== undefined}
+          autoFocus
           onClose={() => setSelectedPkgId(null)}
         />
       )}
@@ -144,6 +185,8 @@ export function Inbox() {
 }
 
 const itemKey = attentionKey;
+/** Items the Inbox shows before folding the rest under "Show N more". */
+const VISIBLE = 5;
 
 function Item({
   item,
@@ -156,60 +199,54 @@ function Item({
   selected?: boolean;
   onInspect?: (() => void) | undefined;
 }) {
-  const decisions = (item.decisions ?? []).map((d) => DECISION_WORDS[d] ?? d);
+  const said = plainItem(item);
   return (
-    <li className={`office-item${theirs ? " theirs" : ""}${selected ? " inbox-selected" : ""}`}>
+    <li className={`office-item inbox-item${theirs ? " theirs" : ""}${selected ? " inbox-selected" : ""}`}>
+      {!theirs && <RiskBand item={item} />}
+      <div className="inbox-item-body">
       <div className="office-meta">
-        <StateMark kind={theirs ? "waiting" : markFor(item)} title={item.risk.label} />
-        <span className="tag">{item.risk.label}</span>
-        <span className="muted small">{KIND_LABEL[item.kind]}</span>
-        {item.package_id !== undefined && (
-          <span className="mono small muted">
-            {item.package_id} rev {item.package_revision}
-          </span>
-        )}
+        {theirs && <StateMark kind="waiting" title={item.risk.label} />}
+        <span className="tag">{said.label}</span>
         <span className="muted small">waiting {age(item.since)}</span>
       </div>
       <p className="office-title">{item.title}</p>
-      <p className="muted">{item.detail}</p>
-      {item.binds !== undefined && <p className="binds small">{item.binds}</p>}
+      <p className="muted">{said.detail}</p>
+      {(item.binds !== undefined || item.package_id !== undefined) && (
+        <details className="inbox-more small">
+          <summary className="muted">Details</summary>
+          {item.package_id !== undefined && (
+            <p className="mono muted">
+              {item.package_id} · version {(item.package_revision ?? 0) + 1}
+              {item.subject_digest !== undefined && <> · {shortDigest(item.subject_digest)}</>}
+            </p>
+          )}
+          {said.raw && <p className="muted">{said.raw}</p>}
+          {item.binds !== undefined && <p className="binds">{item.binds}</p>}
+        </details>
+      )}
       {theirs ? (
         <p className="small">
           Waiting on {item.waiting_on}.{item.reason !== undefined && <span className="muted"> {item.reason}.</span>}
         </p>
       ) : (
         <div className="item-actions">
-          <Target item={item} />
-          {onInspect && (
-            <button type="button" className="btn small" onClick={onInspect} aria-pressed={selected}>
-              {selected ? "Inspecting" : "Inspect inline"}
+          {/* One way in: the card, unless the item points somewhere more exact, such as its runs. */}
+          {onInspect && !item.href?.hash ? (
+            <button type="button" className="btn small primary" data-inspect-for={item.package_id} onClick={onInspect} aria-pressed={selected}>
+              Open
             </button>
+          ) : (
+            <Target item={item} />
           )}
-          {decisions.length > 0 && <span className="muted small">You may {decisions.join(", ")}.</span>}
         </div>
       )}
+      </div>
     </li>
   );
 }
 
 function Target({ item }: { item: AttentionItem }) {
-  const label =
-    item.kind === "scram" ? "Open SCRAM commands"
-    : item.kind === "confirm" ? "Open and confirm"
-    : item.capture_id !== undefined ? (item.href.to === "/roster" ? "Open the roster" : "Open Packages")
-    : item.binds !== undefined ? "Open and decide"
-    : "Open the runs";
-  if (item.href.to === "/packages/$id" && item.href.id !== undefined)
-    return (
-      <Link to="/packages/$id" params={{ id: item.href.id }} {...(item.href.hash ? { hash: item.href.hash } : {})} className="btn primary small">
-        {label}
-      </Link>
-    );
-  return (
-    <Link to={item.href.to} {...(item.href.hash ? { hash: item.href.hash } : {})} className="btn primary small">
-      {label}
-    </Link>
-  );
+  return <AttentionTarget item={item} className="btn small" />;
 }
 
 /** The six line digest, in words (OV-09). */
@@ -220,8 +257,11 @@ function Digest({ view, lastSeen, onMarkSeen }: { view: InboxView | undefined; l
       <h2 id="since-title">Since you last looked</h2>
       {view === undefined ? (
         <p className="muted">Loading</p>
-      ) : lastSeen === undefined || lines.length === 0 ? (
+      ) : lastSeen === undefined ? (
         <p className="muted">First visit on this browser. What happens from now on collects here.</p>
+      ) : lines.length === 0 || lines.every((l) => l.count === 0) ? (
+        // All quiet lines ("Nothing was signed", "No run settled") would read as the whole history; say it is only since the last look.
+        <p className="muted">Nothing new since you last looked.</p>
       ) : (
         <ul className="digest">
           {lines.map((l) => (
@@ -238,4 +278,18 @@ function Digest({ view, lastSeen, onMarkSeen }: { view: InboxView | undefined; l
       )}
     </section>
   );
+}
+
+export { plainItem };
+
+/** The daemon's reason as a sentence that ends in a full stop, or undefined when there is none. */
+function sentence(reason: string | undefined): string | undefined {
+  const r = reason?.trim();
+  if (!r) return undefined;
+  const s = r.charAt(0).toUpperCase() + r.slice(1);
+  return /[.!?]$/.test(s) ? s : `${s}.`;
+}
+
+function agentDisplayName(runtime: string): string {
+  return AGENTS.find((a) => a.id === runtime)?.name ?? runtime;
 }

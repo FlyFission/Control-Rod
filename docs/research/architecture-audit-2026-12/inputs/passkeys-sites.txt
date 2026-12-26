@@ -1,0 +1,45 @@
+$ git grep -n "passkeysOn()" -- services apps
+services/api/src/admin.ts:484:      if (!ctx.assertion && passkeysOn() && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
+services/api/src/admin.ts:519:      if (!ctx.assertion && passkeysOn() && lane) {
+services/api/src/admin.ts:917:  if (cmd.signature === "direct" && (passkeysOn() || signed !== null)) {
+services/api/src/admin.ts:964:    const base = { command: name, label: cmd.label, signature: cmd.signature === "direct" && passkeysOn() ? "direct" : "none", ...(cmd.need === "member" ? {} : { authority: cmd.need.split("+") }) };
+services/api/src/app.ts:425:    return { registered, signed_in: user !== null, ...(user ? { user } : {}), ...(!registered && opts.setupCode ? { setup_code_required: true } : {}), passkeys: passkeysOn() ? "on" : "off" };
+services/api/src/passkeys.ts:8:export function passkeysOn(): boolean {
+services/api/src/work.ts:4140:        command: kind, label: DECISION_LABELS[kind], signature: mode === "passkey" && passkeysOn() ? "direct" : "none", authority: ACTION_ROLES[kind as SignerAction],
+services/api/src/work.ts:4252:    const pressed = !passkeysOn() && who.kind === "human" && !signed && !req.assertion_rejected && !byPolicy;
+
+$ grep -n "signature-required" services/api/src/admin.ts services/api/src/work.ts
+services/api/src/admin.ts:481:      if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+services/api/src/admin.ts:484:      if (!ctx.assertion && passkeysOn() && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
+services/api/src/admin.ts:521:        if (current && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
+services/api/src/admin.ts:543:      if (!ctx.assertion) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+services/api/src/admin.ts:578:      if (!ctx.assertion) throw new Refusal(403, "signature-required", "Choosing what needs your passkey is itself signed with your passkey");
+services/api/src/admin.ts:787:      if (!ctx.signed || !ctx.assertion) throw new Refusal(403, "signature-required", "A seal needs your passkey");
+services/api/src/admin.ts:918:    if (signed === null) throw new Refusal(403, "signature-required", "This command needs your passkey");
+
+$ grep -o "signature: \"[a-z-]*\"" services/api/src/admin.ts | sort | uniq -c
+  22 signature: "direct"
+   3 signature: "none"
+  15 signature: "press-or-sign"
+
+$ grep -n "CONTROLROD_PASSKEYS" services/api/test/harness.ts services/api/test/passkeys-off.test.ts
+services/api/test/harness.ts:38:process.env.CONTROLROD_PASSKEYS ??= "on";
+services/api/test/passkeys-off.test.ts:6: * Passkeys deferred (services/api/src/passkeys.ts): with CONTROLROD_PASSKEYS unset, a signed-in
+services/api/test/passkeys-off.test.ts:14:const before = process.env.CONTROLROD_PASSKEYS;
+services/api/test/passkeys-off.test.ts:17:  delete process.env.CONTROLROD_PASSKEYS;
+services/api/test/passkeys-off.test.ts:22:  if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
+services/api/test/passkeys-off.test.ts:23:  else process.env.CONTROLROD_PASSKEYS = before;
+
+$ git grep -n CONTROLROD_PASSKEYS -- . :!docs/research :!.nuclear  (every place the variable is named, outside docs/research and .nuclear)
+services/api/src/passkeys.ts:3: * "make this functional first and then we could add safeguards". Until CONTROLROD_PASSKEYS=on,
+services/api/src/passkeys.ts:6: * one-time link from `controlrod open`. Set CONTROLROD_PASSKEYS=on to ask for passkeys again.
+services/api/src/passkeys.ts:9:  return process.env.CONTROLROD_PASSKEYS === "on";
+services/api/src/preparation/schema.d.ts:1941:             * @description "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS).
+services/api/test/harness.ts:38:process.env.CONTROLROD_PASSKEYS ??= "on";
+services/api/test/passkeys-off.test.ts:6: * Passkeys deferred (services/api/src/passkeys.ts): with CONTROLROD_PASSKEYS unset, a signed-in
+services/api/test/passkeys-off.test.ts:14:const before = process.env.CONTROLROD_PASSKEYS;
+services/api/test/passkeys-off.test.ts:17:  delete process.env.CONTROLROD_PASSKEYS;
+services/api/test/passkeys-off.test.ts:22:  if (before === undefined) delete process.env.CONTROLROD_PASSKEYS;
+services/api/test/passkeys-off.test.ts:23:  else process.env.CONTROLROD_PASSKEYS = before;
+spec/api.tsp:87:    /** "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS). */
+spec/generated/openapi/openapi.json:10047:            "description": "\"off\" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS)."

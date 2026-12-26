@@ -1,0 +1,208 @@
+---
+import Page from "../layouts/Page.astro";
+import { download, facts, href } from "../lib/site";
+
+// Original screenshot width, then the left, top and width of a 2:1 detail.
+const tour = [
+  { id: "board", label: "Board", frame: [1440,836,290,600],
+    title: "See what needs you.", copy: "The key change needs another reviewer. The login fix is ready for you. Other tasks keep moving." },
+  { id: "workflow", label: "Agents", frame: [1920,935,635,638],
+    title: "Choose who checks the work.", copy: "Here Claude Code builds and Codex reviews the change and test evidence. You choose the pair." },
+  { id: "inbox", label: "Inbox", frame: [1440,264,65,600],
+    title: "Keep the final say.", copy: "The login fix passed its independent check. Inspect the evidence before signing with your passkey. Accepted changes get a receipt." },
+  { id: "control-room", label: "Usage", frame: [1440,268,538,578],
+    title: "Check your limits.", copy: "See how much of your subscription is left and when it resets before starting another task." },
+];
+
+// Identify the OS, but let people choose their own architecture and package.
+// Mac user agents can report Intel on Apple silicon; Linux UAs do not establish Ubuntu.
+const osLinks = { page: download.primary, windowsGuide: download.windows.guide };
+---
+<Page
+  title="Control Rod | One coding agent builds. Another checks. You decide."
+  description="Turn a task into a draft pull request with an independent review. Run your choice of coding agents together on your computer. Free and open source."
+>
+  <section class="hero" id="hero">
+    <div class="hero-art" aria-hidden="true">
+      <div class="plant">
+        <img class="base" src={href("shared/plant/base.webp")} alt="" width="2400" height="1500" fetchpriority="high" />
+        <img class="core healthy" src={href("shared/plant/core-healthy.webp")} alt="" width="1428" height="1050" />
+      </div>
+    </div>
+    <div class="wrap launch">
+      <div class="hero-copy">
+        <p class="eyebrow">Free · Open source · Pre-alpha</p>
+        <h1>Your AI shouldn’t grade its own <span>homework.</span></h1>
+        <p class="lede"><b>One builds. Another checks. You decide.</b><br />Turn a task into a draft pull request with a second provider reviewing the change by default. Use the coding agents and subscriptions you already have.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
+          <a class="link" href="#workflow">Explore the app ↓</a>
+        </div>
+        <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Check an existing branch</a></p>
+      </div>
+      <article class="review" aria-label="Example of an independent review">
+        <header>Example review <span>Checkout</span></header>
+        <h2>Give shoppers free shipping on orders of $50 or more.</h2>
+        <div class="entry">
+          <strong>Builder</strong>
+          <p>Added free shipping. Tests pass for $49 and $51.</p>
+        </div>
+        <div class="entry finding">
+          <strong>Reviewer</strong>
+          <p>At exactly $50, shoppers still pay for shipping.</p>
+          <details>
+            <summary>See the fix</summary>
+            <code><del>− subtotal &gt; 50</del><ins>+ subtotal &gt;= 50</ins></code>
+            <p>At $50, shipping is now free.</p>
+          </details>
+        </div>
+        <details class="limits">
+          <summary>Why use a second agent?</summary>
+          <p class="small">In a study of AI agents rebuilding apps, 31 runs passed every test in the agent-written suite researchers examined. In <b>14 of those 31 runs</b>, the app still passed fewer than 30% of hidden user scenarios.</p>
+          <p class="small"><a class="link" href="https://arxiv.org/abs/2612.33947">ProgramBench Pro, Figure 7b</a></p>
+        </details>
+      </article>
+    </div>
+  </section>
+
+  <section class="wrap tour" id="workflow" aria-labelledby="tour-title">
+    <h2 id="tour-title">Inside Control Rod</h2>
+    <p class="small">App screens shown with sample data</p>
+    <fieldset>
+      <legend class="sr-only">Choose a screen</legend>
+      {tour.map(({ id, label, frame: [width, x, y, crop], title, copy }, i) => (
+        <Fragment>
+          <input type="radio" class="sr-only" name="preview" id={`view-${id}`} checked={i === 0} />
+          <label for={`view-${id}`}>{label}</label>
+          <figure>
+            <figcaption>
+              <h3>{title}</h3>
+              <p>{copy}</p>
+              <a class="link" href={href(`shared/app/${id}.png`)}>View full screen ↗</a>
+            </figcaption>
+            <div class="capture">
+              <img src={href(`shared/app/${id}.png`)} alt={`Control Rod ${label} detail`} loading="lazy"
+                style={{ width: `${100 * width / crop}%`, left: `${-100 * x / crop}%`, top: `${-200 * y / crop}%` }} />
+            </div>
+          </figure>
+        </Fragment>
+      ))}
+    </fieldset>
+    <div class="providers">
+      {Object.entries({ claude: "Claude Code", codex: "Codex", agy: "Antigravity", grok: "Grok", opencode: "OpenCode" }).map(([mark, name]) => (
+        <span><img src={href(`shared/agent-marks/${mark}.svg`)} alt="" width="20" height="20" />{name}</span>
+      ))}
+    </div>
+    <details class="limits"><summary>Which agents can build in my repo?</summary><p class="small note">Claude Code and Codex can build in your repo automatically. Grok can build on macOS and Linux. OpenCode currently builds on Linux only. Antigravity runs on macOS and builds outside the checkout.</p>
+        </details>
+  </section>
+  <section class="closing" aria-labelledby="closing-title">
+    <div class="wrap">
+      <h2 id="closing-title">Try it on a sample project.</h2>
+      <p class="lede">Choose <b>Try a practice run</b> on the board. Built-in scripts take you through a task before you connect your agents.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
+        <a class="link" href={href("docs/first-card/")}>Follow the walkthrough</a>
+      </div>
+    </div>
+  </section>
+  <script>
+  import { downloadTarget } from "../../download-target.mjs";
+
+  // A platform-specific group or guide, not a guessed binary.
+  document.querySelectorAll<HTMLAnchorElement>("[data-download]").forEach((a) => {
+    const pick = downloadTarget(navigator.userAgent, JSON.parse(a.dataset.download!));
+    if (!pick) return;
+    a.href = pick.href;
+    a.textContent = pick.label;
+  });
+
+</script>
+</Page>
+
+<style>
+.launch {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
+  gap: 5%;
+  padding-block: clamp(4rem, 8vw, 8rem);
+}
+.launch .hero-copy { padding: 0; }
+.launch h1 { font-size: clamp(2.4rem, 5.1vw, 4.3rem); text-wrap: balance; }
+.launch h1 span { color: var(--text-2); }
+.review {
+  background: #0a101af7;
+  border: 1px solid var(--rule-hi);
+  border-radius: 18px;
+  box-shadow: 0 24px 64px #0008;
+  padding: clamp(1.2rem, 2.5vw, 2rem);
+}
+.review header {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  text-transform: uppercase;
+  font: 600 .75rem var(--mono);
+  letter-spacing: .1em;
+}
+.review h2 { margin: 1rem 0 0; font-size: clamp(1.35rem, 2vw, 1.75rem); line-height: 1.22; }
+.entry {
+  margin-top: 1.35rem;
+  padding-top: 1.15rem;
+  border-top: 1px solid var(--rule-hi);
+  color: var(--muted);
+  font-size: .875rem;
+}
+.entry strong { color: var(--text); }
+.entry p { margin: .4rem 0 0; color: var(--text-2); font-size: 1rem; }
+.finding strong { color: var(--needs); }
+.finding summary, .limits summary { cursor: pointer; color: var(--accent); padding-block: .75rem; }
+.finding code { display: block; background: var(--ground); padding: .7rem; }
+.finding del, .finding ins { display: block; text-decoration: none; }
+.finding ins { color: var(--done); }
+.tour { padding-block: 3rem; scroll-margin-top: 4rem; border-block: 1px solid var(--rule); }
+.tour fieldset {
+  margin: 1.6rem 0; padding: 0; border: 0; min-width: 0;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tour label {
+  grid-row: 1; text-align: center; padding: .85rem 0; cursor: pointer;
+  font-size: clamp(.82rem, 2vw, 1rem); color: var(--muted);
+  border-bottom: 2px solid var(--rule);
+}
+.tour input:checked + label { color: var(--accent); border-color: currentColor; }
+.tour input:focus-visible + label { outline: 2px solid var(--accent); }
+.tour label:hover { color: var(--text); }
+.tour figure {
+  display: none; grid-column: 1 / -1; grid-row: 2; margin: 0; padding: 3% 0;
+  grid-template-columns: 2fr 3fr; gap: 5%; align-items: center;
+}
+.tour input:checked + label + figure { display: grid; }
+.tour h3 { font-size: clamp(1.45rem, 3vw, 2.3rem); line-height: 1.1; letter-spacing: -.03em; }
+.tour figcaption p { margin: 1rem 0; color: var(--text-2); }
+.capture {
+  position: relative; aspect-ratio: 2; overflow: hidden; border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--rule-hi), 0 16px 60px #0006;
+}
+.capture img { position: absolute; max-width: none; height: auto; }
+.providers, .providers span { display: flex; align-items: center; gap: .55rem; }
+.providers { flex-wrap: wrap; gap: 1rem 2rem; color: var(--text-2); font-size: .9rem; }
+.tour .limits { font-size: .9rem; max-width: 44rem; }
+.closing { padding-block: clamp(3rem, 6vw, 6rem); }
+@media (prefers-reduced-motion: no-preference) {
+  .capture img { animation: focus-view .42s ease-out; }
+  .finding details[open] ins { animation: reveal-fix .45s ease-out; }
+  @keyframes focus-view { from { opacity: .25; transform: scale(1.04); } }
+  @keyframes reveal-fix { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+}
+@media (max-width: 760px) {
+  .tour figure { grid-template-columns: 1fr; gap: 1.25rem; padding-top: 1.5rem; }
+  .capture { grid-row: 1; }
+  .providers { gap: .8rem 1.2rem; }
+}
+@media (max-width: 900px) {
+  .launch { grid-template-columns: 1fr; gap: 2.25rem; max-width: 38rem; padding-block: 3rem; }
+  .launch h1 { font-size: clamp(2.15rem, 10vw, 4.2rem); }
+}
+</style>

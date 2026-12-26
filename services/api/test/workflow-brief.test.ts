@@ -1,8 +1,11 @@
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_GUIDE } from "../src/questions.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { FOCUS_WRITING } from "../src/brief.js";
+import { buildCatalog, buildPresetSpec } from "../src/workflow-spec.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 
@@ -26,11 +29,13 @@ function rootWithFixturePacks(): string {
 }
 
 let h: Harness;
+let root = "";
 let cookie: string;
 const passkey = new VirtualAuthenticator();
 
 beforeAll(async () => {
-  h = await startHarness({ root: rootWithFixturePacks() });
+  root = rootWithFixturePacks();
+  h = await startHarness({ root });
   cookie = await signIn(h.app, passkey);
 }, 120_000);
 afterAll(async () => h?.stop());
@@ -140,6 +145,13 @@ const beforeBrief = (id: string, key: string) =>
     `# Control Rod brief\n\nRole: author · Package ${id} revision 0 · Round 1\n`,
     readFileSync(join(repo, "packs", "general", "roles", "general-author.md"), "utf8"),
     `## The work package\n\nSee inputs/PACKAGE.json. Objective: Produce ${key}\n`,
+    // A person released it, so its plan is confirmed (three-way communication).
+    CONFIRMED_PLAN_SECTION,
+    // An author may stop to ask the owner (src/questions.ts).
+    QUESTION_GUIDE,
+    CHOICES_GUIDE,
+    // Focus writing is the install default (setup.ts), so it sits just before the rules.
+    FOCUS_WRITING,
     RULES_BEFORE,
   ].join("\n");
 
@@ -172,9 +184,9 @@ describe("workflows in the brief", () => {
     const brief = input(job, "BRIEF.md") ?? "";
     // Everything before the Nuclear section is the Light brief, and the rules still end it.
     const light = beforeBrief(id, "PLAY2");
-    expect(brief.startsWith(light.slice(0, light.indexOf("## Rules")))).toBe(true);
+    expect(brief.startsWith(light.slice(0, light.indexOf(FOCUS_WRITING)))).toBe(true);
     expect(brief).toContain("## Nuclear-grade context");
-    expect(brief.endsWith(RULES_BEFORE)).toBe(true);
+    expect(brief.endsWith(`${FOCUS_WRITING}\n${RULES_BEFORE}`)).toBe(true);
     expect(brief).not.toContain("Workflow:");
     expect(names(job).filter((n) => n.startsWith("workflow/"))).toEqual([]);
     expect(await workflowEvents(job.run.id)).toEqual([]);
@@ -408,6 +420,121 @@ describe("workflows at intake", () => {
     const run = (await h.db.query<{ status: string; body: { error?: string } }>("select status, body from runs where package_id = $1 and role = 'intake'", [id])).rows[0]!;
     expect(run.status).toBe("failed");
     expect(run.body.error).toMatch(/Not started: this request runs the superpowers workflow .*is not installed/);
+  });
+});
+
+describe("a workflow picked for one card", () => {
+  /** A default workflow spec saved for every project of `org`, built the way the Workflow page saves one. */
+  async function saveDefaultSpec(org: string) {
+    const catalog = buildCatalog(root);
+    const spec = { ...buildPresetSpec("pocock", "light", catalog), name: "Team flow" };
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+  }
+  const orgOf = async (kind: string, id: string) =>
+    (await h.admin.query<{ org_id: string }>("select org_id from object_owners where object_kind = $1 and object_id = $2", [kind, id])).rows[0]!.org_id;
+
+  it("wins over a workflow saved for every project, at intake and on the card's own runs; an untagged card follows the saved one", async () => {
+    const untagged = await releasedPackage("SAVED1");
+    const org = await orgOf("package", untagged);
+    await saveDefaultSpec(org);
+    try {
+      // The card nobody picked a workflow for follows the saved spec.
+      const job = await claimFor(untagged);
+      expect((await workflowEvents(job.run.id))[0]).toMatchObject({ reason: expect.stringContaining('Workflow spec "Team flow"') });
+      await finish(job);
+
+      // A request tagged in New change follows its tag, at intake and on every run of its drafts.
+      const cap = await asOwner("POST", "/captures", { lane: "internal", text: "[workflow:superpowers]\n\nPicked for this card" });
+      expect(cap.statusCode, cap.body).toBe(201);
+      const intakeJob = await claim();
+      if (!intakeJob) throw new Error("no intake job");
+      expect(await workflowEvents(intakeJob.run.id)).toEqual([expect.objectContaining({ workflow: "superpowers", reason: "The request is tagged [workflow:superpowers]" })]);
+      const r = await asDaemon(`/runner/runs/${intakeJob.run.id}/complete`, {
+        status: "succeeded",
+        outputs: [{ name: "packages/a.json", content_base64: b64(JSON.stringify(draft("PICK1"))) }],
+      });
+      expect(r.statusCode, r.body).toBeLessThan(300);
+      const picked = await idEnding("PICK1");
+      const o = await asOwner("POST", `/packages/${picked}/decisions/options`, { kind: "release", package_revision: 0 });
+      const d = await asOwner("POST", `/packages/${picked}/decisions`, { kind: "release", package_revision: 0, assertion: passkey.assert(o.json().options) });
+      expect(d.statusCode, d.body).toBe(201);
+      const author = await claimFor(picked);
+      expect(await workflowEvents(author.run.id)).toEqual([expect.objectContaining({ workflow: "superpowers", reason: "The card is set to superpowers" })]);
+      await finish(author);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
+  it("ships an add-on pack's skill files, checked against its manifest, when a saved workflow places one", async () => {
+    const id = await releasedPackage("ADDON1");
+    const org = await orgOf("package", id);
+    const spec = { ...buildPresetSpec("pocock", "light", buildCatalog(root)), name: "With security" };
+    spec.stages.find((s) => s.id === "author")!.skills.push({ id: "author:cloudflare-security:security-audit", packId: "cloudflare-security", skill: "security-audit" });
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+    try {
+      const job = await claimFor(id);
+      expect(names(job)).toEqual(expect.arrayContaining(["workflow/cloudflare-security/security-audit/SKILL.md", "workflow/cloudflare-security/security-audit/HUNTING.md"]));
+      const skill = job.inputs.find((i) => i.name === "workflow/cloudflare-security/security-audit/SKILL.md")!;
+      expect(Buffer.from(skill.content_base64, "base64").toString("utf8")).toContain("SKILL-MARKER-cloudflare-security");
+      expect(input(job, "BRIEF.md")).toContain("`cloudflare-security:security-audit`");
+      await finish(job);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
+  it("does not start a run whose stage names a skill the add-on pack does not ship", async () => {
+    const id = await releasedPackage("ADDON2");
+    const org = await orgOf("package", id);
+    const spec = { ...buildPresetSpec("pocock", "light", buildCatalog(root)), name: "Missing add-on skill" };
+    spec.stages.find((s) => s.id === "author")!.skills.push({ id: "author:cloudflare-security:gone", packId: "cloudflare-security", skill: "gone" });
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+    try {
+      await claim();
+      const run = (await h.db.query<{ status: string; body: { error?: string } }>("select status, body from runs where package_id = $1 and role = 'author'", [id])).rows[0]!;
+      expect(run.status).toBe("failed");
+      expect(run.body.error).toMatch(/stage skill cloudflare-security:gone is not in the cloudflare-security add-on pack/);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
+  it("counts the card's Workflow switch as the card's own choice, and a cleared switch as none", async () => {
+    const { ids } = await intake("Make SWITCH1", [draft("SWITCH1")]);
+    const id = ids[0]!;
+    const org = await orgOf("package", id);
+    await saveDefaultSpec(org);
+    try {
+      const view = await asOwner("GET", `/packages/${id}`);
+      const etag = (view.json() as { draft_etag: string }).draft_etag;
+      const body = await bodyOf(id);
+      const put = await h.app.inject({ method: "PUT", url: `/packages/${id}`, headers: { cookie, origin: ORIGIN, "if-match": etag }, payload: { ...body, workflow: "pocock" } });
+      expect(put.statusCode, put.body).toBeLessThan(300);
+      const edited = (await h.db.query<{ body: { data: Record<string, unknown> } }>(
+        "select body from events where body->>'type' = 'package.edited' and body->>'subject' = $1 order by seq desc limit 1", [id])).rows[0]!.body.data;
+      expect(edited).toMatchObject({ workflow_chosen: "pocock" });
+      const o = await asOwner("POST", `/packages/${id}/decisions/options`, { kind: "release", package_revision: 0 });
+      const d = await asOwner("POST", `/packages/${id}/decisions`, { kind: "release", package_revision: 0, assertion: passkey.assert(o.json().options) });
+      expect(d.statusCode, d.body).toBe(201);
+      const job = await claimFor(id);
+      expect(await workflowEvents(job.run.id)).toEqual([expect.objectContaining({ workflow: "pocock", reason: "The card is set to pocock" })]);
+      await finish(job);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
   });
 });
 

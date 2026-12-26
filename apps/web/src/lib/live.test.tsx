@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { resetLiveStatus, useLiveEvents, useLiveStatus } from "./live.js";
+import { STALL_MS, resetLiveStatus, useLiveEvents, useLiveStatus } from "./live.js";
+import { installTabs, settleTabs } from "../test/tabs.js";
 
 /** A stand-in event stream the test can push messages through. */
 class FakeSource {
@@ -24,7 +25,7 @@ class FakeSource {
 }
 
 describe("live events", () => {
-  it("refreshes the package a run event names in its data, not only its subject", async () => {
+  it("scopes run.label invalidations to the affected run/package and falls back broadly on unknown events", async () => {
     vi.stubGlobal("EventSource", FakeSource);
     try {
       const qc = new QueryClient();
@@ -33,10 +34,16 @@ describe("live events", () => {
       renderHook(() => useLiveEvents(true), { wrapper });
       FakeSource.last?.emit("event", { seq: 9, type: "run.label", subject: "R-1234", data: { package: "WP-9", label: "Run: python3" } });
       await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["package", "WP-9"] }));
-      expect(spy).toHaveBeenCalledWith({ queryKey: ["package", "R-1234"] });
-      // Preparation lives on its own key, edited and confirmed elsewhere; it is refreshed too.
-      expect(spy).toHaveBeenCalledWith({ queryKey: ["preparation", "WP-9"] });
-      // What the viewer may do is refreshed too, so the palette never offers a stale command.
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["run-events", "WP-9", "R-1234"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["run-transcript", "WP-9", "R-1234"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["active-runs"] });
+      for (const key of ["admin", "roster", "subscriptions", "records-head"]) {
+        expect(spy).not.toHaveBeenCalledWith({ queryKey: [key] });
+      }
+      spy.mockClear();
+      // Unmapped/unknown event types conservatively refresh everything including preparation and actions.
+      FakeSource.last?.emit("event", { seq: 10, type: "future.unmapped", subject: "WP-9", data: {} });
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["preparation", "WP-9"] }));
       for (const key of ["actions", "admin", "runtimes"]) expect(spy).toHaveBeenCalledWith({ queryKey: [key] });
     } finally {
       vi.unstubAllGlobals();
@@ -267,4 +274,139 @@ describe("live events", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("gives a tab that follows another tab's stream the same events, without opening a stream of its own", async () => {
+    vi.stubGlobal("EventSource", FakeSource);
+    const tabs = installTabs();
+    try {
+      resetLiveStatus();
+      const leaderQc = new QueryClient();
+      const followerQc = new QueryClient();
+      const spy = vi.spyOn(followerQc, "invalidateQueries");
+      const wrapperFor = (qc: QueryClient) => ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+      renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(leaderQc) });
+      await act(async () => settleTabs());
+      const source = FakeSource.last!;
+      const { result } = renderHook(() => { useLiveEvents(true); return useLiveStatus(); }, { wrapper: wrapperFor(followerQc) });
+      await act(async () => settleTabs());
+      expect(FakeSource.last).toBe(source);
+      act(() => source.emit("open", {}));
+      expect(result.current.status).toBe("live");
+      act(() => source.emit("event", { seq: 9, type: "run.label", subject: "R-1234", data: { package: "WP-9", label: "Run: python3" } }, "9"));
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["package", "WP-9"] }));
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["run-events", "WP-9", "R-1234"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["active-runs"] });
+      expect(spy).not.toHaveBeenCalledWith();
+      act(() => source.emit("loss", { resume_from: 10, reason: "too far behind to replay" }, "10"));
+      expect(spy).toHaveBeenCalledWith();
+    } finally {
+      tabs.restore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("a page that lost its stream", () => {
+  const offline = async (body: (page: { status: () => string; opened: FakeSource[]; hide: (h: boolean) => void }) => Promise<void>) => {
+    vi.useFakeTimers();
+    const opened: FakeSource[] = [];
+    vi.stubGlobal("EventSource", class extends FakeSource {
+      constructor(url: string) {
+        super(url);
+        opened.push(this);
+      }
+    });
+    let hidden = false;
+    const seen = vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (hidden ? "hidden" : "visible"));
+    resetLiveStatus();
+    const qc = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result, unmount } = renderHook(() => { useLiveEvents(true); return useLiveStatus(); }, { wrapper });
+    const hide = (h: boolean) => {
+      hidden = h;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    try {
+      await body({ status: () => result.current.status, opened, hide });
+    } finally {
+      unmount();
+      seen.mockRestore();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  };
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it("opens another by itself after 45 seconds of silence, from the last event it saw, and reads live again", () =>
+    offline(async ({ status, opened }) => {
+      act(() => opened[0]!.emit("event", { seq: 41, type: "package.edited", subject: "WP-1" }, "41"));
+      await pass(STALL_MS);
+      expect(status()).toBe("unknown");
+      expect(opened).toHaveLength(1);
+      await pass(1_000);
+      expect(opened).toHaveLength(2);
+      expect(opened[1]!.url).toContain("after=41");
+      expect(status()).toBe("unknown");
+      await act(async () => opened[1]!.emit("open", {}));
+      await pass(0);
+      expect(status()).toBe("live");
+      await pass(STALL_MS - 1);
+      expect(opened).toHaveLength(2);
+    }));
+
+  it("waits 1, 2, 5 and 10 seconds, then 30 between tries, and keeps one stream open at a time", () =>
+    offline(async ({ opened }) => {
+      act(() => opened[0]!.emit("error", {}));
+      for (const [i, wait] of [1_000, 2_000, 5_000, 10_000, 30_000, 30_000].entries()) {
+        await pass(wait - 1);
+        expect(opened).toHaveLength(i + 1);
+        await pass(1);
+        expect(opened).toHaveLength(i + 2);
+        act(() => opened.at(-1)!.emit("error", {}));
+      }
+      expect(opened.filter((s) => !s.closed)).toHaveLength(1);
+    }));
+
+  it("keeps the longer wait for a stream that opens and drops again, until a heartbeat shows it holds", () =>
+    offline(async ({ opened }) => {
+      act(() => opened[0]!.emit("error", {}));
+      await pass(1_000);
+      await act(async () => opened[1]!.emit("open", {}));
+      act(() => opened[1]!.emit("error", {}));
+      await pass(1_999);
+      expect(opened).toHaveLength(2);
+      await pass(1);
+      expect(opened).toHaveLength(3);
+      await act(async () => opened[2]!.emit("heartbeat", {}));
+      act(() => opened[2]!.emit("error", {}));
+      await pass(1_000);
+      expect(opened).toHaveLength(4);
+    }));
+
+  it("tries at once when the network returns or the person comes back to the tab", () =>
+    offline(async ({ opened, hide }) => {
+      act(() => opened[0]!.emit("error", {}));
+      act(() => void window.dispatchEvent(new Event("online")));
+      expect(opened).toHaveLength(2);
+      act(() => hide(true));
+      expect(opened).toHaveLength(2);
+      act(() => hide(false));
+      expect(opened).toHaveLength(3);
+      await act(async () => opened[2]!.emit("open", {}));
+      act(() => hide(true));
+      act(() => hide(false));
+      act(() => void window.dispatchEvent(new Event("online")));
+      expect(opened).toHaveLength(3);
+    }));
+
+  it("counts the silence a sleeping computer hid from its timers", () =>
+    offline(async ({ status, opened, hide }) => {
+      act(() => opened[0]!.emit("open", {}));
+      act(() => hide(true));
+      vi.setSystemTime(Date.now() + 3_600_000);
+      act(() => hide(false));
+      expect(status()).toBe("unknown");
+      expect(opened[0]!.closed).toBe(true);
+      expect(opened).toHaveLength(2);
+    }));
 });

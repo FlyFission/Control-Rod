@@ -268,9 +268,10 @@
 .office-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
+  align-items: center;
+  gap: 8px 12px;
   margin: 0;
-  padding: 0;
+  padding: 2px 0;
   list-style: none;
   font-size: var(--fs-ui);
   color: var(--text-2);
@@ -280,9 +281,34 @@
   align-items: center;
   gap: 6px;
 }
+.office-legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.office-legend-pill:hover {
+  background: var(--surface);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+.office-legend-pill[aria-pressed="true"] {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
 .office-swatch {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--line-2);
 }
@@ -338,6 +364,101 @@
 }
 .office-card p {
   margin: 0;
+}
+.shift-back {
+  justify-self: start;
+  padding: 0;
+}
+.shift-console {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-2);
+}
+.shift-console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-label);
+  font-weight: 700;
+  color: var(--text-2);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.shift-console-count {
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  color: var(--text);
+}
+.shift-console-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shift-console-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--shift-accent, var(--accent));
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.shift-console-row[data-state="working"] { --shift-accent: var(--accent, #00f2ff); }
+.shift-console-row[data-state="needs"]   { --shift-accent: var(--needs, #ffaa00); }
+.shift-console-row[data-state="waiting"] { --shift-accent: var(--waiting, #b89cff); }
+.shift-console-row[data-state="stuck"]   { --shift-accent: var(--stuck, #ff7a59); }
+.shift-console-row[data-state="changed"] { --shift-accent: var(--changed); }
+.shift-console-row:hover,
+.shift-console-row[data-hot] {
+  background: color-mix(in srgb, var(--shift-accent, var(--accent)) 14%, var(--surface));
+  border-color: var(--shift-accent, var(--accent));
+}
+.shift-console-badge {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #040d1d;
+  border: 1px solid color-mix(in srgb, var(--shift-accent, var(--accent)) 55%, transparent);
+  color: #f0f7ff;
+}
+.shift-console-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.shift-console-name {
+  font-size: var(--fs-ui);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shift-console-meta {
+  font-size: var(--fs-label);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shift-console-state {
+  display: grid;
+  place-items: center;
 }
 .office-state {
   display: inline-flex;
@@ -437,26 +558,6 @@
   border-color: var(--stuck);
   color: var(--stuck);
 }
-/* Guarded nuclear trip button: crimson anodized presence in the Plant control bar. */
-.scram-trigger {
-  position: relative;
-  border-color: #ff5d5d;
-  background-color: #3f0b10;
-  background-image: linear-gradient(180deg, rgb(255 120 120 / 0.16), rgb(63 11 16 / 0) 60%);
-  color: #ffe8e8;
-  font-family: var(--mono);
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  padding: 0 14px;
-  box-shadow: 0 0 16px rgb(255 77 77 / 0.28), inset 0 1px 0 rgb(255 190 190 / 0.25), inset 0 -2px 0 rgb(0 0 0 / 0.35);
-  transition: background-color 140ms ease, box-shadow 140ms ease, border-color 140ms ease;
-}
-.scram-trigger:hover:not(:disabled) {
-  border-color: #ff8080;
-  background-color: #540f16;
-  color: #ffffff;
-  box-shadow: 0 0 24px rgb(255 77 77 / 0.5), inset 0 1px 0 rgb(255 210 210 / 0.32), inset 0 -2px 0 rgb(0 0 0 / 0.35);
-}
 /* A native modal dialog: the page behind it is inert and focus stays inside. */
 .office-dialog::backdrop {
   background: rgba(2, 4, 8, 0.78);
@@ -467,7 +568,10 @@
 }
 .office-dialog {
   position: relative;
-  overflow: hidden;
+  /* Never taller than the window: a long count or run list scrolls, the Sign button stays reachable. */
+  max-height: calc(100dvh - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
   gap: 12px;
   color: var(--text);
   width: min(580px, calc(100vw - 32px));
@@ -599,6 +703,10 @@
   color: #e6b8bc;
 }
 .office-scram-detail {
+  /* The banner sits outside the scrolling content, so the expanded panel scrolls on its own. */
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid #4e1820;
@@ -1028,7 +1136,6 @@
     .plant-core-trip-ring,
     .plant-core-trip-ring-inner,
     .office-lenses .btn,
-    .scram-trigger,
     .plant-console
   ) {
     transition: none;
@@ -1308,8 +1415,30 @@
 a.plant-window-body:hover {
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
 }
+@media (max-width: 1023px) {
+  /* Phone and tablet: a 2 x 2 grid. */
+  .plant-annunciator { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .plant-window { max-width: none; }
+}
+.plant-window { min-width: 0; }
+.plant-window-body.annunciator-tile {
+  width: 100%;
+  min-width: 160px;
+  height: auto;
+  min-height: 56px;
+  padding: 8px 12px;
+  color: var(--plant-screen);
+  text-decoration: none;
+  transition: background-color 300ms ease, border-color 300ms ease;
+}
+@media (max-width: 400px) {
+  .plant-window-body.annunciator-tile { min-width: 0; }
+}
+.plant-window-body.annunciator-tile .annunciator-tile-text { flex: 1 1 auto; }
+.plant-window-label { font-size: var(--fs-small); font-weight: 700; }
+.plant-window-note { font-size: var(--fs-label); font-weight: 400; }
 .plant-window-count {
-  grid-row: span 2;
+  margin-left: auto;
   min-width: 2ch;
   font-family: var(--mono);
   font-size: 22px;
@@ -1366,6 +1495,12 @@ a.plant-window-body:hover {
 .plant-window[data-state="loading"] {
   border-style: dashed;
 }
+/* Lit: the lamp colour on the border, the tint and the glyph; the words and the count stay in the plain text colour so they read. */
+.plant-window[data-state="lit"] .plant-window-body { color: var(--text); }
+.plant-window[data-state="lit"] .plant-window-count { color: var(--text); }
+.plant-window[data-state="lit"][data-flash] .plant-window-body { animation: plant-flash 0.8s ease-in-out 3; }
+.plant-window[data-state="unavailable"] .plant-window-body,
+.plant-window[data-state="loading"] .plant-window-body { border-style: dashed; }
 /* Flow in the pipe rack along the inner walkway: moves while the core is lit. */
 .plant-flow {
   position: absolute;
@@ -1399,14 +1534,16 @@ a.plant-window-body:hover {
   }
 }
 /* No flash and no fade with reduced motion or while the tab is hidden. */
-.plant-annunciator[data-motion="paused"] .plant-window,
-.plant-annunciator[data-motion="paused"] .plant-window[data-state="lit"][data-flash] {
+.plant-annunciator[data-motion="paused"] .plant-window-body,
+.plant-annunciator[data-motion="paused"] .plant-window[data-state="lit"][data-flash],
+.plant-annunciator[data-motion="paused"] .plant-window[data-state="lit"][data-flash] .plant-window-body {
   transition: none;
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .plant-window,
-  .plant-window[data-state="lit"][data-flash] {
+  .plant-window-body,
+  .plant-window[data-state="lit"][data-flash],
+  .plant-window[data-state="lit"][data-flash] .plant-window-body {
     transition: none;
     animation: none;
   }
@@ -1476,8 +1613,102 @@ a.plant-window-body:hover {
   border-left-color: var(--accent);
   color: var(--accent);
 }
+.plant-list ul {
+  gap: 0;
+  border: 1px solid var(--plant-linework, #255375);
+  border-radius: 4px;
+  background: #000e23;
+  background: var(--plant-ground, #000e23);
+  overflow: hidden;
+}
+.plant-list li + li {
+  border-top: 1px solid var(--plant-linework, #255375);
+}
+.plant-list-place {
+  margin: 8px 0 4px;
+  font-size: var(--fs-label);
+  color: var(--text-2, #c5d0dc);
+}
+/* A list row: a solid plate, the state's shape and word, the title, the id in mono, then the real cause. */
+.plant-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "chip id" "title title" "cause cause" "marks marks";
+  align-items: center;
+  gap: 2px 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 0;
+  background: #000e23;
+  background: var(--plant-ground, #000e23);
+  color: var(--text, #e8f0f8);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
+}
+.plant-list-row[aria-pressed="true"] {
+  outline: 2px solid var(--accent, #00f2ff);
+  outline-offset: -2px;
+}
+.plant-list-row:focus-visible {
+  outline: 2px solid var(--accent, #00f2ff);
+  outline-offset: -2px;
+}
+.plant-list-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--fs-label);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.plant-list-chip {
+  grid-area: chip;
+}
+.plant-list-id {
+  grid-area: id;
+}
+.plant-list-title {
+  grid-area: title;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.plant-list-id {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  color: var(--text-2, #c5d0dc);
+}
+.plant-list-cause {
+  grid-area: cause;
+}
+.plant-list-marks {
+  grid-area: marks;
+}
+.plant-list-cause,
+.plant-list-marks {
+  font-size: var(--fs-label);
+  color: var(--text-2, #c5d0dc);
+}
 .plant-advanced summary {
   cursor: pointer;
   font-size: var(--fs-label);
   color: var(--muted, #a7b6c4);
+}
+
+.office-scram-blocker {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.office-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.office-dialog-head > div {
+  display: grid;
+  gap: 6px;
 }

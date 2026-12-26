@@ -1,0 +1,23 @@
+$ sed -n '/^pub enum ReasonCode/,/^}/p' kernel/src/decision.rs
+pub enum ReasonCode {
+    /// Every guard passed.
+    Allowed,
+    /// The kernel has no rule for this request yet. Refused, never guessed.
+    NotImplemented,
+    /// A policy failed to evaluate. Refused, because a broken forbid must never stop forbidding.
+    PolicyError,
+    /// A floor or policy forbids the request.
+    Forbidden,
+    /// Only a person may take this action.
+    NotHuman,
+    /// A person's action arrived without a verified passkey assertion over the digest on record.
+    Unsigned,
+    /// The package is not in a state this action applies to.
+    WrongState,
+    /// The checker is the author, or shares the author's baseline.
+    NotIndependent,
+    /// Acceptance was asked for before any pre-check exists.
+    MissingPreCheck,
+    /// This action needs a written reason.
+    ReasonRequired,
+}

@@ -1,43 +1,53 @@
 import { useEffect, useRef, useState } from "react";
+import { CloseX } from "../../components/CloseX.js";
+import { SidePanel } from "../../components/SidePanel.js";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Markdown from "react-markdown";
 import { api, explain } from "../../api/client.js";
 import type { CaptureView, DataLane } from "../../api/types.js";
-import { LanePicker } from "../../components/LanePicker.js";
+import { LanePicker, laneEffect, laneLabel, laneRank, useCaptureDefaultLane } from "../../components/LanePicker.js";
+import { useActionLock } from "../../lib/scramLock.js";
 import { splitAttachments } from "../../lib/attachments.js";
 import { captureLine, captureSummaryText } from "./CaptureCard.js";
+import { Link } from "@tanstack/react-router";
+import { useNoAgentReady } from "../../lib/useAgents.js";
+import { CaptureWordsEditor, EditControl } from "./CardWords.js";
+import { capturePlan } from "./WordsPlan.js";
 
 interface CaptureDrawerProps {
   capture: CaptureView;
   onClose: () => void;
+  /** Opens with the words already in the editor (from the card or right after sending). */
+  startEditing?: boolean;
+  /** The corrected copy replaced this capture; the board can show it instead. */
+  onReplaced?: (id: string | undefined) => void;
 }
 
 /**
  * Unified slide-over drawer for Captures: shows full objective text, data-lane classification,
  * intake run status, full untruncated error details, and Retry intake action.
  */
-export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
+export function CaptureDrawer({ capture, onClose, startEditing = false, onReplaced }: CaptureDrawerProps) {
+  const [editing, setEditing] = useState(startEditing);
+  const plan = capturePlan(capture);
   const qc = useQueryClient();
   const asideRef = useRef<HTMLElement>(null);
   const shown = splitAttachments(capture.text);
   const summary = captureSummaryText(shown.text) || shown.files.join(", ");
-  const line = captureLine(capture);
-  const [lane, setLane] = useState<DataLane>(capture.lane ?? "internal");
+  const line = captureLine(capture, useNoAgentReady(capture.text));
+  const scramLock = useActionLock();
+  const fallback = useCaptureDefaultLane(capture.text);
+  const current = capture.effective_lane ?? capture.lane;
+  const [lane, setLane] = useState<DataLane>(current ?? fallback);
+  // A refresh can raise the lane under an open drawer; never leave the pick below it.
+  useEffect(() => {
+    if (current) setLane((picked) => (laneRank(picked) < laneRank(current) ? current : picked));
+  }, [current]);
 
   useEffect(() => {
     asideRef.current?.focus();
   }, [capture.id]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open], .palette")) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const classify = useMutation({
     mutationFn: () => api.classifyCapture(capture.id, lane),
@@ -58,6 +68,7 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
   });
 
   return (
+    <SidePanel label={`Capture ${capture.id}`} onClose={onClose}>
     <aside ref={asideRef} tabIndex={-1} className="bd-drawer" aria-label={`Capture ${capture.id}`}>
       <div className="bd-drawer-head">
         <div className="bd-drawer-id-row">
@@ -74,12 +85,7 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
           >
             {dismiss.isPending ? "Dismissing…" : "Dismiss"}
           </button>
-          <button type="button" className="btn small" onClick={onClose} aria-label="Close capture drawer">
-            Close
-          </button>
-          <kbd className="muted small" aria-hidden="true">
-            Esc
-          </kbd>
+          <CloseX onClose={onClose} label="Close capture drawer" />
         </div>
       </div>
 
@@ -89,7 +95,31 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
             {explain(dismiss.error, "Could not dismiss capture.")}
           </p>
         )}
-        <h2 className="bd-drawer-title">{summary}</h2>
+        {editing && plan.kind !== "refused" ? (
+          <CaptureWordsEditor
+            capture={capture}
+            onClose={() => setEditing(false)}
+            onReplaced={(id) => {
+              setEditing(false);
+              if (onReplaced) onReplaced(id);
+              else onClose();
+            }}
+          />
+        ) : (
+          <>
+            <div className="bd-title-row">
+              <h2 className="bd-drawer-title" {...(plan.kind !== "refused" ? { onDoubleClick: () => setEditing(true), title: "Edit (double-click)" } : {})}>
+                {summary}
+              </h2>
+              <EditControl plan={plan} onOpen={() => setEditing(true)} {...(plan.kind === "refused" ? { describedBy: "bd-cap-why" } : {})} />
+            </div>
+            {plan.kind === "refused" && (
+              <p id="bd-cap-why" className="small muted bd-edit-why">
+                {plan.why}
+              </p>
+            )}
+          </>
+        )}
 
         {shown.files.length > 0 && (
           <section className="bd-drawer-sec">
@@ -109,6 +139,13 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
           <p className="small" style={{ margin: 0 }}>
             {line.text}
           </p>
+          {line.setup && (
+            <p className="small" style={{ margin: "6px 0 0" }}>
+              <Link to="/setup" className="btn small">
+                Open Setup
+              </Link>
+            </p>
+          )}
         </section>
 
         {capture.disposition === "answered" && capture.answer && (
@@ -131,7 +168,8 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
               <button
                 type="button"
                 className="btn primary small"
-                disabled={classify.isPending}
+                disabled={classify.isPending || scramLock.locked}
+                title={scramLock.why}
                 onClick={() => classify.mutate()}
               >
                 {classify.isPending ? "Classifying…" : "Classify & start intake"}
@@ -142,6 +180,41 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
                 </p>
               )}
             </div>
+          </section>
+        )}
+
+        {capture.lane && current && (
+          <section className="bd-drawer-sec">
+            <h3>Data Lane</h3>
+            <p className="small" style={{ margin: "0 0 8px" }}>
+              {laneLabel(current)}. {laneEffect(current)}
+              {capture.intake && " Work already sent to an agent is not called back by raising the lane."}
+            </p>
+            {current !== "restricted" && (
+              <div className="bd-capture-classify">
+                <LanePicker
+                  id={`drawer-raise-${capture.id}`}
+                  label="Raise to"
+                  atLeast={current}
+                  value={lane}
+                  onChange={setLane}
+                />
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={laneRank(lane) <= laneRank(current) || classify.isPending || scramLock.locked}
+                  title={scramLock.why}
+                  onClick={() => classify.mutate()}
+                >
+                  {classify.isPending ? "Raising…" : "Raise lane"}
+                </button>
+                {classify.isError && (
+                  <p role="alert" className="error small">
+                    {explain(classify.error, "Could not raise the lane.")}
+                  </p>
+                )}
+              </div>
+            )}
           </section>
         )}
 
@@ -159,7 +232,8 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
                 <button
                   type="button"
                   className="btn primary small"
-                  disabled={requeue.isPending}
+                  disabled={requeue.isPending || scramLock.locked}
+                  title={scramLock.why}
                   onClick={() => requeue.mutate()}
                 >
                   {requeue.isPending ? "Retrying…" : "Retry intake"}
@@ -182,5 +256,6 @@ export function CaptureDrawer({ capture, onClose }: CaptureDrawerProps) {
         )}
       </div>
     </aside>
+    </SidePanel>
   );
 }

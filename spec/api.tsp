@@ -42,6 +42,16 @@ model ActionDescriptor {
   allowed: boolean;
   signature: "direct" | "absorbed" | "none";
 
+  /**
+   * For a decision on a card: how the owner's signing policy takes it. "auto" means Control Rod
+   * takes it on its own when it can; "click" a press with no passkey; "passkey" a signed press.
+   * Absent for anything that is not a card decision.
+   */
+  step_mode?: "auto" | "click" | "passkey";
+
+  /** The signing preset in force for this card, when a signing policy covers it. */
+  signing_preset?: "light" | "balanced" | "everything" | "custom";
+
   /** Any one of these roles or authorities may take it. */
   authority?: string[];
 
@@ -70,6 +80,15 @@ namespace Auth {
     registered: boolean;
     signed_in: boolean;
     user?: string;
+
+    /** True before the first passkey when registering it needs the one-time setup code the server printed. */
+    setup_code_required?: boolean;
+
+    /** "off" while passkeys are deferred: a press by the signed-in person stands in for them (CONTROLROD_PASSKEYS). */
+    passkeys?: "on" | "off";
+
+    /** Present once someone is set up: whether anyone here can sign in with a passkey. False means a terminal link (`controlrod open`) or the desktop app signs in. */
+    has_passkey?: boolean;
   }
 
   /** WebAuthn options as JSON, passed straight to the browser API. */
@@ -78,11 +97,105 @@ namespace Auth {
   }
 
   @route("/session") @get op session(): Session;
-  @route("/register/options") @post op registerOptions(@body body: { name: string }): Options | Refused;
+  /**
+   * First run while passkeys are off: sets up the first person with a name and the one-time setup code, no passkey, and signs them in.
+   * Refused while passkeys are on, and once anyone is set up.
+   */
+  @route("/setup") @post op setup(@body body: { name: string; setup_code?: string }): Session | Refused;
+
+  @route("/register/options") @post op registerOptions(@body body: { name: string; setup_code?: string }): Options | Refused;
   @route("/register/verify") @post op registerVerify(@body body: Record<unknown>): Session | Refused;
   @route("/login/options") @post op loginOptions(): Options | Refused;
   @route("/login/verify") @post op loginVerify(@body body: Record<unknown>): Session | Refused;
   @route("/logout") @post op logout(): Session;
+
+  /** Ends every session of the signed-in person, on every browser. */
+  @route("/logout-all") @post op logoutAll(): Session | Refused;
+
+  /** A one-time link from the terminal (`controlrod open`). Before anyone is set up it opens the setup page with the setup code in the address fragment. Command-line token only. */
+  @route("/cli/sign-in-link") @post op cliSignInLink(): TerminalLink | Refused;
+
+  /** A one-time link that adds a passkey for the owner (`controlrod passkey add`). Command-line token only. */
+  @route("/cli/passkey-code") @post op cliPasskeyCode(): TerminalLink | Refused;
+
+  /** The browser exchanges a terminal sign-in code for a session; the code works once. */
+  @route("/sign-in-link") @post op signInLink(@body body: { code: string }): Session | Refused;
+
+  /** `controlrod key add`, step one: a challenge the new security key signs. Command-line token only. */
+  @route("/cli/ssh-keys/options") @post op cliSshKeyOptions(): SshKeyChallenge | Refused;
+
+  /**
+   * `controlrod key add`, step two: a FIDO2 security key's public key line and its SSHSIG over the
+   * challenge, made with touch and PIN. Command-line token only.
+   */
+  @route("/cli/ssh-keys") @post op cliSshKeyAdd(@body body: { public_key: string; challenge: string; signature: string }): {
+    @statusCode _: 201;
+    @body body: SshKeyAdded;
+  } | Refused;
+
+  /** `controlrod key list`: the owner's security keys. Command-line token only. */
+  @route("/cli/ssh-keys") @get op cliSshKeys(): SshKeyList | Refused;
+
+  /** `controlrod sign`: the steps waiting for the owner's signature. Command-line token only. */
+  @route("/cli/sign-requests") @get op cliSignRequests(): SignRequests | Refused;
+
+  /**
+   * `controlrod sign`: a security key's SSHSIG over one waiting prompt, checked and held for the page
+   * that asked. Nothing is recorded here. Command-line token only.
+   */
+  @route("/cli/sign") @post op cliSign(@body body: { challenge: string; signature: string }): { what: string } | Refused;
+
+  /**
+   * The page waiting on a prompt picks up the terminal's signature, once, and sends it as the step's
+   * assertion. No content while there is none.
+   */
+  @route("/terminal-signatures/{challenge}") @get op terminalSignature(@path challenge: string): { assertion: Record<unknown> } | {
+    @statusCode _: 204;
+  } | Refused;
+}
+
+model SshKeyChallenge {
+  challenge: string;
+  /** The namespace `ssh-keygen -Y sign -n` must name. */
+  `namespace`: string;
+}
+
+model SshKeyAdded {
+  /** "ssh:" and the key's SHA256 fingerprint. */
+  credential_id: string;
+  fingerprint: string;
+  type: string;
+}
+
+model SshKeyInfo {
+  credential_id: string;
+  fingerprint: string;
+  type: string;
+  revoked: boolean;
+}
+
+model SshKeyList {
+  keys: SshKeyInfo[];
+}
+
+model SignRequest {
+  challenge: string;
+
+  /** What the step is, in a few words, shown before the key is touched. */
+  what: string;
+
+  expires_at: utcDateTime;
+  answered: boolean;
+}
+
+model SignRequests {
+  `namespace`: string;
+  requests: SignRequest[];
+}
+
+model TerminalLink {
+  url: string;
+  expires_in_seconds: int32;
 }
 
 /** Audited workspace projects and their default outfall, data lane and runtime settings. */
@@ -109,10 +222,50 @@ namespace WorkspaceProjects {
     author: RuntimeSelection;
     checker: RuntimeSelection;
     laneAgents?: Record<string>;
+
+    /** False when the project turned off the install from its lockfile in new worktrees; absent means on. */
+    setup?: boolean;
+
+    /** The work lanes the Plant's bays follow; always present in a response (an old project reads as the capital-project preset). */
+    work_lanes?: ControlRod.Records.WorkLaneSet;
+
+    /** What needs a passkey on this project's routine cards, once the owner has chosen. Absent: every step is signed. */
+    signing?: WorkspaceSigning;
+
+    /** Which signed policy governs this project's routine cards: its own, the owner's default, or none (every step is signed). Always present in the project list. */
+    effective_signing?: EffectiveSigning;
+
+    /** True for the practice project: its cards run only on the bundled practice agents, and nothing else does. */
+    practice?: boolean;
+
     createdAt: utcDateTime;
   }
 
+  model EffectiveSigning {
+    /** factory: no policy is signed and passkeys are off, so the project follows the Light default adopted when it was created. */
+    source: "own" | "default" | "factory" | "none";
+    preset?: "light" | "balanced" | "everything" | "custom";
+    steps?: ControlRod.Records.SigningSteps;
+    version?: int32;
+
+    /** False when the passkey that signed the governing policy is revoked: nothing then goes through on its own. */
+    signer_valid?: boolean;
+  }
+
+  model WorkspaceSigning {
+    preset: "light" | "balanced" | "everything" | "custom";
+    steps: ControlRod.Records.SigningSteps;
+    version: int32;
+    signed_by: string;
+    signed_at: utcDateTime;
+  }
+
   model UpdateProject {
+    /** Renames the project. Its cards keep their place: they name the project by its ID. */
+    @minLength(1)
+    @maxLength(120)
+    name?: string;
+
     repo?: string;
     repoStrategy?: RepoStrategy;
     workspaceRoot?: string;
@@ -122,6 +275,12 @@ namespace WorkspaceProjects {
 
     /** Null clears the configured lane overrides. */
     laneAgents?: Record<string> | null;
+
+    /** False stops the daemon installing from the lockfile in a new worktree before the author starts. A press, no passkey. */
+    setup?: boolean;
+
+    /** Sets the project's work lanes. On create, absent means the preset proposed from the repository. */
+    work_lanes?: ControlRod.Records.WorkLaneChoice;
   }
 
   model CreateProjectPayload {
@@ -130,14 +289,17 @@ namespace WorkspaceProjects {
     name: string;
 
     mode?: EngineeringMode;
-    ...OmitProperties<UpdateProject, "laneAgents">;
+    ...OmitProperties<UpdateProject, "laneAgents" | "name">;
     laneAgents?: Record<string>;
+
+    /** What needs a passkey on routine cards. Setting it needs a passkey assertion: a press that carries it is refused. Left out, the project follows the owner's signed default. Ignored for Nuclear-grade. */
+    signing_preset?: "light" | "balanced" | "everything";
   }
 
-  /** The passkey challenge binds the payload through the project.workspace-create admin command. */
+  /** A press. A passkey assertion is needed only with a signing preset, and then it binds the payload through the project.workspace-create admin command. */
   model CreateProject {
     payload: CreateProjectPayload;
-    assertion: Record<unknown>;
+    assertion?: Record<unknown>;
   }
 
   model ArchiveProjectPayload {
@@ -149,16 +311,16 @@ namespace WorkspaceProjects {
     patch: UpdateProject;
   }
 
-  /** The project.workspace-update admin challenge binds the project ID and patch. */
+  /** A press. A patch that would set a signing policy is refused without an assertion, which binds the project ID and patch. */
   model SignedProjectUpdate {
     payload: UpdateProjectPayload;
-    assertion: Record<unknown>;
+    assertion?: Record<unknown>;
   }
 
-  /** The project.workspace-archive admin challenge binds the project ID. */
+  /** A press; a passkey assertion sent with it is still verified and recorded. */
   model SignedProjectArchive {
     payload: ArchiveProjectPayload;
-    assertion: Record<unknown>;
+    assertion?: Record<unknown>;
   }
 
   model ArchivedProject {
@@ -166,28 +328,90 @@ namespace WorkspaceProjects {
     status: "archived";
   }
 
+  model RestoredProject {
+    id: string;
+    status: "active";
+  }
+
+  /** An archived project, listed so it can be found and restored. */
+  model ArchivedProjectEntry {
+    id: string;
+    name: string;
+    mode: EngineeringMode;
+
+    /** False for a project archived before archives could be undone: it stays archived. */
+    restorable: boolean;
+  }
+
+  /** A project whose local repository folder cannot be found, and where a repository of the same name was found under a Repo folder. */
+  model ProjectRepair {
+    project_id: string;
+    name: string;
+    repo: string;
+    /** Where the project expects the repository now. */
+    missing_path: string;
+    /** The same-named repository found directly under an available Repo folder, when there is one. */
+    suggested_path?: string;
+  }
+
   @get op list(): WorkspaceProject[] | Refused;
+  /** Projects whose repository folder is missing, with a suggested place when the same name is found under a Repo folder. Fixed with the project.repoint press. */
+  @route("/repairs") @get op repairs(): ProjectRepair[] | Refused;
   @post op create(@body body: CreateProject): {
     @statusCode _: 201;
     @body project: WorkspaceProject;
   } | Refused;
   @route("/{id}") @patch op update(@path id: string, @body body: SignedProjectUpdate): WorkspaceProject | Refused;
   @route("/{id}/archive") @post op archive(@path id: string, @body body: SignedProjectArchive): ArchivedProject | Refused;
+  /** Archived projects, newest first, so archive is never a dead end. */
+  @route("/archived") @get op archived(): ArchivedProjectEntry[] | Refused;
+  /** Brings an archived project back, with its settings and cards. A press, like archive. */
+  @route("/{id}/restore") @post op restore(@path id: string, @body body: SignedProjectArchive): RestoredProject | Refused;
+
+  /** Where a project's accepted work lands now, and what Put on GitHub would send. */
+  model WhereWorkLands {
+    /** folder: a plain folder; git: a local Git repository with no remote; github: on GitHub; other: sends to another server. */
+    kind: "folder" | "git" | "github" | "other";
+    name: string;
+    path: string;
+    /** The GitHub repository name Put on GitHub would make (folder and git). */
+    github_name?: string;
+    /** Cards still working in their own copies; Put on GitHub waits until there are none. */
+    open_cards?: int32;
+    /** Commits on the checked-out branch (git). */
+    commits?: int32;
+    /** owner/name (github). */
+    github?: string;
+    /** Why nothing is offered (other). */
+    detail?: string;
+  }
+  model PutOnGithubRequest {
+    /** Send one commit of today's files; the older history stays on this computer in controlrod/before-github. */
+    fresh?: boolean;
+    /** private unless public is asked for. */
+    visibility?: "private" | "public";
+  }
+  model PutOnGithubResult {
+    /** owner/name. */
+    github: string;
+    branch: string;
+    commit: string;
+    /** True when only today's files were sent (always for a plain folder). */
+    fresh: boolean;
+    url: string;
+  }
+  @route("/{id}/where-work-lands") @get op whereWorkLands(@path id: string): WhereWorkLands | Refused;
+  /**
+   * Makes a GitHub repository for the project's folder or local repository and sends its work there,
+   * keeping the project and its cards. Every commit sent is checked for passwords and keys first.
+   */
+  @route("/{id}/put-on-github") @post op putOnGithub(@path id: string, @body body: PutOnGithubRequest): PutOnGithubResult | Refused;
 }
 
 @route("/captures")
 namespace Captures {
-  model NewCapture {
-    /** Typed text plus any attachment fences; the visible text is capped at 20,000 characters. */
-    @minLength(1)
-    @maxLength(30000000)
-    text: string;
-
-    source?: "web" | "cli" | "voice" | "chat";
-
-    /** Classifies the capture at once when the sender holds lane authority; otherwise it waits unclassified. */
-    lane?: ControlRod.Records.DataLane;
-  }
+  /** The capture request and its limits are defined once, in work.tsp (CaptureRequest, CaptureLimits). */
+  model NewCapture is ControlRod.Records.CaptureRequest;
 
   /** Classifies a capture's data lane. Needs lane authority; a capture's lane can be raised, never lowered here. */
   model Classification {
@@ -208,6 +432,9 @@ namespace Captures {
 
     /** The capture's effective lane (specification 11.3 M-3), shown wherever it appears. */
     effective_lane?: ControlRod.Records.DataLane;
+
+    /** The GitHub issue number this card was brought in from; it waits unclassified until a person starts it. */
+    from_issue?: int32;
   }
 
   @get op list(): CaptureView[];
@@ -215,14 +442,144 @@ namespace Captures {
     @statusCode _: 201;
     @body capture: Capture;
   } | Refused;
+  /** A repository's open issues, newest first, for a person to pick which to bring in. Read only when asked. */
+  @route("/github-issues") @get op githubIssues(@query repo: string): GithubIssue[] | Refused;
+
+  /**
+   * Brings one GitHub issue in as an unclassified card bound to a prepared worktree. The issue as
+   * written goes in an attachment; no agent sees it until a person starts (classifies) the card.
+   */
+  @route("/from-issue") @post op fromIssue(@body body: IssueImport): {
+    @statusCode _: 201;
+    @body result: { capture_id: string };
+  } | Refused;
   @route("/{id}/classify") @post op classify(@path id: string, @body body: Classification): Capture | Refused;
 
   /** Dismiss a pending capture and stop its queued intake work. The capture record is retained. */
   @route("/{id}/dismiss") @post op dismiss(@path id: string): Capture | Refused;
 }
 
+/**
+ * The practice project: a bundled sample project and two practice agents (a fixed routine inside the
+ * daemon, with no model), so anyone can watch the whole loop without an account. The project itself is
+ * made once with the project.practice-start press.
+ */
+@route("/practice")
+namespace Practice {
+  model PracticeCard {
+    project_id: string;
+
+    /** Where Control Rod copied the bundled sample project, inside its own data folder. */
+    sample_dir: string;
+
+    capture: Capture;
+  }
+
+  /** Adds a practice card to the practice project, with the sample project's files attached. */
+  @route("/cards") @post op card(): {
+    @statusCode _: 201;
+    @body card: PracticeCard;
+  } | Refused;
+}
+
+/**
+ * Where accepted work on a repository checkout went: the draft pull request Control Rod opened or
+ * tried to open, or, for a repository with no GitHub origin, the commit it landed on the branch the
+ * person has checked out.
+ */
+model PackagePullRequest {
+  /**
+   * opening: pushing now; opened: the draft is up; no-changes: the work changed no files; not-opened: it
+   * failed, see detail; landed: the work is a commit on the person's own branch (a repository with no
+   * GitHub origin); held: it could not land (the same lines changed, unsaved edits, a merge under way),
+   * nothing changed, and branch names where the accepted work is kept.
+   */
+  state: "opening" | "opened" | "no-changes" | "not-opened" | "landed" | "held";
+  url?: string;
+  /** The pull request's branch; for landed, the person's branch it landed on; for held, the branch keeping the work. */
+  branch?: string;
+  /** landed: the commit now on the branch. */
+  commit?: string;
+  /** landed: true when the branch had moved on since the card started, so the work was merged onto it. */
+  merged?: boolean;
+  /** landed: true once the person pressed Undo and the work was taken back out with a new commit. */
+  undone?: boolean;
+  detail?: string;
+  at: utcDateTime;
+  /** What GitHub says about an opened pull request, read live and read-only. Absent when it could not be read. */
+  watch?: PullRequestWatch;
+
+  /** The description Control Rod opened the pull request with, in Markdown: what changed, why, who checked it. The card's summary before merge. */
+  summary?: string;
+}
+
+/**
+ * An opened pull request as GitHub last reported it. Only these fixed words are read, and the names of
+ * failing checks; never a title, body or comment from GitHub. A draft counts as open: Control Rod always opens drafts.
+ */
+model PullRequestWatch {
+  state: "open" | "merged" | "closed";
+  /** passing: every check finished well; failing: one failed; pending: one is still running; none: the repository runs no checks. */
+  checks: "passing" | "failing" | "pending" | "none";
+  /** true when GitHub reports the branch conflicts with its base. Control Rod merges nothing: a person resolves the branch. */
+  conflicts?: boolean;
+  /** The names of the checks that failed, at most five, as GitHub lists them. Shown to the person only; never given to an agent. */
+  failing_checks?: string[];
+  /** true when a reviewer asked for changes on the open pull request (GitHub's review decision). No review text is read for this. */
+  changes_requested?: boolean;
+  read_at: utcDateTime;
+}
+
+/** One open issue in a repository, as the issue picker lists it. */
+model GithubIssue {
+  number: int32;
+  title: string;
+  url: string;
+  author: string;
+  /** Already brought in as a card. */
+  on_board: boolean;
+}
+
+/** One issue to bring in, the card header to give it, and the worktree prepared for it. */
+model IssueImport {
+  repo: string;
+  number: int32;
+  header?: string;
+  checkout: {
+    repo: string;
+    local_path: string;
+    branch: string;
+    workspace_root?: string;
+  };
+}
+
 /** What the web app shows for one package: the revision, its runs, output and decisions. */
 model PackageView {
+  /** Set once accepted work bound to a repository checkout goes out as a pull request. */
+  pull_request?: PackagePullRequest;
+
+  /** When a person removed the worktree folder this card worked in, after its files were saved as a checkpoint. */
+  worktree_removed_at?: utcDateTime;
+
+  /**
+   * The latest check of this revision went to another vendor's agent than the chosen checker:
+   * its usage limit was used up (the owner's choice, Dec 2026, amending ADR 0024), or it could not
+   * run. Shown on the card.
+   */
+  checker_switch?: CheckerSwitch;
+
+  /** The latest author run went to another agent than the chosen author, because it could not run (ADR 0024 decision 6). Shown on the card. */
+  author_switch?: AuthorSwitch;
+
+  /** The question the work waits on: its author stopped to ask the owner. */
+  question?: AgentQuestion;
+
+  /**
+   * The answer Control Rod gave by policy at this revision: the author recommended an option, nobody
+   * answered in time, and the recommendation was taken. The card says so and offers another answer.
+   */
+  policy_answer?: PolicyAnswer;
+
   /** Strong ETag of the current draft's content; send it as If-Match to edit the draft. */
   draft_etag?: string;
 
@@ -331,6 +688,17 @@ namespace Packages {
   @get
   op runOutputPreview(@path id: string, @path runId: string, @query path: string): RunOutputPreview | Refused;
 
+  /**
+   * What the run's agent connected to, from the run.egress event on its chain. recorded is false,
+   * with no egress, for a run that has no record: that is a normal state, not an error.
+   */
+  @route("/{id}/runs/{runId}/egress")
+  @get
+  op runEgress(@path id: string, @path runId: string): {
+    recorded: boolean;
+    egress?: RunEgressEvent;
+  } | Refused;
+
   @route("/{id}/runs/{runId}/log")
   @get
   op runLog(@path id: string, @path runId: string): {
@@ -400,6 +768,77 @@ namespace Packages {
     ...OverrideRequest;
     assertion: Record<unknown>;
   }): Run | Refused;
+
+  /** Answers the question an author run stopped on; the next author run starts with the answer. */
+  @route("/{id}/runs/{runId}/answer")
+  @post
+  op answer(@path id: string, @path runId: string, @body body: {
+    /** One of the question's options, by index. */
+    choice?: int32;
+
+    /** A note of the owner's own, with or instead of a choice. */
+    text?: string;
+  }): {
+    @statusCode _: 201;
+    @body result: { answered: boolean; run: Run };
+  } | Refused;
+
+  /**
+   * Starts a follow-up card that fixes an accepted card's failing pull request checks on that pull
+   * request's own branch. One per failing head; the follow-up is checked and accepted like any card.
+   */
+  @route("/{id}/fix-checks")
+  @post
+  op fixChecks(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Starts a follow-up card that answers the review comments on an accepted card's pull request, on
+   * that pull request's own branch. Only comments from people with write access, never bots, at most
+   * three rounds per pull request.
+   */
+  @route("/{id}/fix-review")
+  @post
+  op fixReview(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Starts a card that makes a conflicting pull request's change again on the newest base. One per
+   * head; once accepted it opens a pull request of its own, and the old one is left as it is.
+   */
+  @route("/{id}/redo")
+  @post
+  op redo(@path id: string): {
+    @statusCode _: 201;
+    @body result: { card_id: string };
+  } | Refused;
+
+  /**
+   * Takes accepted work that landed on the person's own branch back out, with a new commit on top
+   * (never by rewriting history). Refused when the branch is not checked out, no longer holds the
+   * work, or changed in the same places since.
+   */
+  @route("/{id}/undo-landing")
+  @post
+  op undoLanding(@path id: string): {
+    @statusCode _: 201;
+    @body result: { undone: boolean; commit: string };
+  } | Refused;
+
+  /**
+   * Removes the worktree folder a finished card worked in: a closed card, or an accepted one whose pull
+   * request is merged or closed. Its files are first saved as a private checkpoint ref; the branch stays.
+   */
+  @route("/{id}/remove-folder")
+  @post
+  op removeFolder(@path id: string): {
+    @statusCode _: 201;
+    @body result: { removed: string; saved?: string };
+  } | Refused;
 
   @route("/{id}/runs/{runId}/requeue")
   @post
@@ -538,8 +977,53 @@ model PersonVerificationEntry {
 }
 
 /** One entry in your office: something that needs a person. */
+/** A question an author run stopped to ask the owner (park and resume); its answer starts the next author run. */
+model AgentQuestion {
+  package_id: string;
+  revision: int32;
+  round: int32;
+
+  /** The author run that asked; the answer names it. */
+  run_id: string;
+
+  asked_at: utcDateTime;
+  question: string;
+
+  /** Two to four choices, each with what happens if chosen. */
+  options: { label: string; consequence?: string }[];
+
+  /** The option the agent recommends, by index. */
+  recommended?: int32;
+
+  reason?: string;
+}
+
+/** An agent's question that Control Rod answered with the agent's own recommendation, once nobody answered in time. */
+model PolicyAnswer {
+  /** The author run that asked. */
+  run_id: string;
+
+  question: string;
+  options: { label: string; consequence?: string }[];
+
+  /** The option taken: the one the agent recommended, by index. */
+  choice: int32;
+
+  answered_at: utcDateTime;
+
+  /** How long the question waited before it was answered, in seconds. */
+  waited_seconds: int32;
+}
+
 model OfficeItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost";
+  /**
+   * What waits. A dispute is a check that disagrees or could not tell; unfinished is a run that failed or
+   * was stopped before it finished, which is not a disagreement about the work.
+   */
+  kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "question";
+
+  /** For a question: what the agent asked. */
+  question?: AgentQuestion;
   package_id: string;
   package_revision: int32;
   title: string;
@@ -562,7 +1046,10 @@ model AttentionTarget {
  * risk orders the Inbox (gate risk, then age).
  */
 model AttentionItem {
-  kind: "release" | "accept" | "dispute" | "permission" | "lost" | "scram" | "confirm";
+  kind: "release" | "accept" | "dispute" | "unfinished" | "permission" | "lost" | "scram" | "confirm" | "question";
+
+  /** For a question: what the agent asked. */
+  question?: AgentQuestion;
   package_id?: string;
   package_revision?: int32;
   scram_id?: string;
@@ -631,7 +1118,11 @@ op metrics(): Metrics;
 @get
 op office(): OfficeItem[];
 
-/** Where a figure stands in the office (specification 13): a discipline's cube set, or a room. */
+/**
+ * Where a figure stands in the office (specification 13): a work bay or a room. The six bay ids are
+ * positions (WorkBaySlot); a project's work lanes say what each is called. Under the capital-project
+ * preset they are the six disciplines, as before.
+ */
 union FigurePlace {
   "process", "mechanical", "electrical", "civil", "assurance", "project-controls",
   "review", "interface", "verification", "your-office", "document-control", "bench", "quarantine",
@@ -713,6 +1204,12 @@ model AgentFigure {
   /** The project that owns the work, for the portfolio rollup; absent for organization level work. */
   project_id?: string;
 
+  /** The id of the project work lane that placed this figure's bay, absent outside a work bay. */
+  lane?: string;
+
+  /** That lane's name, so a card reads right even when the Plant's bays follow another project's lanes. */
+  lane_name?: string;
+
   /** The run's own status, so the card offers stop exactly when the command layer would take it. */
   run_status: RunStatus;
 
@@ -740,6 +1237,9 @@ op officeFigures(@query presenting?: boolean): {
   /** Figures left out because presenting mode hides lanes above internal. */
   hidden: int32;
 
+  /** The work lanes of each project that has a figure, so bay names follow the project. */
+  lane_sets?: { project_id: string; work_lanes: WorkLaneSet }[];
+
   generated_at: utcDateTime;
 } | ApiError;
 
@@ -754,11 +1254,42 @@ op runtimes(): {
   pins: RuntimePin[];
 
   /**
-   * Agent CLIs with a newer version, as the daemon found when it started. The app shows the npm
-   * command, built from fixed parts, for the person to run in a terminal; nothing installs from the browser.
+   * Agent CLIs with a newer version, as the daemon last found. An entry with `can_update` gets an
+   * Update button: the daemon runs the updater it picks for the copy it found, between runs.
    */
   agent_updates?: Runner.AgentUpdate[];
+
+  /** The latest agent update the person asked for, while it waits or runs, and its result after. */
+  agent_update_request?: AgentUpdateRequest;
 };
+
+/**
+ * An agent update the person asked for in the app. It waits until the daemon is between runs (new
+ * runs are not handed out meanwhile), then the daemon updates each agent and reports the results.
+ */
+@extension("unevaluatedProperties", false)
+model AgentUpdateRequest {
+  id: string;
+  @minItems(1) @maxItems(5) agents: Runner.AgentId[];
+  state: "waiting" | "running" | "done";
+  requested_at: utcDateTime;
+  started_at?: utcDateTime;
+  finished_at?: utcDateTime;
+  @maxItems(5) results?: Runner.AgentUpdateResult[];
+}
+
+/**
+ * Ask the daemon to update agents now (an administrator only). Names agents only: the daemon picks
+ * each command itself. A request already waiting or running is answered with 409 update-in-progress.
+ */
+@route("/runtimes/agent-updates")
+@post
+op requestAgentUpdate(@body body: { @minItems(1) @maxItems(5) agents: Runner.AgentId[] }): AgentUpdateRequest | Refused;
+
+/** Withdraw an agent update that is still waiting. One that is running finishes. */
+@route("/runtimes/agent-updates/{id}")
+@delete
+op cancelAgentUpdate(@path id: string): { @statusCode _: 204 } | Refused;
 
 /**
  * Settings > Subscriptions. The daemon's probe of registered provider CLIs.
@@ -863,6 +1394,117 @@ op recordSetup(@body body: AgentSetupRequest): AgentSetupView | Refused;
 @put
 op recordSeat(@path runtime: string, @body body: { seated: boolean }): AgentSetupView | Refused;
 
+/** A folder the owner named as where their git repositories live, by the path they typed and its real path. */
+model RepoFolder {
+  typed: string;
+  real: string;
+  /** False when the folder cannot be read right now, for example an external drive that is not connected. */
+  available: boolean;
+  /** True for the folder used while the owner has named none (CONTROLROD_WORKSPACE_ROOT, else ~/projects). It is not a saved entry. */
+  default?: boolean;
+}
+
+/** The Repo folders: agents only work inside these (plus a plain folder under the home folder). Changed with the settings.repo-folders press. */
+@route("/repo-folders")
+@get
+op repoFolders(): RepoFolder[];
+
+/** A git repository under a Repo folder, with the project last used for it. */
+model LocalRepo {
+  name: string;
+  /** The repository's real path. */
+  path: string;
+  /** The Repo folder holding it, as the owner typed it. */
+  folder: string;
+  /** The Repo folder's real path, for a request that must name the folder itself. */
+  folder_path: string;
+  available: boolean;
+  last_used_at?: string;
+  project_id?: string;
+  project_name?: string;
+  /** The runtime that writes this project's work. */
+  author?: string;
+  /** The runtime that checks it. */
+  checker?: string;
+  /** git: a git repository (on GitHub or not); folder: a plain folder, whose history Control Rod keeps beside it. */
+  kind?: "git" | "folder";
+}
+
+/** Git repositories and plain folders one level under each Repo folder, most recently used first. A folder that cannot be read gives none. */
+@route("/repos/local")
+@get
+op localRepos(): LocalRepo[];
+
+/** A GitHub repository the person's GitHub CLI can see, not yet in a Repo folder. */
+model GithubRepoChoice {
+  /** owner/name on github.com. */
+  name_with_owner: string;
+  is_private: boolean;
+  updated_at: string;
+}
+
+model GithubRepoList {
+  repos: GithubRepoChoice[];
+  /** Why the list is empty when GitHub could not be asked (gh missing, signed out, offline), in plain words. */
+  error?: string;
+  /** The Repo folder a picked repository is cloned into, as the owner typed it. */
+  folder?: string;
+}
+
+/** The person's GitHub repositories that no Repo folder holds a folder of the same name for. */
+@route("/repos/github")
+@get
+op githubRepos(): GithubRepoList;
+
+model CloneRepoRequest {
+  /** owner/name on github.com. */
+  github: string;
+}
+
+/**
+ * Gets a GitHub repository onto this computer: clones it into the first Repo folder that can be read
+ * (the default folder is made if missing) and returns it as a local repository. A folder of that
+ * name that already is the repository is returned as it is; any other folder of that name is refused.
+ */
+@route("/repos/clone")
+@post
+op cloneRepo(@body body: CloneRepoRequest): LocalRepo | Refused;
+
+/** The project the first prompt in a repository makes, when it has none: the owner's saved choices. */
+model PromptNewProject {
+  mode?: string;
+  author?: WorkspaceProjects.RuntimeSelection;
+  checker?: WorkspaceProjects.RuntimeSelection;
+}
+
+model PromptRequest {
+  /** A path from the local repo list. */
+  repo_path: string;
+  text: string;
+  /** Used only when the repository has no project yet. */
+  new_project?: PromptNewProject;
+}
+
+model PromptResult {
+  card_id: string;
+  project_id: string;
+  /** True when this prompt also made the repository's project. */
+  project_created?: boolean;
+  /** True when the project's signed policy is set to start cards on its own with a current signing passkey, and the card's lane is routine. Intake can still hold it for a person. */
+  expected_to_start: boolean;
+}
+
+/**
+ * One task in one repository: a card in that repository's most recently used project, in its own
+ * worktree. A repository with no project gets one in the same request, as a project.workspace-create
+ * press made with new_project (the owner's saved mode, author and checker) or the factory defaults.
+ * Only a caller who may not make projects gets 409 project-needs-passkey with the project to make
+ * (repo_name, workspace_root, suggested).
+ */
+@route("/prompt")
+@post
+op prompt(@body body: PromptRequest): PromptResult | Refused;
+
 /**
  * When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is
  * the default and matches today's stops: a passkey to release and to accept.
@@ -873,9 +1515,20 @@ union CheckIn {
   "every-step": "every-step",
 }
 
+/**
+ * How agents write the prose a person reads: answers, the top of a deliverable, RESPONSE.md and
+ * finding text. Focus (the default) leads with the outcome or the next action, numbers steps, ends
+ * with one next step and keeps lists short, without dropping anything the work needs. Standard
+ * leaves each agent's own style. Adapted from i-have-adhd (MIT), see THIRD_PARTY_NOTICES.md.
+ */
+union Writing {
+  focus: "focus",
+  standard: "standard",
+}
+
 @extension("unevaluatedProperties", false)
 model AgentSeat {
-  /** A runtime id as the daemon names it (claude, codex, grok, opencode, agy, ollama). */
+  /** A runtime id as the daemon names it (claude, codex, grok, opencode, agy). */
   @maxLength(40)
   runtime: string;
 
@@ -891,6 +1544,9 @@ model AgentSetupRequest {
 
   /** Left out when the person did not change it; the saved answer stays. */
   check_in?: CheckIn;
+
+  /** Left out when the person did not change it; the saved answer stays. */
+  writing?: Writing;
 }
 
 @extension("unevaluatedProperties", false)
@@ -904,7 +1560,244 @@ model AgentSetupView {
   seats: AgentSeat[];
 
   check_in: CheckIn;
+
+  /** How agents write to the person. Focus unless the person chose Standard. */
+  writing: Writing;
 }
+
+/**
+ * Control room > Usage limits. How much of each agent subscription's limit window is used, as the
+ * agent CLIs themselves reported it. Read from what the CLI already writes (Codex's session log,
+ * Claude Code's stream output); Control Rod never reads a login token to get it.
+ */
+@route("/usage/limits")
+@get
+op usageLimits(): UsageLimitsView;
+
+/** One limit window of one subscription. */
+@extension("unevaluatedProperties", false)
+model UsageWindow {
+  id: "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "daily" | "weekly" | "monthly" | "primary" | "secondary" | "tertiary";
+
+  @minValue(1) @maxValue(60000)
+  window_minutes?: int32;
+
+  @minValue(0) @maxValue(100)
+  used_percent: float64;
+
+  resets_at?: utcDateTime;
+
+  /** When the CLI recorded this window's reading; the provider's observed_at is the newest of these. */
+  observed_at?: utcDateTime;
+
+  status?: "allowed" | "warning" | "rejected";
+}
+
+/** One provider CLI's last limit reading. */
+@extension("unevaluatedProperties", false)
+model UsageProvider {
+  /** A harness id from the API's allowlist (Claude Code, Codex, Gemini CLI, Antigravity, Cursor, Copilot, opencode, Grok, Amp, Kiro, Factory Droid, Windsurf, Kilo, Warp, OpenRouter, Vertex AI, Bedrock, DeepSeek, Qwen, Kimi, Ollama, Perplexity, and others). */
+  @pattern("^[a-z0-9-]{1,32}$")
+  id: string;
+
+  /**
+   * cli-log: the CLI's own session log. cli-stream: the CLI's run output. codexbar: the CodexBar
+   * usage engine the person installed, which signs in on its own; Control Rod receives only numbers.
+   * none: no source on this machine.
+   */
+  source: "cli-log" | "cli-stream" | "codexbar" | "none";
+
+  /** When the CLI recorded the reading. */
+  observed_at?: utcDateTime;
+
+  plan?: "free" | "go" | "plus" | "pro" | "max" | "team" | "business" | "enterprise" | "edu";
+
+  @maxItems(8)
+  windows: UsageWindow[];
+}
+
+/** Numeric spend summary reported by CodexBar cost probe; never includes prompts or tokens. */
+@extension("unevaluatedProperties", false)
+model UsageCostSummary {
+  source: "codexbar";
+  currency: "USD";
+
+  @minValue(0)
+  today_usd?: float64;
+
+  @minValue(0)
+  last_30d_usd?: float64;
+
+  @minValue(0) @maxValue(1)
+  cache_read_ratio?: float64;
+
+  observed_at?: utcDateTime;
+}
+
+/** One local inference node probe (oMLX / OpenAI-compatible localhost). */
+@extension("unevaluatedProperties", false)
+model LocalInferenceNode {
+  engine: "omlx" | "openai-compat";
+  status: "online" | "degraded" | "offline";
+
+  @minLength(1) @maxLength(120) @pattern("^[a-zA-Z0-9._:/@-]+$")
+  model_id?: string;
+
+  @minValue(0)
+  tg_tps?: float64;
+
+  @minValue(0)
+  pp_tps?: float64;
+
+  @minValue(0)
+  ttft_ms?: float64;
+
+  @minValue(0) @maxValue(1)
+  kv_cache_hit_ratio?: float64;
+
+  @minValue(0)
+  memory_mb?: float64;
+
+  @minValue(0)
+  active_streams?: int32;
+
+  @minValue(0)
+  baseline_tg_tps?: float64;
+
+  observed_at?: utcDateTime;
+}
+
+/** Local inference telemetry across discovered localhost nodes. */
+@extension("unevaluatedProperties", false)
+model LocalInferenceReport {
+  read_at: utcDateTime;
+
+  @maxItems(16)
+  nodes: LocalInferenceNode[];
+}
+
+/** The claim payload for usage limits. */
+@extension("unevaluatedProperties", false)
+model UsageLimitsReport {
+  read_at: utcDateTime;
+
+  /** Whether the CodexBar usage engine was found on this machine, and its version. */
+  engine?: UsageEngine;
+
+  @maxItems(32)
+  providers: UsageProvider[];
+
+  cost_summary?: UsageCostSummary;
+  local_inference?: LocalInferenceReport;
+}
+
+@extension("unevaluatedProperties", false)
+model UsageEngine {
+  id: "codexbar";
+  found: boolean;
+
+  @pattern("^\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}$")
+  version?: string;
+}
+
+model ProviderPause {
+  provider_id: string;
+  paused: true;
+  paused_at: utcDateTime;
+  auto_resume_at_reset: boolean;
+  resets_at?: utcDateTime;
+}
+
+model ProviderPauseRequest {
+  auto_resume_at_reset?: boolean;
+  resets_at?: utcDateTime;
+}
+
+model ProviderUnpauseResponse {
+  provider_id: string;
+  paused: false;
+}
+
+model UsageLimitSnapshotPoint {
+  provider_id: string;
+  window_id: UsageWindow.id;
+  used_percent: float64;
+  window_minutes?: int32;
+  resets_at?: utcDateTime;
+  observed_at?: utcDateTime;
+  recorded_at: utcDateTime;
+}
+
+model UsageLimitsView {
+  reported: boolean;
+  /**
+   * Agents whose whole-subscription limit is used up now, by the same rule a claim uses: new work
+   * for one goes to another ready agent, or waits until it resets. Lets every screen that names a
+   * chosen agent say who takes its place.
+   */
+  @maxItems(32)
+  used_up?: UsedUpAgent[];
+  read_at?: utcDateTime;
+  engine?: UsageEngine;
+  providers: UsageProvider[];
+  cost_summary?: UsageCostSummary;
+  local_inference?: LocalInferenceReport;
+  paused_providers?: ProviderPause[];
+}
+
+/** An agent whose usage limit is used up, and when it resets. */
+@extension("unevaluatedProperties", false)
+model UsedUpAgent {
+  /** The runtime, as the board names agents (claude, codex, agy, grok, opencode). */
+  agent: string;
+  until: utcDateTime;
+}
+
+/** Historical usage-limit snapshot series for burndown charts (1..720 hours, default 24). */
+@route("/usage/limits/history")
+@get
+op usageLimitsHistory(
+  @query provider?: string,
+  @query window?: string,
+  @query @minValue(1) @maxValue(720) hours?: int32,
+): {
+  points: UsageLimitSnapshotPoint[];
+} | Refused;
+
+/** Pause new runs on a provider until manually resumed or until its limit resets. */
+@route("/usage/limits/providers/{id}/pause")
+@post
+op pauseUsageProvider(@path id: string, @body body?: ProviderPauseRequest): ProviderPause | Refused;
+
+/** Resume a paused provider immediately. */
+@route("/usage/limits/providers/{id}/pause")
+@delete
+op unpauseUsageProvider(@path id: string): ProviderUnpauseResponse | Refused;
+
+/** Control Room v2 unified summary for Web, Desktop Tray, and SwiftBar. */
+model ControlRoomSummary {
+  read_at: utcDateTime;
+  scram: {
+    active: boolean;
+    drill: boolean;
+    scope?: string;
+  };
+  @minValue(0) waiting_on_you: int32;
+  @minValue(0) active_runs: int32;
+  @minValue(0) held_cards: int32;
+  lowest_reserve?: {
+    provider_id: string;
+    window_id: string;
+    remaining_percent: float64;
+    resets_at?: utcDateTime;
+  };
+  providers: UsageProvider[];
+  local_inference?: LocalInferenceReport;
+}
+
+@route("/control-room/summary")
+@get
+op controlRoomSummary(): ControlRoomSummary | Refused;
 
 /** The claim payload. The same probe models the settings page returns. */
 @extension("unevaluatedProperties", false)
@@ -1162,13 +2055,15 @@ op admin(): {
   projects: Project[];
   policy: PolicySet | null;
 
+  /** The owner's signed default for what needs a passkey, which every project without its own is governed by (Nuclear-grade projects never are). Null until signed. */
+  default_signing_policy: WorkspaceProjects.WorkspaceSigning | null;
+
   /**
    * The hardware attestation formats signing accepts now: the approved policy's, or Control Rod's
    * defaults while no policy has been approved, so a first proposal can start from what is in force.
    */
   hardware_formats_in_force: AttestationFormat[];
 
-  themes: string[];
   commands: AdminCommandInfo[];
   actions: ActionDescriptor[];
 
@@ -1348,7 +2243,11 @@ op activeRunSummaries(): ActiveRunSummary[] | Refused;
 
 @route("/events")
 namespace Events {
-  @get op list(@query after?: int32): Event[];
+  /**
+   * Up to 500 events in sequence order after `after`. With `before`, up to 500 events whose sequence
+   * is below it, newest first; `before=0` reads the newest page.
+   */
+  @get op list(@query after?: int32, @query before?: int32): Event[];
 
   /** Server-sent events: one `event` message per appended entry. */
   @route("/stream") @get op stream(): {
@@ -1403,7 +2302,18 @@ namespace Runner {
     sandbox_policy?: SandboxPolicy;
 
     sandbox_policy_digest?: Digest;
+
+    /**
+     * How hard the agent should think, as the person chose it for this run's role in New Work or the
+     * project's settings. Sent only to a daemon that sets `supports_reasoning_effort` on its claim.
+     * The daemon passes it to an agent CLI that has a flag for it, and ignores it for any other.
+     * Absent: the agent CLI's own default.
+     */
+    reasoning_effort?: ReasoningEffort;
   }
+
+  /** A reasoning effort an agent CLI can be asked for. Each CLI takes the levels it knows. */
+  alias ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
   /** A claim on one run. Log posts renew the lease; a lapsed lease marks the run lost. */
   @extension("unevaluatedProperties", false)
@@ -1453,9 +2363,9 @@ namespace Runner {
   union AgentId { "claude", "codex", "agy", "opencode", "grok" }
 
   /**
-   * An agent CLI with a newer published version, as the daemon's startup check found it. The check
-   * runs when the daemon starts, never on a timer. The app shows the npm command for the person to run
-   * in a terminal (`controlrod agents update` runs the same one after asking); the daemon never runs it.
+   * An agent CLI with a newer published version, as the daemon's check found it. The check runs
+   * when the daemon starts and again when an agent CLI changes, never on a timer. The daemon runs
+   * an update only when the person asks for it in the app (or runs `controlrod agents update`).
    */
   @extension("unevaluatedProperties", false)
   model AgentUpdate {
@@ -1473,10 +2383,51 @@ namespace Runner {
      */
     npm_global?: boolean;
 
+    /**
+     * True when the daemon has an updater it can run for the copy it found: npm's for npm's global
+     * copy, Homebrew's for a Homebrew copy, or the agent's own (`claude update`, `codex update`,
+     * `grok update`, `opencode upgrade`). The app then offers an Update button.
+     */
+    can_update?: boolean;
+
     /** Why no command is offered, in a sentence. */
     @maxLength(300) note?: string;
     ...Record<never>;
   }
+
+  /** What updating one agent did. */
+  union AgentUpdateOutcome { "updated", "current", "failed", "manual" }
+
+  /** One agent's update result: what happened, the version installed now, and one plain sentence. */
+  @extension("unevaluatedProperties", false)
+  model AgentUpdateResult {
+    agent: AgentId;
+    outcome: AgentUpdateOutcome;
+    @maxLength(64) @pattern("^(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})\\.(0|[1-9]\\d{0,8})(-(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*))*)?$") installed?: string;
+    @maxLength(300) message?: string;
+  }
+
+  /** An agent update the daemon takes: agents by ID only; the daemon picks each command. */
+  @extension("unevaluatedProperties", false)
+  model AgentUpdateTask {
+    @maxLength(64) @pattern("^[A-Za-z0-9_-]+$") id: string;
+    @minItems(1) @maxItems(5) agents: AgentId[];
+  }
+
+  /**
+   * Take the agent update the person asked for. The daemon asks only when it holds no run, after a
+   * claim answer carried `X-Controlrod-Agent-Update: pending`. 204 when none waits.
+   */
+  @route("/agent-updates/take") @post op takeAgentUpdate(@body body: {}): AgentUpdateTask | {
+    @statusCode _: 204;
+  } | Refused;
+
+  /** What the update did, agent by agent. Each agent was probed again before this is sent. */
+  @route("/agent-updates/{id}/result") @post op agentUpdateResult(@path id: string, @body body: {
+    @maxItems(5) results: AgentUpdateResult[];
+  }): {
+    @statusCode _: 204;
+  } | Refused;
 
   /**
    * An agent found whose update check could not finish, with the installed version the daemon read
@@ -1518,10 +2469,25 @@ namespace Runner {
     /** Runtimes ready for work. The control plane picks only from these. */
     runtimes: string[];
 
+    /**
+     * The claim exchange version the daemon speaks: the Job it can read. Absent means 1. The control
+     * plane refuses a daemon older than the jobs it hands out (409 daemon-outdated) and says what to do.
+     */
+    @minValue(1) claim_protocol?: int32;
+
     runtime_status?: RuntimeStatus[];
+
+    /** Required to claim an author run with a checkout binding; omitted means unsupported. */
+    supports_checkouts?: boolean;
+
+    /** The daemon reads `reasoning_effort` on a job; omitted means it does not, and none is sent. */
+    supports_reasoning_effort?: boolean;
 
     /** Provider CLI probes for Settings. Output of a status command is not included. */
     subscription_report?: ControlRod.Api.SubscriptionReport;
+
+    /** Usage-limit readings the agent CLIs reported. No token is read to get them. */
+    usage_limits?: ControlRod.Api.UsageLimitsReport;
 
     /** The longest a run lasts in the daemon (its timeout and graceful stop ladder), in whole seconds rounded up. Sizes budget reservations. */
     @minValue(1) run_ceiling_seconds?: int32;
@@ -1535,8 +2501,17 @@ namespace Runner {
      * only while the installed version is unchanged.
      */
     @maxItems(10) agent_updates_unchecked?: UncheckedAgent[];
+
+    /**
+     * The daemon runs agent updates the person asks for in the app. Only then does the control
+     * plane hold new runs while an update waits, and say so on its 204 answer.
+     */
+    supports_agent_update?: boolean;
   }): Job | {
     @statusCode _: 204;
+
+    /** "pending" when an agent update waits for this daemon to be between runs. */
+    @header("X-Controlrod-Agent-Update") agentUpdate?: "pending";
   } | Refused;
 
   @route("/runs/{id}/log") @post op log(@path id: string, @body body: {
@@ -1556,6 +2531,13 @@ namespace Runner {
      * is not recorded twice.
      */
     @minValue(0) events_from?: int32;
+
+    /**
+     * What the run's agent connected to, sent once after the run's agent has stopped and the daemon's
+     * egress filter has stopped. Author runs only. An identical resend is accepted; a different one
+     * is refused. The control plane puts it on the run's event chain as run.egress.
+     */
+    egress?: RunEgress;
   }): LogReply | Refused;
 
   /**
@@ -1565,7 +2547,9 @@ namespace Runner {
   @route("/runs/{id}/evidence") @post op evidence(@path id: string, @body body: {
     claim_token: string;
     receipt: OwnershipReceipt;
-    observation: "process-gone";
+
+    /** process-gone: the run's processes are gone. processes-remain: some are still running and would not stop. */
+    observation: "process-gone" | "processes-remain";
   }): {
     run_id: string;
     reconciled: boolean;
@@ -1603,6 +2587,12 @@ namespace Runner {
      * outcome.
      */
     containment?: "cgroup" | "process-group" | "none";
+
+    /** Why a failed or stopped run ended, from the daemon's own error values. Absent when it could not place it. */
+    failure_kind?: ControlRod.Records.FailureKind;
+
+    /** The project's tests as the daemon ran them after a successful author run in a checkout. */
+    tests?: ControlRod.Records.TestRun;
 
     /**
      * Events no log post delivered (the last upload failed), carried by the completion, which the
@@ -1685,6 +2675,8 @@ namespace Repos {
     repo: string;
     branch: string;
     local_path: string;
+    /** The base clone the worktree belongs to, which removing the worktree names. */
+    repo_path?: string;
     scaffolded_dirs?: string[];
   }
 

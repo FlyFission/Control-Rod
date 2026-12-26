@@ -7,7 +7,8 @@ import { pendingConfirmation } from "./preparation/subjects.js";
 import { currentQualification } from "./tenancy.js";
 import { runSubject, scramAttention, scramHolding, scramOfHold } from "./scram.js";
 import { budgetOfHold } from "./budgets.js";
-import { type PackageRow, type WorkConfig, currentPackage, office, packageActions, subjectOf } from "./work.js";
+import { currentPackage, instructionFilesOf, office, packageActions, subjectOf } from "./work.js";
+import type { PackageRow, WorkConfig } from "./work-types.js";
 
 /**
  * The Inbox (specification 12, AttentionItem in 5.11; plan task 3.3): what waits on the viewing
@@ -26,7 +27,11 @@ const DECISIONS: Record<string, string[]> = {
   release: ["release"],
   accept: ["accept", "accept-with-findings", "return", "reject"],
   dispute: ["return", "reject", "accept-with-findings"],
+  unfinished: ["return", "reject", "accept-with-findings"],
 };
+
+/** Items that stand for a run that ended without a verdict the person can accept: requeueing settles them too. */
+const ENDED = new Set(["dispute", "unfinished"]);
 
 const RIGOR_TIER: Record<string, number> = { "high-consequence": 0, standard: 1, quick: 2, administrative: 3 };
 const GATE_LABEL = ["High consequence gate", "Standard gate", "Quick gate", "Administrative gate"];
@@ -43,8 +48,12 @@ export function gateRisk(kind: string, pkg: Json | undefined, outcomeUnknown = f
       return { rank: 10, label: "Holds an agent" };
     case "lost":
       return outcomeUnknown ? { rank: 20, label: "Outcome unknown" } : { rank: 21, label: "Run lost" };
+    case "question":
+      return { rank: 15, label: "An agent asked you" };
     case "dispute":
-      return { rank: 30, label: "Dispute" };
+      return { rank: 30, label: "Check that disagreed" };
+    case "unfinished":
+      return { rank: 30, label: "Did not finish" };
   }
   const tier = pkg && highConsequence(needsOf(pkg)) ? 0 : (RIGOR_TIER[String(pkg?.rigor_mode)] ?? 1);
   return { rank: 40 + tier, label: GATE_LABEL[tier]! };
@@ -81,9 +90,19 @@ async function holdResolver(db: Db, cfg: WorkConfig, user: string, run: Json, bo
     case "runtime-pin":
       return standing.get("runtime.pin")?.allowed ? null : { who: "an administrator", why: "Pinning a runtime version needs administrator authority" };
     case "lane":
+      // No agent is ready at all: signing in to one is open to anyone at this machine.
+      if (String(run.waiting_key ?? "").startsWith("no-agent:")) return null;
       return authorities.has("lane") ? null : { who: "someone with lane authority", why: "Changing which runtimes a data lane admits needs lane authority" };
     case "budget":
       return standing.get("budget.set")?.allowed ? null : { who: "someone with policy authority", why: "Raising or lifting a budget needs policy authority" };
+    case "usage-limit":
+      // A held check can wait a day, and getting another agent ready moves it: open to anyone at this machine (#400).
+      if (run.role === "pre-check") return null;
+      // Nobody resolves it: the card starts on its own when the agent's limit resets.
+      return { who: "the agent's usage limit to reset", why: "It starts on its own then, with nothing for anyone to do" };
+    case "service-outage":
+      // Nobody resolves it: the card tries again on its own after a short wait.
+      return { who: "the agent's service to recover", why: "It tries again on its own, with nothing for anyone to do" };
     case "sandbox":
       // A role's network needs live in its pack's tools file; changing a lane needs lane authority.
       return authorities.has("administrator") ? null : { who: "an administrator", why: "A role's network needs are set in its pack's tools file, which an administrator maintains" };
@@ -129,6 +148,14 @@ export async function inbox(db: Db, cfg: WorkConfig, user: string, since?: numbe
       else others.push({ ...item, waiting_on: resolver.who, reason: resolver.why });
       continue;
     }
+    if (it.kind === "question") {
+      // An agent's question is the owner's to answer, unless SCRAM holds the work.
+      const item = { ...it, risk: gateRisk("question", body), href: { to: "/packages/$id", id: it.package_id, hash: "question" } };
+      const held = await scramHolding(db, { kind: "package", id: pkg.id, ...(body.discipline ? { discipline: String(body.discipline) } : {}) });
+      if (held) others.push({ ...item, waiting_on: "a restart after SCRAM", scram_id: held.id, reason: `SCRAM ${held.id} has stopped this work: ${held.reason}` });
+      else mine.push(item);
+      continue;
+    }
     const risk = gateRisk(it.kind, body);
     const s = await subjectOf(db, pkg);
     // A prepared draft whose requirements are ready but unconfirmed asks for the confirmation first.
@@ -150,16 +177,17 @@ export async function inbox(db: Db, cfg: WorkConfig, user: string, since?: numbe
     const wanted = DECISIONS[it.kind] ?? [];
     const actions = (await packageActions(db, cfg, user, it.package_id)).filter((a: Json) => wanted.includes(a.command));
     const allowed = actions.filter((a: Json) => a.allowed).map((a: Json) => a.command);
+    const instructionFiles = it.kind === "accept" && s.author?.status === "succeeded" ? await instructionFilesOf(db, s.author.id) : [];
     const binds = bindingSentence(it.kind, { ...body, id: pkg.id }, pkg.revision, s.outputs.length, s.verification, s.digest,
-      { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults) });
+      { preparation: Boolean(s.preparation), criterionResults: Boolean(s.criterionResults), instructionFiles });
     const base = { ...it, risk, binds, subject_digest: { algorithm: "sha256", value: s.digest }, href: { to: "/packages/$id", id: it.package_id, hash: "decide" } };
-    // A dispute from a failed or stopped run can also be settled by requeueing it, which any member
-    // may do, except while SCRAM holds the work.
+    // A failed or stopped run (or a dispute with no verification yet) can also be settled by requeueing
+    // it, which any member may do, except while SCRAM holds the work.
     const held = await scramHolding(db, { kind: "package", id: pkg.id, ...(body.discipline ? { discipline: String(body.discipline) } : {}) });
-    const requeueable = it.kind === "dispute" && !s.verification && !held;
+    const requeueable = ENDED.has(it.kind) && !s.verification && !held;
     if (allowed.length > 0 || requeueable) {
       mine.push({ ...base, decisions: allowed });
-    } else if (held && (it.kind === "dispute" || refusedForScram(actions))) {
+    } else if (held && (ENDED.has(it.kind) || refusedForScram(actions))) {
       others.push({ ...base, decisions: [], waiting_on: "a restart after SCRAM", scram_id: held.id, reason: `SCRAM ${held.id} has stopped this work: ${held.reason}` });
     } else {
       const refused = actions.find((a: Json) => !a.allowed);
@@ -335,8 +363,8 @@ export async function digestSince(db: Db, since: number | undefined, mine: Json[
   // Every open dispute, whoever must settle it: "none open" is only said when there are none.
   const disputes = openDisputes;
   const disputeLine = disputes === 0 && breaker === 0
-    ? "No disputes are open."
-    : `${plural(disputes, "dispute")} open${breaker > 0 ? `; the breaker stopped ${plural(breaker, "run")}` : ""}.`;
+    ? "No checks that disagreed are open."
+    : `${plural(disputes, "check that disagreed", "checks that disagreed")} open${breaker > 0 ? `; the breaker stopped ${plural(breaker, "run")}` : ""}.`;
   const gates = await openCriteria(db, orgId);
   const gateLine = gates.criteria === 0
     ? "No gate criteria are open."

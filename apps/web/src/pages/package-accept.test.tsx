@@ -33,7 +33,7 @@ describe("package page acceptance", () => {
         <RouterProvider router={router} />
       </QueryClientProvider>,
     );
-    expect(await screen.findByRole("button", { name: "Reject" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Close card" })).toBeTruthy();
     await waitFor(() => expect(screen.getAllByText(/A person verification of the current work must come before/).length).toBeGreaterThan(0));
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   });

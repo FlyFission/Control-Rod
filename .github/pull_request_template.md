@@ -1,13 +1,13 @@
 ## Change record
 
-`.nuclear/changes/<slug>/` (or "administrative: the commit message is the record")
+`.nuclear/changes/<slug>/`, or "none: not an approval or trust change (AGENTS.md rule 1)"
 
 ## What changed and why
 
 ## Trust surfaces touched
 
 - [ ] None
-- [ ] `policies/`, `tests/redteam/`, `.github/workflows/`, `spec/` major version, or kernel decision functions (needs a maintainer who did not author this change, or the sole maintainer's recorded yes: see `docs/collaboration.md`)
+- [ ] A path in `.github/CODEOWNERS`: `policies/`, `tests/redteam/`, anything under `.github/`, `spec/` major version, the kernel or its WebAssembly build, `docs/adr/`, `daemon/internal/runner/`, `scripts/`, the check action or `services/api/src/auth.ts` (needs a maintainer who did not author this change, or the sole maintainer's recorded yes: see `docs/collaboration.md`)
 
 ## Evidence
 

@@ -8,6 +8,6 @@ import base from "./playwright.config.js";
  */
 export default defineConfig({
   ...base,
-  testMatch: "board-*.spec.ts",
+  testMatch: ["board-*.spec.ts", "card-terminal-run.spec.ts"],
   reporter: [["list"]],
 });

@@ -1,0 +1,8 @@
+2026-12-12, Linux (Ubuntu 24.04 container, bubblewrap fence, home folder denied), this repository at 1a51257 as an ordinary user, through RunTests in the real test fence:
+
+/home/ubuntu/crw passed (exit status 0)
+@control-rod/api:test:  Test Files  155 passed | 2 skipped (157)
+@control-rod/api:test:       Tests  1851 passed | 4 skipped (1855)
+ Tasks:    6 successful, 6 total
+Cached:    0 cached, 6 total
+  Time:    2m43.551s 

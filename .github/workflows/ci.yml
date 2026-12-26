@@ -4,13 +4,18 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Run by hand from the Actions tab on a branch, for example after the readme-shots bot pushed a
+  # commit that started no run of its own (see readme-shots-commit.yml).
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request cancels that pull request's older run. Runs on main, and runs
+  # started by hand, each get their own group, so every commit on main keeps its own result.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Pinned nuclear-grade commit used to validate Control Rod's own change records.
@@ -22,21 +27,87 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: pnpm install --frozen-lockfile
       - name: Contracts regenerate with no drift
+        # pnpm spec writes all three outputs: the generated contracts, the runner schemas embedded
+        # in the daemon, and the API's preparation types. Untracked new files count as drift too.
         run: |
-          pnpm --filter @control-rod/spec run build
-          git diff --exit-code -- spec/generated
+          pnpm spec
+          git diff --exit-code -- spec/generated daemon/internal/wire/schemas services/api/src/preparation/schema.d.ts
+          test -z "$(git status --porcelain -- spec/generated daemon/internal/wire/schemas services/api/src/preparation/schema.d.ts)"
       - run: pnpm -r run typecheck
-      - run: pnpm -r run test
+      # The API suite runs in its own job (api, below), on its own runner, at the same time as these.
+      - run: pnpm -r --filter '!@control-rod/api' run test
+      - name: The built web app names no outside address
+        # Builds apps/web, then scans the built files for hard-coded outside URLs against an allowlist
+        # (tools/check_offline_assets.py --dist). The Playwright no-third-party spec is not run here.
+        run: pnpm --filter @control-rod/web run check:dist
+
+  api:
+    # The API suite (about 160 s) used to run after the web suite in the typescript job, because pnpm
+    # runs packages in dependency levels. Run together on one runner they fight for its 4 CPUs and
+    # time-sensitive web tests time out, so it gets its own runner.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
+      - run: pnpm install --frozen-lockfile
+      - name: PostgreSQL 17 client tools for the backup and restore rehearsal
+        # The API tests run on the bundled PostgreSQL 17, as `controlrod start` does, even though
+        # the runner image has a newer PostgreSQL of its own. Only the backup and restore rehearsal
+        # needs pg_dump and pg_restore, which the bundle does not ship; they must be the same major
+        # version as the server, and tools/test-api.mjs refuses a mismatch before any test runs.
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -q --no-install-recommends postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+      - run: pnpm --filter @control-rod/api run test
+        env:
+          CONTROLROD_TEST_PG_SERVER: bundled
+          CONTROLROD_TEST_PG_BIN: /usr/lib/postgresql/17/bin
+          CONTROLROD_TEST_REQUIRE_PG_CLIENT: "1"
+
+  web-e2e:
+    # The browser tests against a mocked API (apps/web/e2e, Chromium). Until 2026-12-11 no job ran
+    # them, and ten had drifted from the app unnoticed (#440). The live suites (e2e/live) need a
+    # built daemon and their own database and are still run by hand.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @control-rod/spec run build
+      - run: pnpm --filter @control-rod/web exec playwright install --with-deps chromium
+      - name: Browser tests (Chromium, mocked API)
+        working-directory: apps/web
+        run: pnpm exec playwright test --project=chromium --trace off --reporter=list
 
   rust:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
@@ -44,16 +115,146 @@ jobs:
 
   go:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: daemon
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test ./...
+      # The daemon runs many goroutines at once (runs, leases, outbox, streams), so the tests run
+      # under the race detector.
+      - run: go test -race ./...
+
+  kernel-wasm:
+    # The control plane runs the kernel's WebAssembly build in services/api/kernel/, not the Rust
+    # crate itself. Rebuild it from the Rust source with the pinned tools and fail on any
+    # difference, so a pull request cannot change decisions there without changing kernel/.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
+      - run: rustup target add wasm32-unknown-unknown
+      - name: wasm-bindgen CLI, the version the wasm-bindgen crate is pinned to
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.104 --locked --root "$RUNNER_TEMP/wasm-bindgen"
+          echo "$RUNNER_TEMP/wasm-bindgen/bin" >> "$GITHUB_PATH"
+      - run: bash scripts/build-kernel-wasm.sh
+      - name: The committed build matches the source
+        run: |
+          git diff --exit-code -- services/api/kernel
+          test -z "$(git status --porcelain -- services/api/kernel)"
+      - name: The build decides every row of the kernel table as Rust does
+        run: node --test kernel/tests/transition_table.test.mjs
+
+  product:
+    # What a person runs: install, link the command, start in the background, open the app, stop.
+    # As an ordinary user on Linux, with the bundled PostgreSQL.
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CONTROLROD_PORT: "7300"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
+      - name: Not root
+        run: test "$(id -u)" -ne 0
+      - run: pnpm install --frozen-lockfile
+      - name: Install the controlrod command
+        run: |
+          pnpm cr link
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Start in the background
+        run: controlrod start --no-open
+      - name: The app answers
+        run: |
+          for _ in $(seq 1 60); do
+            if body="$(curl -fsS "http://127.0.0.1:$CONTROLROD_PORT/health")"; then break; fi
+            sleep 1
+          done
+          echo "health: ${body:-no answer}"
+          printf '%s' "${body:-}" | grep -q '"status":"ok"'
+          curl -fsS "http://127.0.0.1:$CONTROLROD_PORT/" | grep -q '<div id="root"'
+          controlrod status
+      - name: Stop
+        run: |
+          controlrod stop
+          if curl -fsS "http://127.0.0.1:$CONTROLROD_PORT/health"; then
+            echo "::error::Control Rod still answers after controlrod stop."; exit 1
+          fi
+      - name: The log, when something failed
+        if: failure()
+        run: tail -n 200 "$HOME/.controlrod/logs/controlrod.log" || true
+
+  gates:
+    # The repository's own checks that the docs rely on, in one cheap job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The release-notes tests read change records out of older commits.
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: FlyFission/nuclear-grade-context-engineering
+          ref: ${{ env.NUCLEAR_GRADE_SHA }}
+          path: .ng
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
+      - run: pnpm install --frozen-lockfile
+      - name: tools/ tests
+        run: uv run --no-project --with pytest==9.1.1 python -m pytest -q tools
+      - name: Repository checks
+        run: |
+          python3 tools/check_public_claims.py
+          python3 tools/check_originality.py
+          python3 tools/check_offline_assets.py
+          python3 tools/check_agents_map.py
+          python3 tools/check_owner_decisions.py
+          python3 tools/check_evidence_manifest.py
+          python3 tools/check_governance_ontology.py
+          python3 tools/generate_command_inventory.py --check
+      - name: Benchmark harness tests
+        run: python3 -m unittest bench/cross-check/test_bench.py
+      - name: Check action tests
+        run: |
+          pnpm --filter @control-rod/api build
+          node --test packages/check-action/action.test.mjs
+      - name: SPDX and kernel table tests
+        run: node --test tools/spdx.test.mjs kernel/tests/transition_table.test.mjs
+      - name: Script tests that compare with nuclear-grade
+        # The rest of scripts/test runs in the typescript job; these need the pinned checkout.
+        env:
+          NGCE_DIR: .ng
+        run: node --test scripts/test/nuclear-pack.test.mjs scripts/test/token-count.test.mjs
+      - name: Lifecycle model checks and its traces are current
+        run: |
+          bash models/generate.sh
+          git diff --exit-code -- models/traces
+          test -z "$(git status --porcelain -- models/traces)"
 
   python:
     runs-on: ubuntu-latest
@@ -63,7 +264,12 @@ jobs:
         working-directory: sdk/python
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
@@ -74,7 +280,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - run: pnpm install --frozen-lockfile
       - name: Node dependencies
         run: node tools/license-gate.mjs
@@ -89,14 +300,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           repository: FlyFission/nuclear-grade-context-engineering
           ref: ${{ env.NUCLEAR_GRADE_SHA }}
           path: .ng
-      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
       - name: Red-team catalog is well formed
-        run: uv run --with pyyaml python tools/check_redteam.py
+        run: uv run --no-project --with pyyaml==6.0.3 python tools/check_redteam.py
       - name: Validate every change record
         run: |
           for record in .nuclear/changes/*/; do
@@ -110,7 +327,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        with:
+          persist-credentials: false
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           format: cyclonedx-json
           artifact-name: control-rod-sbom.cdx.json
+          # The Syft version this action release uses by default, stated so it cannot float.
+          syft-version: v1.54.0

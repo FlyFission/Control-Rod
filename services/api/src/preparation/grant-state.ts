@@ -4,7 +4,8 @@ import type { Db, Tx } from "../db/index.js";
 import { command } from "../commands/executor.js";
 import type { CommandName } from "../commands/catalog.js";
 import { digest } from "../kernel.js";
-import { Refusal, type PackageRow } from "../work.js";
+import { Refusal } from "../refusal.js";
+import type { PackageRow } from "../work-types.js";
 import { captureInput } from "./basis.js";
 import type { PreparationGrant, PreparationSnapshot } from "./types.js";
 export const SOURCE_LIMIT = 5 * 1024 * 1024,

@@ -1,0 +1,8 @@
+$ npx vitest run
+ Test Files  166 passed (166)
+      Tests  1995 passed (1995)
+$ npx vitest run src/components/tests-line.test.tsx
+ Test Files  1 passed (1)
+      Tests  4 passed (4)
+$ npx tsc -p tsconfig.json --noEmit
+typecheck: no errors

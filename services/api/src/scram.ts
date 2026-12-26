@@ -172,7 +172,7 @@ export async function scramPreview(q: Db, orgId: string, p: { scope?: string; pr
  * Pulls SCRAM (admin command scram.pull, signed). Running runs in scope are stopped and their grants
  * revoked in the same transaction; the ScramEvent lists them, and each is associated with the SCRAM.
  */
-export async function pullScram(c: Tx, orgId: string, memberId: string, p: Json, assertion: Json, actor: Actor) {
+export async function pullScram(c: Tx, orgId: string, memberId: string, p: Json, assertion: Json | undefined, actor: Actor) {
   await holdScramGate(c);
   const scope = p.scope === "project" ? "project" : p.scope === "organization" ? "organization" : null;
   if (!scope) throw new Refusal(400, "invalid", "scope must be organization or project");
@@ -184,7 +184,7 @@ export async function pullScram(c: Tx, orgId: string, memberId: string, p: Json,
   const draft = { org_id: orgId, scope, ...(projectId ? { project_id: projectId } : {}) };
   const quarantine = await runsInReach(c, draft, "running", true);
   const scram = { id: idFor("scr"), ...draft, pulled_by: memberId, reason: reason.slice(0, 2000),
-    assertion, quarantine, ...(p.drill === true ? { drill: true } : {}) };
+    ...(assertion ? { assertion } : {}), quarantine, ...(p.drill === true ? { drill: true } : {}) };
   await recordObject(c, "scram_event", scram as never, actor);
   const at = new Date().toISOString();
   for (const id of quarantine) {
@@ -202,7 +202,7 @@ export async function pullScram(c: Tx, orgId: string, memberId: string, p: Json,
     await c.query(
       "update preparation_grant_state set revoked_at = clock_timestamp() where grant_id in (select id from preparation_grants where run_id = $1) and revoked_at is null", [id]);
   }
-  await appendEvent(c, "scram.pulled", scram.id, actor, { scope, ...(projectId ? { project_id: projectId } : {}), reason: scram.reason, stopping: quarantine.length, drill: p.drill === true });
+  await appendEvent(c, "scram.pulled", scram.id, actor, { scope, ...(projectId ? { project_id: projectId } : {}), reason: scram.reason, stopping: quarantine.length, drill: p.drill === true, signed: Boolean(assertion) });
   await recordStoppedIfDone(c, scram.id);
   return scram;
 }
@@ -301,7 +301,7 @@ async function reviewedThrough(c: Db | Tx, scramId: string, runId: string): Prom
  * A person's signed review of one run a SCRAM stopped (admin command scram.review). It covers every
  * quarantine batch present; a batch that arrives later needs another review.
  */
-export async function reviewQuarantine(c: Tx, orgId: string, memberId: string, p: Json, assertion: Json, actor: Actor) {
+export async function reviewQuarantine(c: Tx, orgId: string, memberId: string, p: Json, assertion: Json | undefined, actor: Actor) {
   await enterScramGate(c);
   const scramId = String(p.scram_id ?? "");
   const runId = String(p.run_id ?? "");
@@ -322,20 +322,20 @@ export async function reviewQuarantine(c: Tx, orgId: string, memberId: string, p
   if (seen !== newest)
     throw new Refusal(409, "quarantine-changed", `This run has reported more since you looked (newest batch ${newest}); look again and sign for what is there now`);
   const review = { id: idFor("qrv"), org_id: orgId, scram_id: scramId, run_id: runId, disposition: p.disposition, reviewed_by: memberId,
-    reason: reason.slice(0, 2000), assertion, ...(newest > 0 ? { covers_batch: newest } : {}) };
+    reason: reason.slice(0, 2000), ...(assertion ? { assertion } : {}), ...(newest > 0 ? { covers_batch: newest } : {}) };
   await recordObject(c, "quarantine_review", review as never, actor);
   return review;
 }
 
 /**
- * A staged restart (admin command scram.restart, signed): lifts the stopped state for one package,
+ * A staged restart (admin command scram.restart, signed, or pressed while passkeys are deferred): lifts the stopped state for one package,
  * one discipline, or everything the SCRAM reached. Every run in that scope is checked, not only the
  * ones the SCRAM stopped: it is refused while any has an unknown outcome, while a run the SCRAM
  * stopped is still running, and while one has a quarantine batch no review of this SCRAM covers.
  * Work legitimately running after an earlier partial restart does not block. The gate is held
  * exclusively, so no batch or run state lands between this check and the restart.
  */
-export async function restartAfterScram(c: Tx, orgId: string, memberId: string, p: Json, assertion: Json, actor: Actor) {
+export async function restartAfterScram(c: Tx, orgId: string, memberId: string, p: Json, assertion: Json | undefined, actor: Actor) {
   await holdScramGate(c);
   const scramId = String(p.scram_id ?? "");
   const scram = (await c.query<{ body: Json }>("select body from scram_events where id = $1 and org_id = $2", [scramId, orgId])).rows[0]?.body;
@@ -382,7 +382,7 @@ export async function restartAfterScram(c: Tx, orgId: string, memberId: string, 
   for (const r of unknown) if (await inScope(r)) blockers.push(`${r.id} has an unknown outcome`);
   if (blockers.length) throw new Refusal(409, "restart-blocked", `Not yet: ${[...new Set(blockers)].join("; ")}`);
   const restart = { id: idFor("srs"), org_id: orgId, scram_id: scramId, scope, ...(scope === "package" ? { package_id: target } : {}),
-    ...(scope === "discipline" ? { discipline: target } : {}), released_by: memberId, reason: reason.slice(0, 2000), assertion };
+    ...(scope === "discipline" ? { discipline: target } : {}), released_by: memberId, reason: reason.slice(0, 2000), ...(assertion ? { assertion } : {}) };
   await recordObject(c, "scram_restart", restart as never, actor);
   // What the restart lifts no longer carries the SCRAM's words: a queued run's recorded hold is
   // cleared once nothing holds it, so no view shows a stale reason before its next claim attempt.

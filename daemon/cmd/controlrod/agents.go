@@ -15,28 +15,67 @@ import (
 	"time"
 
 	"github.com/flyfission/control-rod/daemon/internal/agentupdate"
+	"github.com/flyfission/control-rod/daemon/internal/runner"
 )
 
 // hostEnv is the real host for an agent update check.
 func hostEnv() agentupdate.Env {
 	return agentupdate.Env{
-		LookPath:     exec.LookPath,
+		LookPath:     runner.LookPathAgent,
 		EvalSymlinks: filepath.EvalSymlinks,
 		Stat:         os.Stat,
 		Version: func(ctx context.Context, path string) (string, error) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(c, path, "--version").Output()
+			cmd := exec.CommandContext(c, path, "--version")
+			// A child that keeps the output pipe open cannot hold the caller past the timeout.
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
 			return string(out), err
 		},
 		Latest: agentupdate.RegistryLatest(&http.Client{Timeout: 5 * time.Second}, os.Getenv("CONTROLROD_NPM_REGISTRY")),
 		NpmRoot: func(ctx context.Context) (string, error) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			out, err := exec.CommandContext(c, "npm", "root", "--global").Output()
+			cmd := exec.CommandContext(c, "npm", "root", "--global")
+			cmd.WaitDelay = 2 * time.Second
+			out, err := cmd.Output()
 			return strings.TrimSpace(string(out)), err
 		},
 	}
+}
+
+// execUpdater runs an updater with no input (one that asks a question reads end of file and
+// stops) and returns the last 16 KiB of what it printed. The updater runs in its own session and
+// prints to a file, so it finishes even if this process is killed meanwhile: npm stopped part way
+// leaves no agent at all. When its time is up, every process it started is stopped and confirmed
+// gone before claims resume.
+func execUpdater(ctx context.Context, argv []string) (string, error) {
+	out, err := os.CreateTemp("", "controlrod-update-*.log")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(out.Name())
+	defer out.Close()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = nil
+	cmd.Stdout, cmd.Stderr = out, out
+	ownGroup(cmd)
+	err = cmd.Run()
+	if ctx.Err() != nil && !endGroup(cmd) {
+		err = fmt.Errorf("processes the updater started would not stop: %w", err)
+	}
+	return tail(out, 16<<10), err
+}
+
+// tail is the last max bytes of a file.
+func tail(f *os.File, max int64) string {
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	b, _ := io.ReadAll(io.NewSectionReader(f, fi.Size()-min(fi.Size(), max), max))
+	return string(b)
 }
 
 // updateCheckOff reports whether the person turned the startup check off.
@@ -59,7 +98,7 @@ func agents(args []string) int {
 	}
 	fs := flag.NewFlagSet("agents update", flag.ContinueOnError)
 	all := fs.Bool("all", false, "update every agent with a newer version")
-	yes := fs.Bool("yes", false, "run the commands without asking (you have read them)")
+	yes := fs.Bool("yes", false, "run the commands shown by `controlrod agents` without asking, including an agent's own updater")
 	if err := fs.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -78,7 +117,18 @@ func agents(args []string) int {
 		_, why := agentupdate.Recheck(c, env, s)
 		return why
 	}
-	return update(os.Stdout, os.Stdin, sts, fs.Args(), *all, *yes, isTerminal(os.Stdin), run, recheck)
+	// An update that leaves the agent not starting is undone where npm can, and said plainly.
+	settle := func(s agentupdate.Status) string {
+		now, restored := agentupdate.Settle(context.Background(), env, s, s.Installed, execUpdater)
+		switch {
+		case restored:
+			return agentupdate.RestoredMessage(s, now)
+		case now == "":
+			return agentupdate.BrokenMessage(s, s.Installed)
+		}
+		return ""
+	}
+	return update(os.Stdout, os.Stdin, sts, fs.Args(), *all, *yes, isTerminal(os.Stdin), run, recheck, settle)
 }
 
 // update chooses the agents to update, shows each command, asks, and runs only what was agreed.
@@ -87,7 +137,7 @@ func agents(args []string) int {
 // Each agent is updated at most once, however often it is named. recheck, when set, looks at the
 // agent again right before its install, after the yes (agentupdate.Recheck: the same executable on
 // PATH, still npm's global copy, still older than latest) and returns why not to install, or "".
-func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string, all, yes, tty bool, run func(string, []string) error, recheck func(agentupdate.Status) string) int {
+func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string, all, yes, tty bool, run func(string, []string) error, recheck, settle func(agentupdate.Status) string) int {
 	outdated := agentupdate.Outdated(sts)
 	var chosen []agentupdate.Status
 	switch {
@@ -140,8 +190,8 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 	if all && !yes {
 		// Update all: every command is shown first, then one yes covers exactly those.
 		for _, s := range chosen {
-			if s.Command != nil {
-				fmt.Fprintf(w, "  %s: %s\n", s.Agent.Name, strings.Join(s.Command, " "))
+			if cmd := commandOf(s); cmd != nil {
+				fmt.Fprintf(w, "  %s: %s\n", s.Agent.Name, strings.Join(cmd, " "))
 			}
 		}
 		if !confirm(w, reader, "Run these? [y/N] ") {
@@ -152,12 +202,13 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 	}
 	failed := 0
 	for _, s := range chosen {
+		cmd := commandOf(s)
 		fmt.Fprintf(w, "%s %s -> %s\n", s.Agent.Name, s.Installed, s.Latest)
-		if s.Command == nil {
+		if cmd == nil {
 			fmt.Fprintf(w, "  not updated: %s\n", s.Note)
 			continue
 		}
-		fmt.Fprintf(w, "  will run: %s\n", strings.Join(s.Command, " "))
+		fmt.Fprintf(w, "  will run: %s\n", strings.Join(cmd, " "))
 		if !yes && !confirm(w, reader, "  Run it? [y/N] ") {
 			fmt.Fprintln(w, "  skipped")
 			continue
@@ -169,7 +220,15 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 				continue
 			}
 		}
-		if err := run(s.Command[0], s.Command[1:]); err != nil {
+		err := run(cmd[0], cmd[1:])
+		if settle != nil {
+			if why := settle(s); why != "" {
+				fmt.Fprintf(w, "  not updated: %s\n", why)
+				failed++
+				continue
+			}
+		}
+		if err != nil {
 			fmt.Fprintf(w, "  failed: %v\n", err)
 			failed++
 			continue
@@ -178,12 +237,19 @@ func update(w io.Writer, in io.Reader, sts []agentupdate.Status, names []string,
 		if s.Agent.ID == "claude" || s.Agent.ID == "codex" {
 			fmt.Fprintln(w, "  If this runtime is pinned, runs keep refusing the new build until an administrator pins it.")
 		}
+		if s.Command == nil {
+			fmt.Fprintln(w, "  the updater chose the version; run controlrod agents to see what is installed now.")
+		}
+		fmt.Fprintln(w, "  Control Rod notices the new build and checks it again before its next run.")
 	}
 	if failed > 0 {
 		return 1
 	}
 	return 0
 }
+
+// commandOf is the command an update would run: npm's, Homebrew's or the agent's own updater; nil for none.
+func commandOf(s agentupdate.Status) []string { return s.Updater() }
 
 func confirm(w io.Writer, r *bufio.Reader, prompt string) bool {
 	fmt.Fprint(w, prompt)
@@ -230,8 +296,8 @@ func printStatuses(w io.Writer, sts []agentupdate.Status) {
 			line += " (latest)"
 		}
 		fmt.Fprintln(w, line)
-		if s.Outdated() && s.Command != nil {
-			fmt.Fprintf(w, "  %-16s update runs: %s\n", "", strings.Join(s.Command, " "))
+		if cmd := commandOf(s); s.Outdated() && cmd != nil {
+			fmt.Fprintf(w, "  %-16s update runs: %s\n", "", strings.Join(cmd, " "))
 		} else if s.Note != "" && (s.Outdated() || s.Latest == "") {
 			fmt.Fprintf(w, "  %-16s %s\n", "", s.Note)
 		}

@@ -1,0 +1,26 @@
+$ wc -l services/api/src/*.ts | sort -rn | head -25
+   27140 total
+    4873 services/api/src/work.ts
+    2183 services/api/src/repos.ts
+    1814 services/api/src/workflow-spec.ts
+    1377 services/api/src/app.ts
+     982 services/api/src/admin.ts
+     831 services/api/src/pr-receipt.ts
+     634 services/api/src/workflow-routes.ts
+     623 services/api/src/usage-limits.ts
+     603 services/api/src/checker-attempts.ts
+     563 services/api/src/workspace-projects.ts
+     540 services/api/src/auth.ts
+     497 services/api/src/scram.ts
+     488 services/api/src/run-attestation.ts
+     465 services/api/src/seals.ts
+     438 services/api/src/tenancy.ts
+     417 services/api/src/markings.ts
+     412 services/api/src/figures.ts
+     401 services/api/src/inbox.ts
+     383 services/api/src/budgets.ts
+     377 services/api/src/agent-sessions.ts
+     363 services/api/src/anchors.ts
+     338 services/api/src/card-terminals.ts
+     331 services/api/src/workflow.ts
+     284 services/api/src/events.ts

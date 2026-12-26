@@ -12,21 +12,23 @@ export const SURVEY = "Field survey summary";
 export const SOW = "Scope of work";
 
 export async function addCard(page: Page, text: string): Promise<void> {
-  await page.getByRole("button", { name: "+ Add a card" }).click();
+  await page.getByRole("button", { name: "+ Quick add" }).click();
   const field = page.getByPlaceholder("What needs doing? Enter adds it");
   await field.fill(text);
   await field.press("Enter");
-  await expect(captureCard(page, text)).toBeVisible();
+  // The field clears once the card is posted; intake may already have replaced the capture card.
+  await expect(field).toHaveValue("");
   await page.keyboard.press("Escape");
 }
 
 export const captureCard = (page: Page, text: string) =>
   page.getByRole("article", { name: new RegExp(escape(text.slice(0, 60)), "i") });
 
+/** Classifies a capture that arrived unclassified (a sender without lane authority). The owner's cards take the project's lane. */
 export async function classify(page: Page, text: string, lane = "internal"): Promise<void> {
   const card = captureCard(page, text);
   await card.getByLabel("Data lane").selectOption(lane);
-  await card.getByRole("button", { name: "Classify" }).click();
+  await card.getByRole("button", { name: "Classify", exact: true }).click();
 }
 
 /** A package card on the board, by package id (titles repeat: every scripted intake drafts the same two). */
@@ -40,14 +42,13 @@ export async function packages(page: Page, stack: Stack): Promise<Pkg[]> {
 }
 
 /**
- * Types a scope request on the board, classifies it, and waits for intake to draft its two packages.
+ * Types a scope request on the board (it takes the project's data lane) and waits for intake to draft its two packages.
  * Returns their ids. Unique text per call keeps tests that share a stack apart.
  */
 export async function draftPair(page: Page, stack: Stack, tag: string): Promise<{ survey: string; sow: string; request: string }> {
   const before = new Set((await packages(page, stack)).map((p) => p.id));
   const request = `${SCOPE_REQUEST} (${tag} ${Date.now().toString(36)})`;
   await addCard(page, request);
-  await classify(page, request);
   let fresh: Pkg[] = [];
   await expect.poll(async () => (fresh = (await packages(page, stack)).filter((p) => !before.has(p.id))).length, { timeout: 60000 }).toBe(2);
   const survey = fresh.find((p) => p.id.endsWith("-SURVEY"))!.id;
@@ -59,7 +60,7 @@ export async function draftPair(page: Page, stack: Stack, tag: string): Promise<
 /** Opens the review drawer from the card, presses Release, and waits until the release is recorded. */
 export async function releaseFromBoard(page: Page, stack: Stack, id: string): Promise<void> {
   await card(page, id).locator(".bd-title").click();
-  await drawer(page).getByRole("button", { name: "Release", exact: true }).click();
+  await drawer(page).getByRole("button", { name: "Yes, start it", exact: true }).click();
   await expect.poll(async () => (await decisionsOf(page, stack, id)).some((d) => d.kind === "release"), { timeout: 20000 }).toBe(true);
 }
 
@@ -68,7 +69,7 @@ export async function decisionsOf(page: Page, stack: Stack, id: string): Promise
   return ((await r.json()) as { decisions: { kind: string }[] }).decisions;
 }
 
-/** A board column, by its heading ("Ready", "CI / Agent check", "Needs signature", "Accepted", ...). */
+/** A board column, by its heading ("Ready", "Being checked", "Ready to accept", "Accepted", ...). */
 export const column = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 
 export async function openCase(page: Page, stack: Stack, id: string): Promise<void> {
@@ -82,6 +83,11 @@ export async function waitForText(page: Page, text: string | RegExp, timeout = 6
 }
 
 export async function signOverride(page: Page, reason = "Live test: only the scripted runtime is installed on this machine."): Promise<void> {
+  // The run's override form is in the Runs panel, under the card's Evidence tab since cd7bb994 ("Card view with an Activity tab");
+  // the Activity tab only says the check is waiting. Each run is a collapsed <details>, so open the held one.
+  await page.getByRole("tab", { name: "Evidence" }).click();
+  const held = page.locator("details", { hasText: "Why may this pre-check run on the author's runtime?" });
+  if (!(await held.first().evaluate((d) => (d as HTMLDetailsElement).open))) await held.first().locator("summary").click();
   await page.getByLabel("Why may this pre-check run on the author's runtime?").fill(reason);
   await page.getByRole("button", { name: "Sign with passkey and proceed" }).click();
 }

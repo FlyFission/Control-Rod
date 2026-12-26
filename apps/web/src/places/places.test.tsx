@@ -1,17 +1,20 @@
+import { resolve } from "node:path";
 import type { ReactNode } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, renderHook, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-import type { ActionDescriptor, AdminView, RuntimePin, RuntimeStatus } from "../api/types.js";
+import type { ActionDescriptor, AdminView, OfficeItem, Run, RuntimePin, RuntimeStatus } from "../api/types.js";
 import { Shell } from "../components/Shell.js";
 import { Policies } from "../pages/Policies.js";
 import { Registers } from "../pages/Registers.js";
-import { Roster } from "../pages/Roster.js";
-import { filterPackages } from "../pages/Packages.js";
-import { PlaceError } from "../router.js";
+import { RosterDetails } from "../pages/Roster.js";
+import { cardLabel, cardStatusWords, filterPackages } from "../pages/Packages.js";
+import { nextLine } from "../lib/next.js";
+import { plainItem } from "../lib/plainError.js";
+import { ANSWER_POLL_MS, PlaceError, StoppedAnswering } from "../router.js";
 import { DIGEST, pkg } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
 import { server } from "../test/server.js";
@@ -38,7 +41,6 @@ function adminView(over: Partial<AdminView> = {}): AdminView {
     members: [{ id: "mem_1", org_id: "org_local", user_name: "ben", display_name: "Ben", status: "active" }],
     projects: [],
     policy: null,
-    themes: [],
     commands: [
       { name: "runtime.pin", label: "Pin a runtime version", signature: "direct", need: "administrator" },
       { name: "scram.pull", label: "Pull SCRAM", signature: "direct", need: "member" },
@@ -58,7 +60,7 @@ describe("commands", () => {
       packageActions: [{ command: "accept", label: "Accept", allowed: true, signature: "direct" }, { command: "draft.edit", label: "Edit draft", allowed: true, signature: "none" }],
       adminActions: [refusedPin],
     });
-    expect(cmds.map((c) => c.group)).toEqual(["This package", "This package", ...PLACES.map(() => "Places"), "Administration", "Packages"]);
+    expect(cmds.map((c) => c.group)).toEqual(["This card", "This card", ...PLACES.map(() => "Places"), "Administration", "Cards"]);
     expect(cmds[0]).toMatchObject({ label: "Accept", signed: true, target: { to: "/packages/$id", params: { id: "WP-7" }, hash: "decide" } });
     expect(cmds[1]!.target.hash).toBe("criteria");
     const pin = cmds.find((c) => c.id === "Administration:runtime.pin")!;
@@ -68,7 +70,7 @@ describe("commands", () => {
 
   it("matches every word anywhere, with labels that start with the query first", () => {
     const cmds = buildCommands({ places: PLACES, packages: [pkg({ id: "WP-9", title: "Usage of steam" })] });
-    expect(filterCommands(cmds, "usage").map((c) => c.label)).toEqual(["Usage", "Usage of steam"]);
+    expect(filterCommands(cmds, "usage").map((c) => c.label)).toEqual(["Usage", "Usage of steam", "Control room"]);
     expect(filterCommands(cmds, "wp-9 steam").map((c) => c.label)).toEqual(["Usage of steam"]);
     expect(filterCommands(cmds, "")).toHaveLength(cmds.length);
   });
@@ -112,27 +114,125 @@ describe("shell and palette", () => {
     await renderShell("/registers");
     const nav = screen.getByRole("navigation", { name: "Places" });
     const user = userEvent.setup();
-    for (const group of ["Audit", "Control / Setup"]) {
-      const toggle = within(nav).getByRole("button", { name: group });
-      if (toggle.getAttribute("aria-expanded") === "false") await user.click(toggle);
-    }
-    for (const p of PLACES) expect(nav.textContent).toContain(p.label);
+    const more = within(nav).getByRole("button", { name: "More" });
+    if (more.getAttribute("aria-expanded") === "false") await user.click(more);
+    // Every place but Control room, whose one entry is the top bar's button.
+    for (const p of PLACES.filter((x) => x.to !== "/control-room")) expect(nav.textContent).toContain(p.label);
+    expect(within(nav).queryByRole("link", { name: "Control room" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /^Control room/ })).toHaveLength(1);
     expect(screen.getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("switches the board look and keeps it, leaving the rest of the app in look A", async () => {
+  it("still lists the current place when its group is folded, so the navigation always shows where you are", async () => {
+    apiFor();
+    await renderShell("/registers");
+    const nav = screen.getByRole("navigation", { name: "Places" });
+    const audit = within(nav).getByRole("button", { name: "More" });
+    if (audit.getAttribute("aria-expanded") === "true") await userEvent.setup().click(audit);
+    expect(audit.getAttribute("aria-expanded")).toBe("false");
+    expect(within(nav).getByRole("link", { name: "Registers" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).queryByRole("link", { name: "Records" })).toBeNull();
+  });
+
+  it("keeps the menu short: Today, Board and Terminals, everything else folded under More", async () => {
+    localStorage.setItem("cr.nav-collapsed", JSON.stringify({ Audit: false, "Control / Setup": false }));
+    apiFor();
+    await renderShell("/today");
+    const nav = screen.getByRole("navigation", { name: "Places" });
+    const shown = within(nav).getAllByRole("link").map((a) => a.textContent?.trim());
+    expect(shown).toEqual(["Today", "Board", "Terminals"]);
+    const more = within(nav).getByRole("button", { name: "More" });
+    expect(more.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.setup().click(more);
+    // Every place but Control room (the top bar's button is its entry), in plain groups.
+    expect(within(nav).getAllByRole("link")).toHaveLength(PLACES.length - 1);
+    expect(within(nav).getByRole("list", { name: "Watch" })).toBeTruthy();
+    expect(within(nav).getByRole("list", { name: "Set up" })).toBeTruthy();
+    expect(within(nav).getByRole("list", { name: "Look up" })).toBeTruthy();
+    localStorage.removeItem("cr.nav-collapsed");
+  });
+
+  const setupRecord: ActionDescriptor = { command: "setup.record", label: "Record setup", allowed: true, signature: "none" };
+  // More starts folded in each of these; a click in one must not open it for the next.
+  beforeEach(() => localStorage.removeItem("cr.nav-collapsed"));
+
+  it("keeps Setup with the daily places until setup is confirmed, for someone who may confirm it", async () => {
+    sessionStorage.setItem("cr.setupSkipped", "1");
+    try {
+      apiFor();
+      server.use(
+        http.get("*/setup", () => HttpResponse.json({ confirmed: false })),
+        http.get("*/admin", () => HttpResponse.json(adminView({ actions: [refusedPin, allowedScram, setupRecord] }))),
+      );
+      await renderShell("/today");
+      const nav = screen.getByRole("navigation", { name: "Places" });
+      await waitFor(() => expect(within(nav).getAllByRole("link").map((a) => a.textContent?.trim().replace(/[\d!]+$/, ""))).toEqual(["Today", "Board", "Terminals", "Setup"]));
+      const more = within(nav).getByRole("button", { name: "More" });
+      if (more.getAttribute("aria-expanded") === "false") await userEvent.setup().click(more);
+      const setUp = within(nav).getByRole("list", { name: "Set up" });
+      expect(within(setUp).queryByRole("link", { name: "Setup" })).toBeNull();
+      expect(within(nav).getAllByRole("link", { name: "Setup" })).toHaveLength(1);
+    } finally {
+      sessionStorage.removeItem("cr.setupSkipped");
+    }
+  });
+
+  it("keeps Setup under More for someone who may not confirm setup, even before it is confirmed", async () => {
+    sessionStorage.setItem("cr.setupSkipped", "1");
+    try {
+      apiFor();
+      let setupRead = false;
+      server.use(http.get("*/setup", () => { setupRead = true; return HttpResponse.json({ confirmed: false }); }));
+      await renderShell("/today");
+      const nav = screen.getByRole("navigation", { name: "Places" });
+      await waitFor(() => expect(setupRead).toBe(true));
+      await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+      expect(within(nav).getAllByRole("link").map((a) => a.textContent?.trim().replace(/[\d!]+$/, ""))).toEqual(["Today", "Board", "Terminals"]);
+    } finally {
+      sessionStorage.removeItem("cr.setupSkipped");
+    }
+  });
+
+  it("puts Setup only under More once setup is confirmed", async () => {
+    apiFor();
+    let setupRead = false;
+    server.use(
+      http.get("*/setup", () => { setupRead = true; return HttpResponse.json({ confirmed: true }); }),
+      http.get("*/admin", () => HttpResponse.json(adminView({ actions: [refusedPin, allowedScram, setupRecord] }))),
+    );
+    await renderShell("/today");
+    const nav = screen.getByRole("navigation", { name: "Places" });
+    await waitFor(() => expect(setupRead).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent?.trim().replace(/[\d!]+$/, ""))).toEqual(["Today", "Board", "Terminals"]);
+    const more = within(nav).getByRole("button", { name: "More" });
+    if (more.getAttribute("aria-expanded") === "false") await userEvent.setup().click(more);
+    expect(within(within(nav).getByRole("list", { name: "Set up" })).getByRole("link", { name: "Setup" })).toBeTruthy();
+  });
+
+  it("toggles between the current work page and Control room from the top bar", async () => {
+    apiFor();
+    const router = await renderShell("/today");
+    const user = userEvent.setup();
+    const toggle = screen.getByRole("button", { name: /Control room/i });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await user.click(toggle);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/control-room"));
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    await user.click(toggle);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/today"));
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("offers no look picker: the control room look is the only look, and the app stays off the root", async () => {
     apiFor();
     delete document.documentElement.dataset["look"];
     await renderShell();
     const user = userEvent.setup();
     await user.click(screen.getByLabelText(/workspace options/i));
-    await user.click(screen.getByRole("button", { name: /B Drafting table/ }));
-    expect(screen.getByRole("button", { name: /B Drafting table/ }).getAttribute("aria-pressed")).toBe("true");
-    expect(window.localStorage.getItem("cr.look")).toBe("b");
-    // Only the board container carries the look (M1 ruling 10); other pages still use look A colours.
+    expect(screen.queryByRole("group", { name: "Board look" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Drafting table|Instrument panel/ })).toBeNull();
     expect(document.documentElement.dataset["look"]).toBeUndefined();
-    await user.click(screen.getByRole("button", { name: /A Control room/ }));
-    expect(window.localStorage.getItem("cr.look")).toBe("a");
   });
 
   it("forgets the event stream state on sign out", async () => {
@@ -203,7 +303,7 @@ describe("shell and palette", () => {
     const router = await renderShell("/packages/WP-7");
     const user = userEvent.setup();
     await user.keyboard("{Control>}k{/Control}");
-    await screen.findByText("This package");
+    await screen.findByText("This card");
     expect(screen.getByRole("option", { selected: true }).textContent).toContain("Accept");
     expect(screen.getByRole("option", { selected: true }).textContent).toContain("passkey");
     await user.keyboard("{Enter}");
@@ -220,7 +320,7 @@ describe("shell and palette", () => {
     await renderShell("/packages/WP-7");
     const user = userEvent.setup();
     await user.keyboard("{Control>}k{/Control}");
-    await screen.findByText("This package");
+    await screen.findByText("This card");
     await waitFor(() => expect(screen.getByRole("option", { name: /Accept/ }).getAttribute("aria-disabled")).toBe("true"));
     expect(screen.getByText(/A person verification of the current work must come before Accept/)).toBeTruthy();
   });
@@ -229,8 +329,6 @@ describe("shell and palette", () => {
     apiFor();
     await renderShell();
     const user = userEvent.setup();
-    const control = screen.getByRole("button", { name: "Control / Setup" });
-    if (control.getAttribute("aria-expanded") === "false") await user.click(control);
     await user.keyboard("{Control>}k{/Control}");
     const input = await screen.findByRole("combobox");
     await user.type(input, "pin a runtime");
@@ -238,7 +336,7 @@ describe("shell and palette", () => {
     expect(document.activeElement).toBe(input);
     expect(screen.getByRole("dialog")).toBeTruthy();
     // Focus that escapes to the page behind comes straight back.
-    screen.getByRole("link", { name: "Agents roster" }).focus();
+    screen.getByRole("link", { name: "Terminals" }).focus();
     expect(document.activeElement).toBe(input);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -280,11 +378,37 @@ describe("shell and palette", () => {
 });
 
 describe("places", () => {
-  it("filters packages by every word and by status, hiding accepted and closed work by default", () => {
+  it("filters cards by every word and by status; Agent working covers released and in-work cards", () => {
     const all = [pkg({ id: "WP-1", title: "Pump skid", status: "in-work" }), pkg({ id: "WP-2", title: "Pump house", status: "accepted" })];
+    expect(filterPackages([...all, pkg({ id: "WP-3", title: "Pump pit", status: "released" })], "pump", "in-work").map((p) => p.id)).toEqual(["WP-1", "WP-3"]);
     expect(filterPackages(all, "pump", "open").map((p) => p.id)).toEqual(["WP-1"]);
     expect(filterPackages(all, "pump", "all").map((p) => p.id)).toEqual(["WP-1", "WP-2"]);
     expect(filterPackages(all, "house", "accepted").map((p) => p.id)).toEqual(["WP-2"]);
+  });
+
+  // #392: `controlrod cards` and All cards read the package status alone, so a card whose only run
+  // failed still read "Agent working". Both now take it from the office's "unfinished" item.
+  it("reads a card whose only run failed as Did not finish in All cards, on Today, on the board and in `controlrod cards`", async () => {
+    const p = pkg({ id: "WP-1", status: "in-work" });
+    const ended: OfficeItem = { kind: "unfinished", package_id: p.id, package_revision: p.revision, title: p.title, detail: "Run failed: timeout", since: "2026-12-21T10:00:00Z" };
+    const words = cardStatusWords("software");
+    // The command line's own code (scripts/lib/cards.mjs); the path is a variable so the typecheck does not follow it.
+    const cardsPath = resolve(__dirname, "../../../../scripts/lib/cards.mjs");
+    const { cardStatus } = (await import(/* @vite-ignore */ cardsPath)) as { cardStatus: (pkg: unknown, office: unknown[]) => string };
+    const today = plainItem({ ...ended, risk: { label: "Did not finish" } });
+    expect(today.label).toBe("Did not finish");
+    expect(cardStatus(p, [ended])).toBe(today.label);
+    expect(cardLabel(p, [ended], words)).toBe(`${today.label}: ${today.detail}`);
+    // The board's card says it as its next step, from the run itself, and never "Agent working".
+    const failed = { id: "R-1", role: "author", status: "failed", error: "timeout", failure_kind: "timeout", package_revision: p.revision, queued_at: "2026-12-21T09:15:00Z" } as Run;
+    const board = nextLine({ pkg: p, actions: [], office: [ended], verifications: [], originators: [], otherQualifiedVerifier: true, runActive: false, runs: [failed] });
+    expect(board).toMatchObject({ tone: "needs", text: "The agent could not finish. Run it again", detail: today.detail });
+    // A stopped run reads the same way; a run still going, or an item of an earlier revision, changes nothing.
+    const stopped: OfficeItem = { ...ended, detail: "Author run stopped. Requeue it, or return or reject the package." };
+    expect(cardLabel(p, [stopped], words)).toBe("Did not finish: Author run stopped. Requeue it, or return or reject the package.");
+    expect(cardLabel(p, [], words)).toBe("Agent working");
+    expect(cardLabel(p, [{ ...ended, package_revision: p.revision + 1 }], words)).toBe("Agent working");
+    expect(cardStatus(p, [])).toBe("Agent working");
   });
 
   it("builds the deliverables register from every package", async () => {
@@ -299,14 +423,14 @@ describe("places", () => {
     const runtimes: RuntimeStatus[] = [{ runtime: "claude", ready: true, version: "2.1.0", login_checked: false, artifact: { path: "/opt/claude", digest: { algorithm: "sha256", value: "b".repeat(64) } } }];
     const pins: RuntimePin[] = [{ id: "pin_1", org_id: "org_local", role: "author", runtime: "claude", artifact_version_id: "rav_1", artifact_digest: DIGEST, status: "active" }];
     server.use(http.get("*/runtimes", () => HttpResponse.json({ runtimes, pins })));
-    await renderPage(<Roster />);
+    await renderPage(<RosterDetails />);
     expect(await screen.findByText("/opt/claude")).toBeTruthy();
     expect(screen.getByText(/installed claude is a different version, so author work waits/)).toBeTruthy();
   });
 
   it("never claims nothing is pinned when the runtimes could not be loaded", async () => {
     server.use(http.get("*/runtimes", () => HttpResponse.json({ code: "error", message: "down" }, { status: 500 })));
-    await renderPage(<Roster />);
+    await renderPage(<RosterDetails />);
     expect(await screen.findByText("The runtimes could not be loaded.")).toBeTruthy();
     expect(screen.getByText("Pins are unknown until the runtimes load.")).toBeTruthy();
     expect(screen.queryByText(/Nothing is pinned/)).toBeNull();
@@ -330,6 +454,42 @@ describe("places", () => {
     expect(screen.getByRole("alert").textContent).toContain("bad data");
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
     expect(reset).toBe(1);
+  });
+
+  it.each([
+    "Failed to fetch dynamically imported module: http://localhost:7300/assets/Today-abc.js",
+    "Importing a module script failed.",
+    "error loading dynamically imported module: http://localhost:7300/assets/OfficePlace-abc.js",
+  ])("says Control Rod stopped answering when a place's code can't load (%s)", async (message) => {
+    await renderPage(<PlaceError error={new TypeError(message)} reset={() => {}} />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Control Rod stopped answering");
+    expect(alert.textContent).not.toContain("could not be shown");
+    expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
+  });
+
+  it("reloads by itself once Control Rod answers again", async () => {
+    vi.useFakeTimers();
+    try {
+      const answers = [new Error("connection refused"), new Response("{}", { status: 200 })];
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        const next = answers.shift()!;
+        if (next instanceof Error) throw next;
+        return next;
+      });
+      let reloads = 0;
+      render(<StoppedAnswering reload={() => reloads++} />);
+      await vi.advanceTimersByTimeAsync(ANSWER_POLL_MS);
+      expect(reloads).toBe(0);
+      await vi.advanceTimersByTimeAsync(ANSWER_POLL_MS);
+      expect(reloads).toBe(1);
+      await vi.advanceTimersByTimeAsync(ANSWER_POLL_MS * 3);
+      expect(reloads).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
   });
 });
 

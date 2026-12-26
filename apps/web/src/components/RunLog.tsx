@@ -1,13 +1,20 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { SHOW_CHARS, headOf } from "./ClippedText.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
-import type { Run } from "../api/types.js";
+import type { PackageView, Run } from "../api/types.js";
+import { useActionLock } from "../lib/scramLock.js";
 import { isVisible } from "../lib/live.js";
 import { type Passkeys, browserPasskeys, signOverride, signReconcile } from "../lib/decide.js";
 import { time } from "../lib/format.js";
+import { plainError } from "../lib/plainError.js";
 import { modelRouting } from "../lib/modelRouting.js";
 import { StateMark, type StateKind } from "./StateMark.js";
 import { VendorBadge } from "./VendorBadge.js";
+import { LogBody, LogViewer } from "./LogViewer.js";
+import { rememberRun } from "../lib/runPreferences.js";
+import { sessionIdentity } from "../lib/session.js";
+import { usePanelScreen, type PanelScreen } from "./PanelScreen.js";
 
 export function runState(run: Run): StateKind {
   switch (run.status) {
@@ -39,7 +46,7 @@ export function runStatusText(run: Pick<Run, "status" | "waiting_reason" | "wait
     case "lost":
       return "Lost: the daemon stopped answering";
     case "failed":
-      return "Failed";
+      return "Did not finish";
     case "stopped":
       return "Stopped";
     case "queued":
@@ -70,25 +77,83 @@ export function canRequeue(run: Run): boolean {
  * A lost run with an unknown outcome: its process may still be running somewhere. Restarting the
  * daemon usually settles it on its own; otherwise the owner signs why it will not report.
  */
+/**
+ * The SCRAM lock for a package's runs, keyed to the project that owns the package (read from the package view the
+ * page already holds), not the project selected in the sidebar. Until that view is cached, the open project is used.
+ */
+function usePackageLock(packageId: string) {
+  // Never fetches itself (enabled: false), but carries the query function so a refetch of the shared key that
+  // reaches this observer still has one.
+  const view = useQuery<PackageView>({ queryKey: ["package", packageId], queryFn: () => api.packageView(packageId), enabled: false });
+  return useActionLock(view.data?.package.project);
+}
+
+/** The reason recorded when the owner confirms with a press that a run is no longer running. */
+export const PRESSED_RECONCILE_REASON = "The owner checked that this run is no longer running.";
+
+/**
+ * Why the outcome is unknown, in plain words. A run that ended and reported, but without proof that
+ * every process it started has stopped (always so on macOS, which has no process scopes), is not one
+ * whose daemon stopped answering, and saying so sends the person after the wrong problem.
+ */
+export function unknownOutcomeText(run: Run): string {
+  const why = run.outcome_unknown?.reason ?? "";
+  if (/lease|restarted|renewing/.test(why)) {
+    return "Outcome unknown: the daemon stopped answering before this run finished, so its process may still be running. Restart the daemon and it reports what happened on its own.";
+  }
+  return "This run ended, but Control Rod cannot prove every process it started has stopped (on macOS it never can). Make sure nothing from it is still running, then run it again.";
+}
+
 function Reconcile({ packageId, run, passkeys }: { packageId: string; run: Run; passkeys: Passkeys }) {
   const qc = useQueryClient();
+  const scramLock = usePackageLock(packageId);
   const [reason, setReason] = useState("");
+  // Settling it is a press wherever the project's signing settings let a card be sent back with a press.
+  const actions = useQuery({ queryKey: ["actions", packageId], queryFn: () => api.packageActions(packageId), enabled: outcomeUnknown(run) });
+  const byPress = actions.data?.find((a) => a.command === "return")?.step_mode === "click";
+  const done = () => {
+    void qc.invalidateQueries({ queryKey: ["package", packageId] });
+    void qc.invalidateQueries({ queryKey: ["run", packageId, run.id] });
+    void qc.invalidateQueries({ queryKey: ["active-runs"] });
+  };
   const go = useMutation({
     mutationFn: () => signReconcile({ packageId, runId: run.id, reason }, passkeys),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["package", packageId] }),
+    onSuccess: done,
+  });
+  // One press: confirm it stopped, then queue it again.
+  const press = useMutation({
+    mutationFn: async () => {
+      await api.reconcileRun(packageId, run.id, { reason: PRESSED_RECONCILE_REASON });
+      if (run.requeued_as === undefined && ["intake", "author", "pre-check"].includes(run.role)) await api.requeueRun(packageId, run.id);
+    },
+    onSettled: done,
   });
   if (!outcomeUnknown(run)) return null;
+  if (byPress) {
+    return (
+      <div className="run-hold">
+        <p className="small">{unknownOutcomeText(run)}</p>
+        <button type="button" className="btn small" disabled={press.isPending || scramLock.locked} title={scramLock.why} onClick={() => press.mutate()}>
+          It has stopped. Run it again
+        </button>
+        {press.isError && (
+          <p className="error" role="alert">
+            {explain(press.error, "The run was not settled.")}
+          </p>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="run-hold">
       <p className="small">
-        Outcome unknown: the daemon stopped answering before this run finished, so its process may still be running. Restart the daemon and it
-        reports what happened on its own. If the daemon will never come back, say why and sign.
+        {unknownOutcomeText(run)} If it will never report, say why and sign.
       </p>
       <label className="small" htmlFor={`reconcile-${run.id}`}>
         Why will this run never report?
       </label>
-      <textarea id={`reconcile-${run.id}`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} />
-      <button type="button" className="btn small" disabled={reason.trim().length === 0 || go.isPending} onClick={() => go.mutate()}>
+      <textarea id={`reconcile-${run.id}`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="Optional" />
+      <button type="button" className="btn small" disabled={go.isPending || scramLock.locked} title={scramLock.why} onClick={() => go.mutate()}>
         Sign with passkey and reconcile
       </button>
       {go.isError && (
@@ -119,8 +184,8 @@ function IndependenceOverride({ packageId, run, passkeys }: { packageId: string;
       <label className="small" htmlFor={`why-${run.id}`}>
         Why may this pre-check run on the author&apos;s runtime?
       </label>
-      <textarea id={`why-${run.id}`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} />
-      <button type="button" className="btn small" disabled={reason.trim().length === 0 || go.isPending} onClick={() => go.mutate()}>
+      <textarea id={`why-${run.id}`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} placeholder="Optional" />
+      <button type="button" className="btn small" disabled={go.isPending} onClick={() => go.mutate()}>
         Sign with passkey and proceed
       </button>
       {go.isError && (
@@ -147,6 +212,7 @@ export function RunActions({ packageId, run, showStop = true }: { packageId: str
   };
   const requeue = useMutation({ mutationFn: () => api.requeueRun(packageId, run.id), onSuccess: done });
   const stop = useMutation({ mutationFn: () => api.stopRun(packageId, run.id), onSuccess: done });
+  const scramLock = usePackageLock(packageId);
   if (!canRequeue(run) && !offeredStop) return null;
   const failed = requeue.error ?? stop.error;
   return (
@@ -157,7 +223,7 @@ export function RunActions({ packageId, run, showStop = true }: { packageId: str
         </button>
       )}
       {canRequeue(run) && (
-        <button type="button" className="btn small" disabled={requeue.isPending} onClick={() => requeue.mutate()}>
+        <button type="button" className="btn small" disabled={requeue.isPending || scramLock.locked} title={scramLock.why} onClick={() => requeue.mutate()}>
           Requeue this run
         </button>
       )}
@@ -169,6 +235,27 @@ export function RunActions({ packageId, run, showStop = true }: { packageId: str
     </div>
   );
 }
+
+/** A run's error: the plain sentence first, the runner's own text one click away. */
+function RunError({ raw }: { raw: string }) {
+  const plain = plainError(raw);
+  if (!plain || plain.what === raw.trim()) return <p className="error">{raw}</p>;
+  return (
+    <div className="run-error">
+      <p className="error">
+        {plain.what}
+        {plain.fix && <> {plain.fix}</>}
+      </p>
+      <details className="small">
+        <summary>Technical details</summary>
+        <pre className="log">{raw}</pre>
+      </details>
+    </div>
+  );
+}
+
+/** One line of the small log preview: a very long line shows its first characters, and the full log has the rest. */
+export const preview = (line: string) => (line.length > SHOW_CHARS ? `${headOf(line)}… [${(line.length - SHOW_CHARS).toLocaleString("en-US")} more characters; open the full log]` : line);
 
 export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly = false, focused = false }: { packageId: string; run: Run; passkeys?: Passkeys; readOnly?: boolean; focused?: boolean }) {
   const live = run.status === "running" || run.status === "queued";
@@ -187,6 +274,14 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
   const lines = frozen ?? latest;
   const waiting = frozen === null ? 0 : Math.max(0, latest.length - frozen.length);
   const routing = modelRouting(run.trace, run.finished_at !== undefined);
+  const [full, setFull] = useState(false);
+  const openScreen = usePanelScreen();
+  const logTitle = runLogTitle(run);
+  function openFull() {
+    // In a card's side panel the log opens over the card at the panel's full size; on a page, as a modal.
+    if (openScreen) openScreen(runLogScreen(packageId, run));
+    else setFull(true);
+  }
   return (
     // A run that needs the person (requeue it, or reconcile it first) is shown open, so its buttons are seen.
     <details
@@ -218,11 +313,7 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
         ) : routing.kind !== "none" ? (
           <p className="muted small">{routing.text}</p>
         ) : null}
-        {run.error !== undefined && (
-          <p className="error" role="alert">
-            {run.error}
-          </p>
-        )}
+        {run.error !== undefined && <RunError raw={run.error} />}
         {run.requeued_as !== undefined && <p className="muted small">Requeued as {run.requeued_as}</p>}
         {run.reconciliation !== undefined && <p className="muted small">Reconciled ({run.reconciliation.disposition}): {run.reconciliation.evidence}</p>}
         {!readOnly && <Reconcile packageId={packageId} run={run} passkeys={passkeys} />}
@@ -238,8 +329,12 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
           </div>
         )}
         {!readOnly && <RunActions packageId={packageId} run={run} showStop={!focused} />}
-        {(live || frozen !== null) && (
-          <div className="log-bar">
+        <div className="log-bar">
+          <button type="button" className="btn small" onClick={openFull}>
+            Open full log
+          </button>
+          {(live || frozen !== null) && (
+            <>
             <button type="button" className="btn ghost small" onClick={() => {
               // Resuming fetches again, so lines that landed after the last poll (a run that just
               // ended stops polling) are not missed.
@@ -253,12 +348,53 @@ export function RunCard({ packageId, run, passkeys = browserPasskeys, readOnly =
                 {waiting === 0 ? "Paused: nothing new since you paused." : `Paused: ${waiting} new ${waiting === 1 ? "line" : "lines"} since you paused.`}
               </span>
             )}
-          </div>
+            </>
+          )}
+        </div>
+        {full && (
+          <LogViewer
+            title={logTitle}
+            summary={run.error !== undefined ? <RunError raw={run.error} /> : <p>{runStatusText(run)}</p>}
+            lines={latest}
+            live={live}
+            onClose={() => setFull(false)}
+          />
         )}
         <pre className="log" aria-label={`${ROLE_LABEL[run.role]} log`}>
-          {lines.length === 0 ? "No log lines yet." : lines.slice(-400).join("\n")}
+          {lines.length === 0 ? "No log lines yet." : lines.slice(-400).map(preview).join("\n")}
         </pre>
       </div>
     </details>
   );
+}
+
+export const runLogTitle = (run: Run) => `${ROLE_LABEL[run.role]} log, round ${run.round}`;
+
+/** A run's full log at the side panel's full size, over its card. */
+export function runLogScreen(packageId: string, run: Run): PanelScreen {
+  const title = runLogTitle(run);
+  return { key: `log:${run.id}`, title, body: <LiveLog packageId={packageId} run={run} title={title} /> };
+}
+
+/**
+ * The full log in the side panel. It reads the same query as the run's card, so it keeps updating
+ * while the run is live, and it stays live after the card's own section is folded.
+ */
+function LiveLog({ packageId, run: opened, title }: { packageId: string; run: Run; title: string }) {
+  // The run as the card's own read has it now, so the status line follows it after it finishes.
+  const view = useQuery({ queryKey: ["package", packageId], queryFn: () => api.packageView(packageId) });
+  const run = view.data?.runs?.find((r) => r.id === opened.id) ?? opened;
+  // Listed under Recent runs, as opening it on the case page does.
+  const session = useQuery({ queryKey: ["session"], queryFn: api.session });
+  const viewer = sessionIdentity(session.data);
+  useEffect(() => {
+    rememberRun(viewer, packageId, opened.id);
+  }, [viewer, packageId, opened.id]);
+  const live = run.status === "running" || run.status === "queued";
+  const log = useQuery({
+    queryKey: ["runlog", packageId, run.id],
+    queryFn: () => api.runLog(packageId, run.id),
+    refetchInterval: () => (live && isVisible() ? 2000 : false),
+  });
+  return <LogBody title={title} summary={run.error !== undefined ? <RunError raw={run.error} /> : <p>{runStatusText(run)}</p>} lines={log.data?.lines ?? []} live={live} packageId={packageId} />;
 }

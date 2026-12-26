@@ -26,7 +26,7 @@ import build_theme_art as art  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / 'apps/web'
 LAYOUT = WEB / 'src/features/office/themes/layout.json'
-CATALOG = WEB / 'src/features/floor/themes/catalog.ts'
+CATALOG = ROOT / 'tools/theme_catalog.json'
 CREATOR = 'Original procedural vector illustration (Codex, Claude Code)'
 NOTICE = ('Original Control-Rod vector artwork, authored in tools/build_office_worlds.py and tools/build_theme_art.py.\n'
           'Licensed under Apache-2.0. No franchise characters, reference images, fonts or audio are included.\n'
@@ -180,8 +180,7 @@ def body_svg(world, v, palette):
 
 
 def catalog():
-    text = CATALOG.read_text()
-    return json.loads(text.split(' = ', 1)[1].rsplit(';', 1)[0])
+    return json.loads(CATALOG.read_text())
 
 
 def render():
@@ -238,7 +237,8 @@ def main(argv):
     out, ids = render()
     owned = [ROOT / f'apps/web/public/office-themes/{pid}' for pid in ids] + [ROOT / 'apps/web/src/features/office/themes/worlds']
     stale = [p for p, text in out.items() if not (ROOT / p).exists() or (ROOT / p).read_text() != text]
-    extra = [str(f.relative_to(ROOT)) for d in owned if d.exists() for f in d.iterdir() if str(f.relative_to(ROOT)) not in out]
+    # as_posix: the keys of `out` use forward slashes on every OS, Windows included.
+    extra = [f.relative_to(ROOT).as_posix() for d in owned if d.exists() for f in d.iterdir() if f.relative_to(ROOT).as_posix() not in out]
     if '--check' in argv:
         for p in stale:
             print(f'stale: {p}')

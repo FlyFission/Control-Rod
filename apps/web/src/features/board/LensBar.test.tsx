@@ -76,6 +76,16 @@ describe("LensBar", () => {
     makeCard("WP-3", "calculation"),
   ];
 
+  it("explains why Code and Documents add up to more than All when a card is both", () => {
+    const both = makeCard("WP-4", "patch");
+    both.kinds = ["code", "doc"];
+    render(<LensBar lens={DEFAULT_LENS} cards={[...cards, both]} views={[]} onChange={vi.fn()} onSaveView={vi.fn()} onDeleteView={vi.fn()} />);
+    expect(screen.getByRole("button", { name: /^All\s*4$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Code\s*2$/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Documents\s*3$/ })).toBeTruthy();
+    expect(screen.getByText("1 card is both code and documents, so it counts in each.")).toBeTruthy();
+  });
+
   it("renders kind counts, toggles, selects, density, and saved view controls", async () => {
     const onChange = vi.fn();
     const onSaveView = vi.fn();

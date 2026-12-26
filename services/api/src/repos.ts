@@ -1,4 +1,20 @@
 import { execFile } from "node:child_process";
+import { namedFolderHolding } from "./repo-folders.js";
+import { historyRepo, isPlainFolder, snapshotFolder, withFolderLock } from "./folder-history.js";
+import { HOST_GIT_ARGS, getOriginRemoteUrl, gh, git, gitWithBytes, hostGitEnv, pairsToGitConfigEnv } from "./repo-git.js";
+import {
+  SAFE_OWNER_REPO,
+  assertValidBranch,
+  canonicalPathOrResolve,
+  defaultWorkspaceRoot,
+  expandHomePath,
+  isContainedIn,
+  isSafeRepoIdentifier,
+  isWithinOrEqual,
+  parseGithubOwnerRepoFromUrl,
+  resolveSafeWorkspaceRoot,
+  resolveWithoutSymlinks,
+} from "./repo-paths.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
@@ -11,12 +27,11 @@ import {
   readFileSync,
   readlinkSync,
   readSync,
-  realpathSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { freezeWorkspace } from "./outfall.js";
@@ -24,6 +39,10 @@ import { Refusal } from "./refusal.js";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * How a local workspace is prepared. Only "worktree" can be bound to a card's run (bindCheckout); the
+ * other two still prepare a folder but are not offered in the app until they can be bound (API-1).
+ */
 export type MaterializeStrategy = "worktree" | "fresh-clone" | "branch";
 export type WorkspaceMode = "software" | "capital-projects";
 
@@ -45,65 +64,10 @@ export interface GithubRepoInfo {
   updated_at: string;
 }
 
-const SAFE_OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-const SAFE_LOCAL_NAME = /^[A-Za-z0-9._-]+$/;
-const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 
-const SAFE_GIT_ENV_VARS = new Set([
-  "GIT_CONFIG_GLOBAL",
-  "GIT_CONFIG_SYSTEM",
-  "GIT_CONFIG_NOSYSTEM",
-  "GIT_SSH_VARIANT",
-  "GIT_TERMINAL_PROMPT",
-  "GIT_SSL_CAINFO",
-  "GIT_SSL_CAPATH",
-  "GIT_ALLOW_PROTOCOL",
-  "GIT_HTTP_USER_AGENT",
-  "GIT_CEILING_DIRECTORIES",
-  "GIT_TEST_ASSUME_DIFFERENT_OWNER",
-]);
-
-const HOST_GIT_CONFIG_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  ["core.hooksPath", "/dev/null"],
-  ["core.fsmonitor", "false"],
-  ["core.sshCommand", "ssh -o BatchMode=yes"],
-  ["core.askPass", ""],
-  ["credential.helper", ""],
-  ["core.pager", "cat"],
-  ["protocol.ext.allow", "never"],
-  ["protocol.file.allow", "user"],
-  ["submodule.recurse", "false"],
-  ["fetch.recurseSubmodules", "false"],
-  ["merge.verifySignatures", "false"],
-  ["commit.gpgsign", "false"],
-  ["tag.gpgsign", "false"],
-  ["remote.origin.uploadpack", "git-upload-pack"],
-  ["remote.origin.receivepack", "git-receive-pack"],
-  ["remote.origin.proxy", ""],
-];
-
-/**
- * Hardcoded git `-c` overrides passed to host `git` invocations so untrusted repository configs
- * cannot enable hooks, fsmonitor daemons, external protocols, submodules, or commit signing.
- */
-export const HOST_GIT_ARGS: readonly string[] = HOST_GIT_CONFIG_PAIRS.flatMap(([k, v]) => ["-c", `${k}=${v}`]);
-
-const GH_NETWORK_ALLOWLIST_PAIRS: ReadonlyArray<readonly [string, string]> = [
-  ["protocol.allow", "never"],
-  ["protocol.http.allow", "always"],
-  ["protocol.https.allow", "always"],
-  ["protocol.ssh.allow", "always"],
-  ["protocol.git.allow", "always"],
-];
-
-/** Validates a GitHub `owner/name` or local repository folder identifier. */
-export function isSafeRepoIdentifier(repo: string): boolean {
-  if (!repo) return false;
-  if (!SAFE_OWNER_REPO.test(repo) && !SAFE_LOCAL_NAME.test(repo)) return false;
-  const segments = repo.split("/");
-  return segments.every(
-    (seg) => seg.length > 0 && seg !== "." && seg !== ".." && !seg.startsWith(".") && !seg.startsWith("-"),
-  );
+/** The local folder name a repository lives in: the name part of a GitHub `owner/name` (without `.git`), or the folder name itself. */
+export function localRepoName(repo: string): string {
+  return SAFE_OWNER_REPO.test(repo) ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
 }
 
 /** Checks path existence with lstat so dangling symlinks still report as existing. */
@@ -116,91 +80,6 @@ export function pathExistsAny(p: string): boolean {
   }
 }
 
-function canonicalPathOrResolve(p: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
-  }
-}
-
-function isWithinOrEqual(base: string, target: string): string | null {
-  const rel = relative(base, target);
-  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
-    return rel;
-  }
-  return null;
-}
-
-/**
- * Resolves `targetPath` without traversing symlinks. When `ceilingBase` is provided, `ceilingBase`
- * is canonicalized first and only segments below it are checked for symlinks so symlinked system
- * ancestors above `$HOME` or the workspace root (e.g. `/var -> /private/var`) do not cause false refusals.
- */
-export function resolveWithoutSymlinks(targetPath: string, ceilingBase?: string): string {
-  const rawTarget = resolve(targetPath);
-  let startDir: string;
-  let relToWalk: string;
-  let canonicalTarget: string;
-
-  if (ceilingBase !== undefined) {
-    const rawCeiling = resolve(ceilingBase);
-    startDir = canonicalPathOrResolve(rawCeiling);
-    const canonicalRel = isWithinOrEqual(startDir, rawTarget);
-    if (canonicalRel !== null) {
-      relToWalk = canonicalRel;
-      canonicalTarget = rawTarget;
-    } else {
-      const lexicalRel = isWithinOrEqual(rawCeiling, rawTarget);
-      if (lexicalRel === null) {
-        throw new Refusal(400, "invalid-workspace-root", `Path must stay inside ${startDir}`);
-      }
-      relToWalk = lexicalRel;
-      canonicalTarget = lexicalRel ? join(startDir, lexicalRel) : startDir;
-    }
-  } else {
-    startDir = parse(rawTarget).root;
-    relToWalk = rawTarget.slice(startDir.length);
-    canonicalTarget = rawTarget;
-  }
-
-  const parts = relToWalk ? relToWalk.split(sep).filter(Boolean) : [];
-  let cur = startDir;
-
-  for (const part of parts) {
-    cur = join(cur, part);
-    let st;
-    try {
-      st = lstatSync(cur);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") {
-        break;
-      }
-      throw err;
-    }
-    if (st.isSymbolicLink()) {
-      throw new Refusal(400, "invalid-workspace-root", `Workspace path must not traverse symbolic links: ${cur}`);
-    }
-  }
-
-  return existsSync(canonicalTarget) ? realpathSync(canonicalTarget) : canonicalTarget;
-}
-
-/** Returns true iff `targetPath` is strictly inside `parentDir` without traversing symlinks. */
-export function isContainedIn(parentDir: string, targetPath: string): boolean {
-  const parent = canonicalPathOrResolve(parentDir);
-  const rawParent = resolve(parentDir);
-  const rawTarget = resolve(targetPath);
-  const inCanonical = isWithinOrEqual(parent, rawTarget);
-  const inLexical = isWithinOrEqual(rawParent, rawTarget);
-  if (!inCanonical && !inLexical) {
-    return false;
-  }
-  const target = resolveWithoutSymlinks(targetPath, parentDir);
-  const rel = relative(parent, target);
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-}
 
 function assertContainedIn(
   root: string,
@@ -224,18 +103,6 @@ function ensureDirectorySafe(dir: string, label = "Directory"): void {
   }
 }
 
-/**
- * Default workspace root (`CONTROLROD_WORKSPACE_ROOT` or `~/projects`), resolving `$HOME`
- * canonically when it exists so symlinked ancestors above `$HOME` do not break containment checks.
- */
-export function defaultWorkspaceRoot(): string {
-  const home = canonicalPathOrResolve(homedir());
-  const envRoot = process.env.CONTROLROD_WORKSPACE_ROOT?.trim();
-  if (!envRoot) {
-    return join(home, "projects");
-  }
-  return resolve(envRoot.replace(/^~(?=\/|$)/, home));
-}
 
 function asBodyRecord(rawBody: unknown): Record<string, unknown> {
   if (rawBody !== null && typeof rawBody === "object" && !Array.isArray(rawBody)) {
@@ -244,140 +111,6 @@ function asBodyRecord(rawBody: unknown): Record<string, unknown> {
   return {};
 }
 
-function expandHomePath(rawPath: string, home: string): string | null {
-  const trimmed = rawPath.trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith("~")) {
-    if (trimmed !== "~" && !trimmed.startsWith("~/")) return null;
-    return trimmed.replace(/^~(?=\/|$)/, home);
-  }
-  return trimmed;
-}
-
-/**
- * Ensures user-supplied `workspace_root` (and `CONTROLROD_WORKSPACE_ROOT`, which must point to a
- * non-dot folder inside `$HOME`) stays strictly within a non-dot directory under `$HOME`.
- */
-export function resolveSafeWorkspaceRoot(requested?: unknown): string {
-  if (requested !== undefined && typeof requested !== "string") {
-    throw new Refusal(400, "invalid-workspace-root", "Workspace root must be a string.");
-  }
-  const rawHome = homedir();
-  const home = canonicalPathOrResolve(rawHome);
-  const raw = requested?.trim();
-  let expanded: string;
-  if (raw) {
-    const homeExpanded = expandHomePath(raw, home);
-    if (!homeExpanded) {
-      throw new Refusal(400, "invalid-workspace-root", "Workspace root must stay inside your home directory.");
-    }
-    expanded = homeExpanded;
-  } else {
-    expanded = defaultWorkspaceRoot();
-  }
-  const candidate = resolveWithoutSymlinks(expanded, rawHome);
-  const rel = relative(home, candidate);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Refusal(400, "invalid-workspace-root", `Workspace root must stay inside a folder under ${home}`);
-  }
-  const firstSegment = rel.split(sep)[0];
-  if (!firstSegment || firstSegment.startsWith(".")) {
-    throw new Refusal(
-      400,
-      "invalid-workspace-root",
-      "Workspace root cannot point to a hidden dot-folder under home.",
-    );
-  }
-  return candidate;
-}
-
-function normalizeGithubOwnerRepoPath(rawPath: string): string | null {
-  const parts = rawPath.split("/");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return null;
-  const owner = parts[0];
-  const name = parts[1].replace(/\.git$/i, "");
-  if (!owner || !name) return null;
-  const normalized = `${owner}/${name}`;
-  return isSafeRepoIdentifier(normalized) ? normalized.toLowerCase() : null;
-}
-
-/** Parses a strict GitHub HTTPS/SSH/SCP remote URL into lowercase `owner/name`, or `null`. */
-export function parseGithubOwnerRepoFromUrl(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-
-  const scpMatch = /^git@(github\.com|ssh\.github\.com):(.+)$/i.exec(trimmed);
-  if (scpMatch) {
-    const rawPath = scpMatch[2]!;
-    if (rawPath.startsWith("/")) return null;
-    return normalizeGithubOwnerRepoPath(rawPath.replace(/\/+$/, ""));
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "ssh:") return null;
-  const host = parsed.hostname.toLowerCase();
-  if (host !== "github.com" && host !== "ssh.github.com") return null;
-  if (parsed.search || parsed.hash) return null;
-
-  return normalizeGithubOwnerRepoPath(parsed.pathname.replace(/^\/+|\/+$/g, ""));
-}
-
-/**
- * Builds a sanitized environment for host `git` / `gh` calls by stripping unsafe `GIT_*`
- * overrides (e.g. `GIT_DIR`, `GIT_INDEX_FILE`), disabling interactive prompts, and setting
- * `GIT_CEILING_DIRECTORIES` so git never walks up into `$HOME` or `workspaceRoot`.
- */
-export function hostGitEnv(
-  ceilingDirOrExtra?: string | Record<string, string>,
-  extraEnv?: Record<string, string>,
-): NodeJS.ProcessEnv {
-  const ceilingDir = typeof ceilingDirOrExtra === "string" ? ceilingDirOrExtra : undefined;
-  const mergedExtra =
-    typeof ceilingDirOrExtra === "object" && ceilingDirOrExtra !== null ? ceilingDirOrExtra : extraEnv;
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (key.startsWith("GIT_") && !SAFE_GIT_ENV_VARS.has(key)) continue;
-    env[key] = value;
-  }
-  delete env.SSH_ASKPASS;
-  env.SSH_ASKPASS_REQUIRE = "never";
-  env.GIT_TERMINAL_PROMPT = "0";
-  env.GIT_CEILING_DIRECTORIES = ceilingDir ?? defaultWorkspaceRoot();
-  if (mergedExtra) {
-    for (const [k, v] of Object.entries(mergedExtra)) {
-      env[k] = v;
-    }
-  }
-  return env;
-}
-
-function pairsToGitConfigEnv(pairs: ReadonlyArray<readonly [string, string]>): Record<string, string> {
-  const env: Record<string, string> = {
-    GIT_CONFIG_COUNT: String(pairs.length),
-  };
-  pairs.forEach(([key, value], index) => {
-    env[`GIT_CONFIG_KEY_${index}`] = key;
-    env[`GIT_CONFIG_VALUE_${index}`] = value;
-  });
-  return env;
-}
-
-/**
- * Injects transient `GIT_CONFIG_COUNT`/`KEY_i`/`VALUE_i` environment pairs so subprocesses like
- * `gh repo clone` inherit hardened git config without mutating the cloned repository's `.git/config`.
- */
-export function gitConfigEnv(
-  pairs: ReadonlyArray<readonly [string, string]>,
-  baseEnv: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  return { ...baseEnv, ...pairsToGitConfigEnv(pairs) };
-}
 
 const CRLF_DISABLE_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ["core.autocrlf", "false"],
@@ -392,7 +125,7 @@ const CRLF_DISABLE_PAIRS: ReadonlyArray<readonly [string, string]> = [
  * are scoped cleanly: status checks use `"none"`, checkouts use `"safecrlf-only"`, and
  * raw-byte checkpoints use `"all"`.
  */
-async function filterDisableEnv(
+export async function filterDisableEnv(
   repoDir: string,
   workspaceRoot?: string,
   crlfMode: "none" | "safecrlf-only" | "all" = "none",
@@ -437,82 +170,10 @@ async function filterDisableEnv(
   return pairsToGitConfigEnv(pairs);
 }
 
-function assertValidBranch(branch: string, label = "branch"): string {
-  const b = branch.trim();
-  if (!SAFE_BRANCH.test(b) || b.includes("..") || b.endsWith("/") || b.endsWith(".lock")) {
-    throw new Refusal(400, "invalid-branch", `Invalid ${label} name: ${branch}`);
-  }
-  return b;
-}
-
 function safeSlug(branch: string): string {
   return branch.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "work";
 }
 
-interface GitOptions {
-  cwd?: string | undefined;
-  timeout?: number | undefined;
-  workspaceRoot?: string | undefined;
-  extraEnv?: Record<string, string> | undefined;
-}
-
-async function git(args: string[], options: GitOptions = {}): Promise<string> {
-  const { cwd, timeout = 25_000, workspaceRoot, extraEnv } = options;
-  const ceilingDir = workspaceRoot ?? defaultWorkspaceRoot();
-  const { stdout } = await execFileAsync("git", [...HOST_GIT_ARGS, ...args], {
-    ...(cwd ? { cwd } : {}),
-    timeout,
-    env: hostGitEnv(ceilingDir, extraEnv),
-  });
-  return stdout.trim();
-}
-
-async function gitWithBytes(args: string[], options: GitOptions & { input?: Buffer } = {}): Promise<Buffer> {
-  const { cwd, timeout = 25_000, workspaceRoot, extraEnv, input } = options;
-  const ceilingDir = workspaceRoot ?? defaultWorkspaceRoot();
-  return new Promise<Buffer>((resolvePromise, rejectPromise) => {
-    const child = execFile(
-      "git",
-      [...HOST_GIT_ARGS, ...args],
-      {
-        ...(cwd ? { cwd } : {}),
-        timeout,
-        encoding: "buffer",
-        maxBuffer: 32 * 1024 * 1024,
-        env: hostGitEnv(ceilingDir, extraEnv),
-      },
-      (err, stdout) => {
-        if (err) rejectPromise(err);
-        else resolvePromise(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
-      },
-    );
-    if (input !== undefined) {
-      child.stdin?.end(input);
-    } else {
-      child.stdin?.end();
-    }
-  });
-}
-
-interface GhOptions {
-  timeout?: number | undefined;
-  extraConfigPairs?: ReadonlyArray<readonly [string, string]> | undefined;
-  ceilingDir?: string | undefined;
-}
-
-async function gh(args: string[], options: GhOptions = {}): Promise<string> {
-  const { timeout = 10_000, extraConfigPairs = [], ceilingDir } = options;
-  const env = gitConfigEnv(
-    [...HOST_GIT_CONFIG_PAIRS, ...GH_NETWORK_ALLOWLIST_PAIRS, ...extraConfigPairs],
-    hostGitEnv(ceilingDir),
-  );
-  const { stdout } = await execFileAsync("gh", args, { timeout, env });
-  return stdout.trim();
-}
-
-async function getOriginRemoteUrl(cwd: string, workspaceRoot: string): Promise<string> {
-  return git(["remote", "get-url", "origin"], { cwd, workspaceRoot }).catch(() => "");
-}
 
 function assertDirectoryOrMissing(dir: string, label = "Directory"): void {
   if (pathExistsAny(dir) && !lstatSync(dir).isDirectory()) {
@@ -589,8 +250,7 @@ async function assertSafeGitConfigFile(configPath: string, workspaceRoot: string
       { timeout: 10_000, env: hostGitEnv(workspaceRoot) },
     ));
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Refusal(400, "invalid-workspace-root", `Unreadable repository git config ${configPath}: ${detail}`);
+    throw new Refusal(400, "invalid-workspace-root", `Unreadable repository git config ${configPath}: ${gitProblem(err)}`);
   }
 
   for (const entry of stdout.split("\0")) {
@@ -687,8 +347,7 @@ async function assertSafeWorkingTree(repoDir: string, workspaceRoot: string): Pr
       workspaceRoot,
     });
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Refusal(400, "invalid-workspace-root", `Invalid git working tree at ${repoDir}: ${detail}`);
+    throw new Refusal(400, "invalid-workspace-root", `Invalid git working tree at ${repoDir}: ${gitProblem(err)}`);
   }
 
   const lines = out.split(/\r?\n/);
@@ -720,9 +379,9 @@ async function validateExistingRepoDir(baseCloneDir: string, workspaceRoot: stri
   await assertSafeWorkingTree(baseCloneDir, workspaceRoot);
 }
 
-const LFS_POINTER_RE = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:([0-9a-f]{64})\r?\nsize (\d+)\r?\n?$/;
+export const LFS_POINTER_RE = /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\noid sha256:([0-9a-f]{64})\r?\nsize (\d+)\r?\n?$/;
 
-function hashFileSha256(filePath: string): string {
+export function hashFileSha256(filePath: string): string {
   const hash = createHash("sha256");
   const fd = openSync(filePath, "r");
   const chunk = Buffer.allocUnsafe(64 * 1024);
@@ -885,7 +544,7 @@ async function scanLocalRepos(root: string): Promise<LocalRepoInfo[]> {
   return repos.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function listGithubRepos(ceilingDir?: string): Promise<{ repos: GithubRepoInfo[]; error: string | null }> {
+export async function listGithubRepos(ceilingDir?: string): Promise<{ repos: GithubRepoInfo[]; error: string | null }> {
   try {
     const raw = await gh(
       [
@@ -916,9 +575,31 @@ async function listGithubRepos(ceilingDir?: string): Promise<{ repos: GithubRepo
       error: null,
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Could not query GitHub CLI";
-    return { repos: [], error: msg };
+    return { repos: [], error: githubListError(err) };
   }
+}
+
+/**
+ * Why `gh repo list` failed, in plain words with the fix. The common cases (gh missing, not signed
+ * in, no network) get a sentence of their own; anything else keeps gh's first line, after a plain lead.
+ */
+export function githubListError(err: unknown): string {
+  const e = (err ?? {}) as { code?: unknown; killed?: unknown; signal?: unknown; stderr?: unknown; message?: unknown };
+  const text = `${typeof e.stderr === "string" ? e.stderr : ""}\n${typeof e.message === "string" ? e.message : ""}`;
+  if (e.code === "ENOENT") {
+    return "GitHub repositories can't be listed because the GitHub CLI (gh) isn't installed. Install it from https://cli.github.com, then run gh auth login.";
+  }
+  if (/gh auth login|not logged in|authentication required|HTTP 401|bad credentials|no oauth token/i.test(text)) {
+    return "GitHub repositories can't be listed because the GitHub CLI isn't signed in. Run gh auth login in a terminal, then open this again.";
+  }
+  if (e.killed === true || e.signal === "SIGTERM" || /could not resolve|dial tcp|connection refused|network is unreachable|i\/o timeout|timed out|ENOTFOUND|EAI_AGAIN|ECONNRESET|error connecting to/i.test(text)) {
+    return "GitHub couldn't be reached to list your repositories. Check your internet connection, then open this again.";
+  }
+  const said = (typeof e.stderr === "string" && e.stderr.trim() ? e.stderr : typeof e.message === "string" ? e.message.replace(/^Command failed:[^\n]*\n?/, "") : "")
+    .trim()
+    .split("\n")[0]
+    ?.slice(0, 200);
+  return said ? `GitHub repositories can't be listed. The GitHub CLI said: ${said}` : "GitHub repositories can't be listed right now.";
 }
 
 function resolveSafeRemovalTarget(
@@ -945,7 +626,7 @@ export function isDangerousWorktreeRemovalPath(
   const expandedRoot = expandHomePath(workspaceRoot, home);
   if (!expandedRoot) return true;
   try {
-    const resolvedRoot = resolveWithoutSymlinks(expandedRoot, homedir());
+    const resolvedRoot = resolveWithoutSymlinks(expandedRoot, namedFolderHolding(expandedRoot)?.real ?? homedir());
     const resolvedWt = resolveSafeRemovalTarget(worktreePath, home, resolvedRoot);
     const resolvedRepo = resolveSafeRemovalTarget(repoPath, home, resolvedRoot);
     if (!resolvedWt || !resolvedRepo) return true;
@@ -1015,11 +696,16 @@ async function hasInitializedSubmodule(
   return false;
 }
 
+/** A checkout a queued or running run is bound to: the run's id and the checkout's path. */
+export type HeldCheckout = { run: string; path: string };
+
 export async function removeWorktreeSafely(opts: {
   worktreePath: string;
   repoPath: string;
   workspaceRoot?: string;
   force?: boolean;
+  /** The checkouts runs hold now; a worktree that is one of them, or holds one, is not removed. */
+  held?: () => Promise<HeldCheckout[]>;
 }): Promise<{ removed: string }> {
   const workspaceRoot = resolveSafeWorkspaceRoot(opts.workspaceRoot);
   if (isDangerousWorktreeRemovalPath(opts.worktreePath, opts.repoPath, workspaceRoot)) {
@@ -1033,6 +719,19 @@ export async function removeWorktreeSafely(opts: {
   const resolvedWt = resolveSafeRemovalTarget(opts.worktreePath, home, workspaceRoot)!;
   const resolvedRepo = resolveSafeRemovalTarget(opts.repoPath, home, workspaceRoot)!;
   const force = opts.force === true;
+  // A run's agent works in its checkout: removing it mid-run loses the work and fails the run
+  // without a clear reason, so the worktree waits until no queued or running run holds it.
+  if (opts.held) {
+    const target = canonicalPathOrResolve(resolvedWt);
+    const holder = (await opts.held()).find((h) => isWithinOrEqual(target, canonicalPathOrResolve(h.path)) !== null);
+    if (holder) {
+      throw new Refusal(
+        409,
+        "worktree-in-use",
+        `Run ${holder.run} is working in this worktree, so it was not removed. Wait for the run to finish, or stop it, then remove the worktree.`,
+      );
+    }
+  }
 
   if (!pathExistsAny(resolvedRepo)) {
     throw new Refusal(404, "repo-not-found", `Repository not found at ${resolvedRepo}`);
@@ -1056,6 +755,15 @@ export async function removeWorktreeSafely(opts: {
     }
     filterEnv = await filterDisableEnv(resolvedWt, workspaceRoot);
     if (!force) {
+      // Git refuses to remove a worktree with a submodule checked out in it, changed or not. Refuse
+      // first, without git opening the submodule, whose settings are its own.
+      if (await hasInitializedSubmodule(resolvedWt, workspaceRoot, filterEnv)) {
+        throw new Refusal(
+          409,
+          "worktree-dirty",
+          "Worktree has a submodule checked out in it. Save what you need from it, or pass force=true.",
+        );
+      }
       const { dirty, hasHydratedLfsClean } = await inspectRepoDirtiness(resolvedWt, workspaceRoot, filterEnv);
       if (dirty) {
         throw new Refusal(
@@ -1064,7 +772,7 @@ export async function removeWorktreeSafely(opts: {
           "Worktree has uncommitted changes. Commit, checkpoint, or pass force=true.",
         );
       }
-      if (hasHydratedLfsClean && !(await hasInitializedSubmodule(resolvedWt, workspaceRoot, filterEnv))) {
+      if (hasHydratedLfsClean) {
         // Hydrated LFS files match their indexed pointer bytes; single --force still preserves worktree locks.
         passSingleForce = true;
       }
@@ -1088,7 +796,7 @@ export async function removeWorktreeSafely(opts: {
  * Checkpoints on Git LFS repositories neutralize clean/smudge/process filters and
  * record raw working-tree or pointer bytes without invoking external filter drivers.
  */
-function splitNullRecords(buf: Buffer): Buffer[] {
+export function splitNullRecords(buf: Buffer): Buffer[] {
   const parts: Buffer[] = [];
   let start = 0;
   for (let i = 0; i < buf.length; i += 1) {
@@ -1412,6 +1120,74 @@ export function scaffoldCapitalProjectDirs(targetDir: string): string[] {
   return created;
 }
 
+/** Validate explicit capture input, never text headers, before recording checkout authority. */
+export async function bindCheckout(selection: unknown) {
+  const body = asBodyRecord(selection);
+  if (typeof body.repo !== "string" || !isSafeRepoIdentifier(body.repo) ||
+      typeof body.local_path !== "string" || !isAbsolute(body.local_path) ||
+      typeof body.branch !== "string") {
+    throw new Refusal(400, "invalid-repo-path", "Specify a prepared repository path, repository and branch.");
+  }
+  const root = resolveSafeWorkspaceRoot(body.workspace_root);
+  const path = resolveWithoutSymlinks(body.local_path);
+  if (path === root || !isContainedIn(root, path)) {
+    throw new Refusal(400, "invalid-repo-path", "The checkout must be inside its workspace root.");
+  }
+  const branch = assertValidBranch(body.branch);
+  const repo = body.repo;
+  const isGithub = SAFE_OWNER_REPO.test(repo);
+  const repoName = isGithub ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
+  const base = join(root, repoName);
+  const linked = join(root, ".worktrees", repoName, safeSlug(branch));
+  // A plain folder's cards work in the history Control Rod keeps beside it (folder-history.ts).
+  const history = join(historyRepo(root, repoName), ".git");
+  const fresh = join(root, `${repoName}-${safeSlug(branch)}`);
+  if (![base, linked, fresh].includes(path)) {
+    throw new Refusal(409, "repo-identity-mismatch", "The checkout path does not match the prepared repository and branch.");
+  }
+  // The author gets write access to the checkout. A base or fresh clone keeps .git inside it, so
+  // hooks and config would be writable; only a linked worktree keeps Git administration outside.
+  // The fresh-clone and branch strategies are therefore not offered in the app (API-1). Binding a fresh
+  // clone would need its Git folder kept outside the checkout (for example --separate-git-dir) and the
+  // daemon's custody checks qualified for it; that is a follow-up, not done here.
+  if (path !== linked) {
+    throw new Refusal(409, "checkout-not-linked-worktree", "A card can only work in its own git worktree. A fresh clone or a branch in your main clone keeps Git's own files inside the folder, where the agent could change them.");
+  }
+  return withGitRefusal(async () => {
+    await validateExistingRepoDir(path, root, isGithub);
+    const opts = { cwd: path, workspaceRoot: root };
+    const actualBranch = await git(["symbolic-ref", "--short", "HEAD"], opts);
+    if (actualBranch !== branch) {
+      throw new Refusal(409, "invalid-branch", "The prepared checkout is on a different branch. Prepare it again.");
+    }
+    if (isGithub) {
+      const origin = await git(["remote", "get-url", "origin"], opts);
+      if (parseGithubOwnerRepoFromUrl(origin) !== repo.replace(/\.git$/i, "").toLowerCase()) {
+        throw new Refusal(409, "repo-identity-mismatch", "The checkout points to a different repository.");
+      }
+    }
+    const head = await git(["rev-parse", "--verify", "HEAD^{commit}"], opts);
+    const gitDir = await git(["rev-parse", "--absolute-git-dir"], opts);
+    const commonDir = await git(["rev-parse", "--path-format=absolute", "--git-common-dir"], opts);
+    // The worktree must belong to the named repository: its common Git directory is the base
+    // clone's own, not another repository's placed at this path (GitHub origin is checked above).
+    const common = resolveWithoutSymlinks(commonDir);
+    if (common !== resolveWithoutSymlinks(join(base, ".git")) && (isGithub || common !== resolveWithoutSymlinks(history))) {
+      throw new Refusal(409, "repo-identity-mismatch", "The worktree does not belong to the named repository's base clone.");
+    }
+    for (const dir of [gitDir, commonDir]) {
+      const real = resolveWithoutSymlinks(dir);
+      if (!isContainedIn(root, real)) {
+        throw new Refusal(400, "invalid-repo-path", "Git administration must stay inside the workspace root.");
+      }
+      if (real === path || isContainedIn(path, real)) {
+        throw new Refusal(409, "checkout-not-linked-worktree", "Git administration is inside the checkout, so the author would be able to write it.");
+      }
+    }
+    return { repo, root, path, branch, head, git_dir: gitDir, common_dir: commonDir };
+  });
+}
+
 interface MaterializeContext {
   repo: string;
   repoName: string;
@@ -1422,6 +1198,8 @@ interface MaterializeContext {
   mode: WorkspaceMode;
   workspaceRoot: string;
   baseCloneDir: string;
+  /** The checkouts runs hold now; a stale registration at one of them is not repaired. */
+  held?: () => Promise<HeldCheckout[]>;
 }
 
 function parseMaterializeRequest(rawBody: unknown): MaterializeContext {
@@ -1460,7 +1238,7 @@ function parseMaterializeRequest(rawBody: unknown): MaterializeContext {
   const mode: WorkspaceMode = body.mode ?? "software";
   const workspaceRoot = resolveSafeWorkspaceRoot(body.workspace_root);
   const isGithub = SAFE_OWNER_REPO.test(repo);
-  const repoName = isGithub ? repo.split("/")[1]!.replace(/\.git$/i, "") : repo;
+  const repoName = localRepoName(repo);
   const baseCloneDir = join(workspaceRoot, repoName);
 
   return {
@@ -1510,6 +1288,11 @@ async function checkoutOrCreateBranch(
     git(["branch", "--list", branch], { cwd: repoDir, workspaceRoot }),
     filterDisableEnv(repoDir, workspaceRoot, "safecrlf-only"),
   ]);
+  // A repository made by `git init` a moment ago has nothing to branch from; Git's own words for it
+  // ("Needed a single revision") tell nobody what to do.
+  if (!existing && !options.baseBranch && !(await git(["rev-parse", "-q", "--verify", "HEAD^{commit}"], { cwd: repoDir, workspaceRoot }).catch(() => ""))) {
+    throw new Refusal(409, "repo-no-commits", `${basename(repoDir)} has no commits yet, so there is nothing to start a branch from. Commit something in it first, for example a README, then try again.`);
+  }
   if (options.worktreeTargetDir) {
     const args = existing
       ? ["worktree", "add", options.worktreeTargetDir, branch]
@@ -1530,11 +1313,25 @@ async function checkoutOrCreateBranch(
   await git(args, { cwd: repoDir, workspaceRoot, extraEnv: filterEnv });
 }
 
+/**
+ * Why a checkout folder cannot be made. Folder names come from the branch name with symbols turned
+ * into dashes, so "feat/a" and "feat-a" share one folder, and a fresh clone "app-web" can meet a
+ * repository named "app-web". The folder is never reused; the refusal says what holds it.
+ */
+async function folderTaken(dir: string, branch: string, workspaceRoot: string): Promise<string> {
+  const held = await git(["symbolic-ref", "--short", "HEAD"], { cwd: dir, workspaceRoot, timeout: 5_000 }).catch(() => "");
+  if (held && held !== branch) {
+    return `The folder ${dir} already holds branch ${held}. Branch names that differ only in symbols share one folder. Use another branch name, or remove that checkout first.`;
+  }
+  if (held) return `Branch ${branch} is already checked out at ${dir}. Use that checkout, or remove it first.`;
+  return `The folder ${dir} already exists and is not a checkout of ${branch}. Move it away, or use another branch name.`;
+}
+
 async function materializeFreshClone(ctx: MaterializeContext): Promise<string> {
   const targetDir = join(ctx.workspaceRoot, `${ctx.repoName}-${safeSlug(ctx.branch)}`);
   assertContainedIn(ctx.workspaceRoot, targetDir, "Target path must stay inside workspace root.");
   if (pathExistsAny(targetDir)) {
-    throw new Refusal(409, "workspace-exists", `Target folder already exists: ${targetDir}`);
+    throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
   }
   if (ctx.isGithub) {
     await gh(["repo", "clone", ctx.repo, targetDir], { timeout: 60_000, ceilingDir: ctx.workspaceRoot });
@@ -1580,27 +1377,142 @@ async function materializeBranch(ctx: MaterializeContext): Promise<string> {
   return ctx.baseCloneDir;
 }
 
+/**
+ * A worktree folder deleted by hand stays registered with Git, and Git then refuses to add it again.
+ * The folder is known to be missing here, so only that one registration is removed. Other worktrees
+ * are left as they are, and a locked registration is refused, never removed.
+ */
+export async function clearStaleWorktreeRegistration(
+  ctx: MaterializeContext,
+  targetDir: string,
+  /** Test seam for the second look at the folder, right before removal. */
+  exists: (p: string) => boolean = pathExistsAny,
+): Promise<void> {
+  const listing = await git(["worktree", "list", "--porcelain"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+  // The folder is gone, so resolve its parent and re-join the last part (/var vs /private/var, linked roots).
+  const canonical = (p: string) => join(canonicalPathOrResolve(dirname(p)), basename(p));
+  const wanted = canonical(targetDir);
+  // Git quotes unusual paths in porcelain output, so such a path does not match here and the call
+  // falls through to Git's own error. Nothing is removed in that case.
+  const entry = listing.split(/\n\s*\n/).find((block) => {
+    const first = block.split("\n")[0] ?? "";
+    return first.startsWith("worktree ") && canonical(first.slice("worktree ".length)) === wanted;
+  });
+  if (!entry) return;
+  if (/^locked/m.test(entry)) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      `Git has ${targetDir} registered as a locked worktree whose folder is gone. Unlock it with "git worktree unlock", or use another branch name.`,
+    );
+  }
+  if (!/^prunable/m.test(entry)) return;
+  // A queued or running run is bound to this path: its checkout is not repaired under it.
+  if (ctx.held) {
+    const target = canonical(targetDir);
+    const holder = (await ctx.held()).find((h) => isWithinOrEqual(target, canonicalPathOrResolve(h.path)) !== null);
+    if (holder) {
+      throw new Refusal(
+        409,
+        "worktree-in-use",
+        `Run ${holder.run} is working in this checkout, so its stale Git registration was not repaired. Wait for the run to finish, or stop it, then try again.`,
+      );
+    }
+  }
+  // Branch names that differ only in symbols share one folder; never clear another branch's entry.
+  const held = /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1];
+  if (held !== ctx.branch) {
+    throw new Refusal(
+      409,
+      "workspace-exists",
+      held
+        ? `The folder ${targetDir} already holds branch ${held}. Branch names that differ only in symbols share one folder. Use another branch name, or remove that checkout first.`
+        : `The folder ${targetDir} is registered with Git as a worktree that is not on ${ctx.branch}. Move it away, or use another branch name.`,
+    );
+  }
+  // Checked again right before removing: the folder may have come back since the first check.
+  if (exists(targetDir)) {
+    throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
+  }
+  await git(["worktree", "remove", targetDir], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+}
+
+/** Worktree creation runs one at a time per base clone, so a stale-entry repair never meets another request's add. */
+const worktreeQueues = new Map<string, Promise<unknown>>();
+
+async function serializedPerBaseClone<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const previous = worktreeQueues.get(key) ?? Promise.resolve();
+  const run = previous.then(work, work);
+  const tail = run.catch(() => undefined);
+  worktreeQueues.set(key, tail);
+  try {
+    return await run;
+  } finally {
+    if (worktreeQueues.get(key) === tail) worktreeQueues.delete(key);
+  }
+}
+
 async function materializeWorktree(ctx: MaterializeContext): Promise<string> {
   await ensureBaseClone(ctx);
-  const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
-  if (originUrl) {
-    await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
-  }
+  return serializedPerBaseClone(canonicalPathOrResolve(ctx.baseCloneDir), async () => {
+    const originUrl = await getOriginRemoteUrl(ctx.baseCloneDir, ctx.workspaceRoot);
+    if (originUrl) {
+      await git(["fetch", "--prune", "origin"], { cwd: ctx.baseCloneDir, workspaceRoot: ctx.workspaceRoot });
+    }
 
-  const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
-  assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
-  const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
-  assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
-  if (pathExistsAny(targetDir)) {
-    throw new Refusal(409, "workspace-exists", `Worktree already exists at ${targetDir}`);
-  }
-  ensureDirectorySafe(worktreesRoot, "Worktree directory");
+    const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
+    assertContainedIn(ctx.workspaceRoot, worktreesRoot, "Worktree directory must stay inside workspace root.");
+    const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
+    assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
+    if (pathExistsAny(targetDir)) {
+      throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
+    }
+    ensureDirectorySafe(worktreesRoot, "Worktree directory");
+    await clearStaleWorktreeRegistration(ctx, targetDir);
 
-  await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
-    baseBranch: ctx.baseBranch,
-    worktreeTargetDir: targetDir,
+    await checkoutOrCreateBranch(ctx.baseCloneDir, ctx.branch, ctx.workspaceRoot, {
+      baseBranch: ctx.baseBranch,
+      worktreeTargetDir: targetDir,
+    });
+    return targetDir;
   });
-  return targetDir;
+}
+
+/** A card's worktree for a plain folder: a snapshot of the folder, then a linked worktree of its history. */
+async function materializeFolder(ctx: MaterializeContext): Promise<string> {
+  const commit = await snapshotFolder(ctx.workspaceRoot, ctx.repoName);
+  const history = historyRepo(ctx.workspaceRoot, ctx.repoName);
+  return serializedPerBaseClone(canonicalPathOrResolve(history), async () => {
+    const worktreesRoot = join(ctx.workspaceRoot, ".worktrees", ctx.repoName);
+    const targetDir = join(worktreesRoot, safeSlug(ctx.branch));
+    assertContainedIn(ctx.workspaceRoot, targetDir, "Worktree target must stay inside workspace root.");
+    if (pathExistsAny(targetDir)) throw new Refusal(409, "workspace-exists", await folderTaken(targetDir, ctx.branch, ctx.workspaceRoot));
+    ensureDirectorySafe(worktreesRoot, "Worktree directory");
+    await git(["worktree", "add", "-q", "-b", ctx.branch, targetDir, commit], { cwd: history, workspaceRoot: ctx.workspaceRoot });
+    return targetDir;
+  });
+}
+
+/**
+ * A plain sentence for a failed git or gh call. Node's own message starts "Command failed:" with the
+ * whole command line, which carries internal -c settings and paths, so it is never shown. Git's own
+ * error line is kept, since it says what went wrong.
+ */
+export function gitProblem(err: unknown, tool = "Git"): string {
+  const e = (err ?? {}) as { code?: unknown; killed?: boolean; signal?: unknown; stderr?: unknown; message?: unknown };
+  if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return `${tool} printed more output than this step can read`;
+  if (e.code === "ENOENT") return `${tool} is not installed on this machine, or is not on the PATH`;
+  if (e.killed || e.signal === "SIGTERM") return `${tool} took too long and was stopped`;
+  const stderr = Buffer.isBuffer(e.stderr) ? e.stderr.toString("utf8") : typeof e.stderr === "string" ? e.stderr : "";
+  const lines = stderr.split("\n").map((l) => l.trim()).filter(Boolean);
+  const line = lines.find((l) => /^(fatal|error):/i.test(l)) ?? lines[0];
+  if (line) {
+    const text = line.replace(/^(fatal|error):\s*/i, "");
+    return `${tool} refused: ${text.length > 300 ? `${text.slice(0, 300)}...` : text}`;
+  }
+  const message = typeof e.message === "string" ? e.message : "";
+  if (message && !message.startsWith("Command failed")) return message.slice(0, 300);
+  return `${tool} could not finish this step`;
 }
 
 async function withGitRefusal<T>(fn: () => Promise<T>): Promise<T> {
@@ -1608,8 +1520,7 @@ async function withGitRefusal<T>(fn: () => Promise<T>): Promise<T> {
     return await fn();
   } catch (err) {
     if (err instanceof Refusal) throw err;
-    const msg = err instanceof Error ? err.message : "Git operation failed";
-    throw new Refusal(400, "git-failed", msg);
+    throw new Refusal(400, "git-failed", gitProblem(err));
   }
 }
 
@@ -1629,9 +1540,51 @@ function parseRepoSnapshotRequest(rawBody: unknown): {
   return { workspaceRoot, repoPath: body.repo_path, label: body.label };
 }
 
+/** Prepares a repository checkout (usually a worktree on a new branch) from a /repos/materialize body. */
+export async function materializeCheckout(body: unknown, held?: () => Promise<HeldCheckout[]>) {
+  const ctx = parseMaterializeRequest(body);
+  if (held) ctx.held = held;
+  ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
+  assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
+
+  // A folder or local repository being put on GitHub (put-on-github.ts) gets no new card copy until
+  // that is done, so no card starts from history that is about to be replaced.
+  if (!ctx.isGithub) return withFolderLock(ctx.workspaceRoot, `.put:${ctx.repoName}`, () => materializeChecked(ctx));
+  return materializeChecked(ctx);
+}
+
+async function materializeChecked(ctx: ReturnType<typeof parseMaterializeRequest>) {
+  // A plain folder (no git): each card works in a worktree of the history kept beside it.
+  const folder = !ctx.isGithub && ctx.strategy === "worktree" && isPlainFolder(ctx.baseCloneDir);
+  return withGitRefusal(async () => {
+    const localPath = folder
+      ? await materializeFolder(ctx)
+      : ctx.strategy === "fresh-clone"
+        ? await materializeFreshClone(ctx)
+        : ctx.strategy === "branch"
+          ? await materializeBranch(ctx)
+          : await materializeWorktree(ctx);
+
+    const scaffoldedDirs =
+      ctx.mode === "capital-projects" ? scaffoldCapitalProjectDirs(localPath) : [];
+
+    return {
+      ok: true,
+      strategy: ctx.strategy,
+      mode: ctx.mode,
+      repo: ctx.repo,
+      branch: ctx.branch,
+      local_path: localPath,
+      repo_path: folder ? historyRepo(ctx.workspaceRoot, ctx.repoName) : ctx.baseCloneDir,
+      scaffolded_dirs: scaffoldedDirs,
+    };
+  });
+}
+
 export function repoRoutes(
   app: FastifyInstance,
   person: (req: FastifyRequest) => Promise<string>,
+  held?: () => Promise<HeldCheckout[]>,
 ): void {
   app.get<{ Querystring: { workspace_root?: unknown } }>("/repos", async (req) => {
     await person(req);
@@ -1660,31 +1613,7 @@ export function repoRoutes(
     };
   }>("/repos/materialize", async (req) => {
     await person(req);
-    const ctx = parseMaterializeRequest(req.body);
-    ensureDirectorySafe(ctx.workspaceRoot, "Workspace root");
-    assertContainedIn(ctx.workspaceRoot, ctx.baseCloneDir, "Repository path must stay inside workspace root.");
-
-    return withGitRefusal(async () => {
-      const localPath =
-        ctx.strategy === "fresh-clone"
-          ? await materializeFreshClone(ctx)
-          : ctx.strategy === "branch"
-            ? await materializeBranch(ctx)
-            : await materializeWorktree(ctx);
-
-      const scaffoldedDirs =
-        ctx.mode === "capital-projects" ? scaffoldCapitalProjectDirs(localPath) : [];
-
-      return {
-        ok: true,
-        strategy: ctx.strategy,
-        mode: ctx.mode,
-        repo: ctx.repo,
-        branch: ctx.branch,
-        local_path: localPath,
-        scaffolded_dirs: scaffoldedDirs,
-      };
-    });
+    return materializeCheckout(req.body, held);
   });
 
   app.post<{
@@ -1746,6 +1675,7 @@ export function repoRoutes(
         repoPath,
         ...(workspaceRootInput !== undefined ? { workspaceRoot: workspaceRootInput } : {}),
         force,
+        ...(held ? { held } : {}),
       });
       return { ok: true, ...result };
     });

@@ -1,0 +1,9 @@
+Search for an ADR that chose Electron, at f0e238ba (used in 05-keep-simplify-replace-remove.md, section 7).
+
+$ git grep -il electron f0e238ba -- docs/adr
+(files: 0)
+
+$ git grep -n -i "electron" f0e238ba -- docs/desktop.md | head -3
+f0e238ba:docs/desktop.md:3:Control Rod ships an Electron desktop shell (`apps/desktop/`) around the existing `controlrod` launcher (`scripts
+f0e238ba:docs/desktop.md:5:## Why Electron (and which pattern we followed)
+f0e238ba:docs/desktop.md:7:- **Studied:** `BloopAI/vibe-kanban` (Apache-2.0, Tauri v2) and `anomalyco/opencode` (MIT, migrated from Tauri to

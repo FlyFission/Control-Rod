@@ -1,13 +1,17 @@
 // The five states plus idle, each with its own shape so color is never the only signal.
 // Colours are design tokens; SVG presentation attributes cannot read CSS variables, so they go in style.
 
+import { SEVERITY_COLOR, severityOf } from "../lib/severity.js";
+
 export type StateKind = "working" | "needs" | "waiting" | "stuck" | "changed" | "idle" | "done";
 
+// Red and amber come only from the severity rule (lib/severity.ts): stuck is the alarm, needs you the
+// one state where a person must act. An input that changed is information, so it is grey, not amber.
 export const STATE_INFO: Record<StateKind, { label: string; color: string }> = {
   working: { label: "Working", color: "var(--accent)" },
-  needs: { label: "Needs you", color: "var(--needs)" },
+  needs: { label: "Needs you", color: SEVERITY_COLOR[severityOf("person-must-act")]! },
   waiting: { label: "Waiting on someone", color: "var(--waiting)" },
-  stuck: { label: "Stuck", color: "var(--stuck)" },
+  stuck: { label: "Stuck", color: SEVERITY_COLOR[severityOf("stuck")]! },
   changed: { label: "Input changed", color: "var(--changed)" },
   idle: { label: "Idle", color: "var(--idle)" },
   done: { label: "Done", color: "var(--done)" },

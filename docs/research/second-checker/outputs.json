@@ -1,7 +1,14 @@
 {
   "inputs_sha256": "8bf1e19b3a9cd61da41ec7d3dd4f8177e6887118d8fb0e830a9e1e9295d330e2",
   "svg": "docs/assets/readme/second-checker.svg",
-  "svg_sha256": "38f54b68b8697360a6fb1735cf7931183e63c9313064e541d757a4ad80cfefe4",
+  "svg_sha256": "a32ea2f29e77927a14f3672d4dcc5b8db25b3d0901f5183f94518fbbd3dab93d",
+  "svgs": {
+    "docs/assets/readme/second-checker.svg": "a32ea2f29e77927a14f3672d4dcc5b8db25b3d0901f5183f94518fbbd3dab93d",
+    "docs/assets/readme/evidence-board.svg": "d0ae26b577aa1c46dfb239b774cb644aca0dd8f22d34a934b4749a1fc6d508a3",
+    "docs/assets/readme/council-loop.svg": "2078025ddf2a0adc9b874cf04dbd974f707846226894cff90b68c678707a550f",
+    "docs/assets/readme/pr-receipt-card.svg": "ea8726ed9a0236f817c31cddae47700dd10b34aec5098104c5d0f0614b711fed",
+    "docs/assets/readme/workflow-modes.svg": "fdafab18cbc7cf3df7e12a25510a64152b7f1257b15856a000175d53e7bc77b9"
+  },
   "chart_values": {
     "Graph coloring": {
       "Answers alone": 16,

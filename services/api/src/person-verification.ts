@@ -7,7 +7,8 @@ import { digest } from "./kernel.js";
 import { preparationForSubject } from "./preparation/release.js";
 import { Refusal } from "./refusal.js";
 import { currentQualification, memberIdFor } from "./tenancy.js";
-import { currentPackage, latestAuthorRun, subjectOf, type PackageRow } from "./work.js";
+import { currentPackage, latestAuthorRun, subjectOf } from "./work.js";
+import type { PackageRow } from "./work-types.js";
 import { recordObject } from "./workbench.js";
 
 /**
@@ -154,7 +155,7 @@ export async function recordPersonVerification(
 ) {
   const req = checkRequest(body);
   return command(db, "verification.record-person", async (c) => {
-    if (!signed) throw new Refusal(403, "unsigned", "A person's verification must be signed with a passkey");
+    if (!signed) throw new Refusal(403, "unsigned", "This step needs a passkey");
     // Under the administration lock, a suspension, removal, revocation or qualification change
     // either lands before this verification (and refuses it) or after it.
     await lockSigner(c, user, String(signed.assertion.id ?? ""));

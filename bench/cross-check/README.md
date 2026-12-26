@@ -6,6 +6,8 @@ The design is [DESIGN.md](DESIGN.md) (v3.3), agreed after four rounds of blind r
 
 It is started by hand, every time. Nothing here runs on a schedule.
 
+**Status:** the harness is ready and its offline tests pass (they are run by hand; CI does not run them yet), but the first study has not been run, so there are no results yet. The real config (`configs/verified-historical.json`) is not runnable as shipped: `init` refuses until the owner pins the dataset's SHA-256, row count and split and sets the policy values (see Configs below). The offline fixture config (`configs/fixture.json`, stub agents) is what the tests run.
+
 ## What it measures
 
 Two authors, Claude Code and Codex, each solve every task once. Every patch that is nonempty and valid is then checked twice: by a checker on the author's own model ("same") and by one from the other vendor ("cross"). Hidden tests (SWE-bench `FAIL_TO_PASS` and `PASS_TO_PASS`), which no agent sees, grade each patch as hidden-test-failing ("bad") or passing ("good").
@@ -36,7 +38,16 @@ $B score     --study $S --phase calibration
 $B size      --study $S                         # power.py: phase-1 count, pilot or stop; frozen once
 $B select    --study $S --phase main            # then the same steps for phase main
 $B release   --study $S --confirm-redistribution   # privacy scan, digests, transcript asset, share.md
+$B report    --input $S/main --out $S/report       # deterministic summary.md, chart.svg and SHA-256 report-manifest.json
 ```
+
+### Reporting (`report`)
+
+`python3 bench/cross-check/bench.py report --input <path> --out <dir>` accepts a scored phase directory (containing `results.json`), a study directory, a `results.json` file, or a JSON/JSONL file of verdict records, and writes three deterministic, zero-dependency files into `--out`:
+
+- `summary.md`: Markdown comparison of checker arms (counts, pass/catch/false-reject rates with 95% Wilson CIs, and input SHA-256 digests).
+- `chart.svg`: Self-contained SVG grouped bar chart comparing arm rates (no external fonts or URLs).
+- `report-manifest.json`: Auditable manifest listing every input file and generated output file with byte sizes and SHA-256 digests (kept separate from benchmark phase `manifest.json` files).
 
 Every gate record (preflight, probes, controls) carries the digests of the study, the harness code and, for a phase, its manifest; `run` refuses a record made for anything else, and refuses outright if the harness code changed since `init`. `run` exits non-zero unless the phase is complete.
 
@@ -100,7 +111,7 @@ Download the dataset once to a local JSONL file in the format the pinned harness
 python3 -m unittest bench/cross-check/test_bench.py
 ```
 
-120 offline tests, run on Python 3.9 and 3.13, cover the rules the code enforces: the freeze, seeded selection and a reserve that must fill, signed sizing, exclusions closing at the first call, single-commit exports by tree OID, git hooks ignored, capture that never reads the author's `.git`, links and binary files in patches, read-only checker trees (a container checker's directories keep their mode, so Claude Code's sandbox sees the read-only mount, EROFS rather than EACCES, and skips its mount points), sandbox mount-point leftovers dropped from a capture and recorded, the test-path rule (add, edit, delete, rename, `tests/`), the strict verdict schema, the isolation flags, the container flags, mounts and environment file, the egress proxy (real TLS ClientHellos, server-name mismatch, private-address and rebinding refusals), the outer confinement (deny, allow back, read-only, no network; skipped on a host with neither mechanism), billing-key refusal, sealed, leaky and lazy probes, a probe that rests on admission alone for a CLI whose model declines the self-test (Codex), unique attempt IDs, the run lock, the call cap, the calibration allocation, the frozen phase-0 token gate, quota pauses in ledger order and the 24-hour grace, halts on sign-in and repeated infra errors, exhausted retries, the deadline, interrupted calls, model, CLI and harness changes, a checker that writes to source, grading by test ID (truncated dataset IDs matched as the pinned harness matches them), a suite that dies importing graded as a failure even though swebench 5 reports it as not applied, every-task controls, the staged verdict lock and its re-verification, the blind queue, scoring, sizing, and the release gate. They use no network and make no model calls. One more test runs the boundary probes in the real image and is skipped unless the image and a container runtime are present.
+123 offline tests, run on Python 3.9 and 3.13, cover the rules the code enforces: the freeze, seeded selection and a reserve that must fill, signed sizing, exclusions closing at the first call, single-commit exports by tree OID, git hooks ignored, capture that never reads the author's `.git`, links and binary files in patches, read-only checker trees (a container checker's directories keep their mode, so Claude Code's sandbox sees the read-only mount, EROFS rather than EACCES, and skips its mount points), sandbox mount-point leftovers dropped from a capture and recorded, the test-path rule (add, edit, delete, rename, `tests/`), the strict verdict schema, the isolation flags, the container flags, mounts and environment file, the egress proxy (real TLS ClientHellos, server-name mismatch, private-address and rebinding refusals), the outer confinement (deny, allow back, read-only, no network; skipped on a host with neither mechanism), billing-key refusal, sealed, leaky and lazy probes, a probe that rests on admission alone for a CLI whose model declines the self-test (Codex), unique attempt IDs, the run lock, the call cap, the calibration allocation, the frozen phase-0 token gate, quota pauses in ledger order and the 24-hour grace, halts on sign-in and repeated infra errors, exhausted retries, the deadline, interrupted calls, model, CLI and harness changes, a checker that writes to source, grading by test ID (truncated dataset IDs matched as the pinned harness matches them), a suite that dies importing graded as a failure even though swebench 5 reports it as not applied, every-task controls, the staged verdict lock and its re-verification, the blind queue, scoring, sizing, the release gate, and deterministic reporting (`summary.md`, `chart.svg`, `report-manifest.json`). They use no network and make no model calls. One more test runs the boundary probes in the real image and is skipped unless the image and a container runtime are present.
 
 ## Limits
 

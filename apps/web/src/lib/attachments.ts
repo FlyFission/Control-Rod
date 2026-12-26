@@ -3,12 +3,24 @@
 //   PD94bWwg...
 //   ```
 
+import limits from "../../../../spec/generated/json-schema/CaptureLimits.json";
+
 export interface Attached {
   name: string;
   base64: string;
 }
 
-export const FILE_LIMIT = 5 * 1024 * 1024;
+/** The capture limits the API also enforces, read from the generated contract (spec/work.tsp). */
+export const CAPTURE_LIMITS = {
+  visibleText: limits.properties.visible_text.const,
+  attachments: limits.properties.attachments.const,
+  attachmentBytes: limits.properties.attachment_bytes.const,
+} as const;
+
+export const FILE_LIMIT = CAPTURE_LIMITS.attachmentBytes;
+
+/** The most visible text one capture may carry, from the same contract. */
+export const CAPTURE_LIMIT = CAPTURE_LIMITS.visibleText;
 
 /** Names cannot carry quotes or line breaks into the fence's info string. */
 export function safeName(name: string): string {
@@ -25,13 +37,21 @@ export function composeCapture(text: string, files: Attached[]): string {
 
 const FENCE = /```attachment name="([^"]*)" encoding="base64"\n[\s\S]*?\n?```/g;
 
+const STORED = /^\[attachment: ([^\]\n]+)\][ \t]*$/gm;
+
 /** The visible text and the attached file names, for showing a capture without its base64. */
 export function splitAttachments(text: string): { text: string; files: string[] } {
   const files: string[] = [];
-  const visible = text.replace(FENCE, (_m, name: string) => {
-    files.push(name);
-    return "";
-  });
+  const visible = text
+    .replace(FENCE, (_m, name: string) => {
+      files.push(name);
+      return "";
+    })
+    // Once stored, the control plane leaves "[attachment: name]" where each fence was.
+    .replace(STORED, (_m, name: string) => {
+      files.push(name.trim());
+      return "";
+    });
   return { text: visible.trim(), files };
 }
 

@@ -4,22 +4,10 @@ import type { SubscriptionView } from "../api/types.js";
 import { shortDigest, time } from "../lib/format.js";
 
 /**
- * Settings > Subscriptions. Read-only. Every probe is one the daemon reported
- * for a registered provider CLI. There is no field for a token or an API key.
+ * Provider CLI probes and the checker registry, for the Agents page's Advanced section. Read-only.
+ * Every probe is one the daemon reported for a registered provider CLI. There is no field for a
+ * token or an API key.
  */
-export function Subscriptions() {
-  return (
-    <div className="place">
-      <header className="place-head">
-        <p className="muted small">Settings</p>
-        <h1>Subscriptions</h1>
-      </header>
-      <ProviderDetails />
-    </div>
-  );
-}
-
-/** Provider CLI probes and the checker registry, for the Agents roster's Advanced section. */
 export function ProviderDetails() {
   const q = useQuery({ queryKey: ["subscriptions"], queryFn: api.subscriptions });
   return (
@@ -42,7 +30,7 @@ export function ProviderDetails() {
           </div>
         )}
         {q.isSuccess && !q.data.reported && (
-          <p className="muted">No daemon has reported yet. Start Control Rod with pnpm cr start and the daemon probes each registered provider CLI.</p>
+          <p className="muted">No daemon has reported yet. Start Control Rod with controlrod start and the daemon probes each registered provider CLI.</p>
         )}
         {q.data?.reported && q.data.probes.length === 0 && <p className="muted">The daemon reported no provider CLI.</p>}
         {q.data?.platform && <p className="small">This machine was reported as {platformName(q.data.platform)}.</p>}

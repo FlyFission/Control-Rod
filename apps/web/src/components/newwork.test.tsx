@@ -1,15 +1,16 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../test/server.js";
 import { pkg } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
-import type { Session, WorkspaceProject } from "../api/types.js";
-import { CAPTURE_LIMIT } from "./CaptureBox.js";
+import type { NewCapture, Session, WorkspaceProject } from "../api/types.js";
+import { CAPTURE_LIMIT } from "../lib/attachments.js";
 import { Shell } from "./Shell.js";
+import { NewWorkModal } from "./NewWorkModal.js";
 import { MODE_COPY, PRO_LANE_SKILLS, saveMode } from "../lib/mode.js";
-import { captureMatchesScope, hydrateServerProjects, loadProjects, packageMatchesScope, selectProject } from "../lib/projects.js";
+import { WorkspaceProjectUser, captureMatchesScope, hydrateServerProjects, loadProjects, packageMatchesScope, selectProject } from "../lib/projects.js";
 import { browserPasskeys } from "../lib/decide.js";
 import { loadWorkDefaults, resetWorkDefaults, factoryDefaults } from "../lib/workDefaults.js";
 
@@ -28,11 +29,13 @@ function mockDialogMethods() {
   }
 }
 async function openCaptureSettings(user: ReturnType<typeof userEvent.setup>) {
-  const disclosure = screen.getByRole("button", { name: "Capture settings" });
+  const disclosure = screen.getByRole("button", { name: "More settings" });
   if (disclosure.getAttribute("aria-expanded") !== "true") await user.click(disclosure);
 }
 
 describe("engineering mode toggle and NewWorkModal", () => {
+  // The shell always reads which SCRAMs are in force and alerts when it cannot; these tests are about the modal.
+  beforeEach(() => server.use(http.get("*/scrams", () => HttpResponse.json({ scrams: [] }))));
   afterEach(() => {
     localStorage.removeItem("cr.projects.v1");
     localStorage.removeItem("cr.active-project");
@@ -46,7 +49,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    expect(screen.getByRole("button", { name: /\+ New change/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /\+ New card/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Software" }).getAttribute("aria-pressed")).toBe("true");
 
     await user.click(screen.getByLabelText("Software workspace options"));
@@ -190,8 +193,10 @@ describe("engineering mode toggle and NewWorkModal", () => {
       await user.click(screen.getByRole("button", { name: "Create project" }));
       await waitFor(() => expect(createdBodies).toHaveLength(1));
       expect(createdBodies[0]?.payload).toMatchObject({ name: "Safety Boundary", mode: "nuclear-grade" });
-      expect(challengedPayloads).toEqual([createdBodies[0]?.payload]);
-      expect(createdBodies[0]?.assertion).toEqual({ id: "credential", challenge: "project-challenge" });
+      // A press: no challenge asked for, no passkey tapped, no assertion sent.
+      expect(challengedPayloads).toEqual([]);
+      expect(passkey).not.toHaveBeenCalled();
+      expect(createdBodies[0]?.assertion).toBeUndefined();
       const created = await screen.findByRole("button", { name: "Safety Boundary", pressed: true });
       expect(created.getAttribute("aria-pressed")).toBe("true");
       await user.click(screen.getByRole("button", { name: "All Nuclear-Grade" }));
@@ -237,11 +242,20 @@ describe("engineering mode toggle and NewWorkModal", () => {
         captures.push(capture);
         return HttpResponse.json({ id: "cap-launcher", ...capture });
       }),
+      http.post("*/repos/materialize", async ({ request }) => {
+        const body = (await request.json()) as { repo: string; branch: string; strategy: string; workspace_root?: string };
+        prepared.push(body);
+        return HttpResponse.json({
+          ok: true, strategy: "worktree", mode: "software", repo: body.repo, branch: body.branch,
+          local_path: `${project.workspaceRoot}/.worktrees/Release/cr-write-release-notes`, repo_path: `${project.workspaceRoot}/Release`, scaffolded_dirs: [],
+        });
+      }),
     );
+    const prepared: { repo: string; branch: string; strategy: string; workspace_root?: string }[] = [];
 
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
 
     const summary = screen.getByRole("region", { name: "Capture defaults" });
     expect(summary.textContent).toContain(project.name);
@@ -252,7 +266,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     expect(screen.queryByLabelText("CLI Ecosystem")).toBeNull();
     expect(screen.queryByLabelText("Repository")).toBeNull();
 
-    const disclosure = screen.getByRole("button", { name: "Capture settings" });
+    const disclosure = screen.getByRole("button", { name: "More settings" });
     disclosure.focus();
     await user.keyboard("[Space]");
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
@@ -269,16 +283,24 @@ describe("engineering mode toggle and NewWorkModal", () => {
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(disclosure);
 
-    await user.type(screen.getByLabelText("Scope & acceptance criteria"), "Write release notes");
+    await user.type(screen.getByLabelText("What do you want done?"), "Write release notes");
     expect(summary.textContent).toContain("cr/write-release-notes");
-    await user.click(screen.getByRole("button", { name: "Capture change" }));
+    await user.click(screen.getByRole("button", { name: "Add card" }));
     await waitFor(() => expect(captures).toHaveLength(1));
     expect(captures[0]!.lane).toBe("client-confidential");
     expect(captures[0]!.text).toContain("[project-id:proj-launcher]");
     expect(captures[0]!.text).toContain("[repo:FlyFission/Release]");
-    expect(captures[0]!.text).toContain("[author:codex/default@default]");
+    // The card follows the board's column picks: nothing pins agents on it unless chosen here.
+    expect(summary.textContent).toContain("set by the board column");
+    expect(captures[0]!.text).not.toContain("[author:");
+    expect(captures[0]!.text).not.toContain("[checker:");
     expect(captures[0]!.text).not.toContain("[workspace:");
-
+    // Add prepared the workspace itself, so the card is bound to its own worktree (WEB-4).
+    expect(prepared).toEqual([{ repo: "FlyFission/Release", branch: "cr/write-release-notes", strategy: "worktree", mode: "software", workspace_root: project.workspaceRoot }]);
+    expect((captures[0] as { checkout?: unknown }).checkout).toEqual({
+      repo: "FlyFission/Release", local_path: `${project.workspaceRoot}/.worktrees/Release/cr-write-release-notes`,
+      branch: "cr/write-release-notes", workspace_root: project.workspaceRoot,
+    });
   });
 
   it("supports capture settings, auto-inference, runnable-only CLIs, and saved defaults", async () => {
@@ -286,8 +308,8 @@ describe("engineering mode toggle and NewWorkModal", () => {
     resetWorkDefaults("capital-projects");
     mockDialogMethods();
 
-    let capturedBody: { text?: string; lane?: string } | null = null;
-    const materializeRequests: Array<{ mode?: string }> = [];
+    let capturedBody: NewCapture | null = null;
+    const materializeRequests: Array<{ mode?: string; branch: string }> = [];
     server.use(
       http.get("*/inbox", () => HttpResponse.json({ items: [] })),
       http.get("*/runtimes", () =>
@@ -320,7 +342,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
         });
       }),
       http.post("*/captures", async ({ request }) => {
-        capturedBody = (await request.json()) as { text?: string; lane?: string };
+        capturedBody = (await request.json()) as NewCapture;
         return HttpResponse.json({ id: "cap-1", received_at: "2026-11-15T12:00:00Z", lane: capturedBody.lane ?? "internal", source: "web", text: capturedBody.text ?? "" });
       }),
     );
@@ -332,7 +354,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     expect(screen.getByRole("heading", { name: "New engineering deliverable" })).toBeTruthy();
     expect(screen.queryByText(/4-choice clarifications/i)).toBeNull();
 
-    expect(screen.getByRole("button", { name: "Capture settings" }).getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "More settings" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByLabelText("Data lane")).toBeTruthy();
     expect(screen.queryByLabelText("Repository")).toBeNull();
     expect(screen.queryByLabelText("Grade")).toBeNull();
@@ -347,7 +369,9 @@ describe("engineering mode toggle and NewWorkModal", () => {
     const repoSelect = screen.getByLabelText("Repository");
     await within(repoSelect).findByRole("option", { name: /FlyFission\/Control-Rod/i });
     await user.selectOptions(repoSelect, "FlyFission/Control-Rod");
-    expect(screen.getByText(/Prepare a local checkout for manual use/i)).toBeTruthy();
+    expect(screen.getByText(/gets its own git worktree and branch\. It is prepared when you add the change/i)).toBeTruthy();
+    // Only a worktree can be bound to a run, so no other strategy is offered (API-1).
+    expect(screen.queryByLabelText("Outfall strategy")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Prepare local workspace" }));
     expect(await screen.findByText(/Local checkout prepared: \/home\/flyfission\/projects\/\.worktrees\/Control-Rod/i)).toBeTruthy();
     expect(materializeRequests.at(-1)?.mode).toBe("capital-projects");
@@ -362,11 +386,24 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     const cliSelects = screen.getAllByLabelText("CLI Ecosystem");
     const authorCli = cliSelects[0] as HTMLSelectElement;
-    for (const id of ["agy", "opencode", "grok", "cursor", "copilot", "aider", "cline", "ollama"]) {
+    // A checkout is prepared above, and Antigravity cannot author in one: it is offered as a checker
+    // only. Grok CLI and OpenCode can be picked to author there.
+    const checkerCli = cliSelects[1] as HTMLSelectElement;
+    for (const id of ["agy"]) {
+      const opt = Array.from(authorCli.options).find((o) => o.value === id);
+      expect(opt!.disabled, `${id} author in a checkout`).toBe(true);
+      expect(opt!.textContent).toContain("can't work in a checkout");
+      expect(Array.from(checkerCli.options).find((o) => o.value === id)!.disabled, `${id} checker`).toBe(false);
+    }
+    for (const id of ["grok", "opencode"]) {
+      const opt = Array.from(authorCli.options).find((o) => o.value === id);
+      expect(opt!.textContent, `${id} author in a checkout`).not.toContain("can't work in a checkout");
+    }
+    for (const id of ["cursor", "copilot", "aider", "cline"]) {
       const opt = Array.from(authorCli.options).find((o) => o.value === id);
       expect(opt, id).toBeTruthy();
       expect(opt!.disabled, `${id} disabled`).toBe(true);
-      expect(opt!.textContent).toContain("Not yet runnable");
+      expect(opt!.textContent).toContain("not yet runnable");
     }
 
     await user.selectOptions(cliSelects[0]!, "codex");
@@ -376,28 +413,38 @@ describe("engineering mode toggle and NewWorkModal", () => {
     // Live CLI-discovered Codex model from /runtimes is selectable
     expect(Array.from((modelSelects[0] as HTMLSelectElement).options).map((o) => o.value)).toContain("gpt-6.2-sol");
 
-    // Same ecosystem triggers O6 Notice, switching back restores Distinct ecosystems message
-    expect(screen.getByText(/O6 Notice:/i)).toBeTruthy();
+    // Same ecosystem shows the shared-vendor warning, switching back restores Distinct ecosystems message
+    expect(screen.getByText(/both use/i)).toBeTruthy();
     await user.selectOptions(cliSelects[0]!, "claude");
     expect(screen.getByText(/Distinct ecosystems \(baselines checked at run time\)/i)).toBeTruthy();
 
     // Save defaults
     await user.click(screen.getByRole("button", { name: "Save as my defaults" }));
     expect(screen.getByText(/Saved defaults for Capital Projects mode/i)).toBeTruthy();
+    // The author was picked here, so it is saved as picked and reaches later cards (WEB-11).
+    expect(loadWorkDefaults("capital-projects").agentsChosen).toEqual({ author: true, checker: false });
 
     // Closing settings preserves the capture fields and the prepared branch
-    await user.click(screen.getByRole("button", { name: "Capture settings" }));
+    await user.click(screen.getByRole("button", { name: "More settings" }));
     expect(screen.queryByLabelText("CLI Ecosystem")).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Capture deliverable" }));
+    await user.click(screen.getByRole("button", { name: "Add deliverable" }));
     await waitFor(() => expect(capturedBody).not.toBeNull());
     expect(capturedBody!.text).toContain("[mode:capital-projects]");
     expect(capturedBody!.text).toContain("[repo:FlyFission/Control-Rod]");
     expect(capturedBody!.text).toContain("[outfall:worktree]");
-    expect(capturedBody!.text).toContain("[workspace:/home/flyfission/projects/.worktrees/Control-Rod/");
+    const branch = materializeRequests.at(-1)!.branch;
+    expect(capturedBody!.checkout).toEqual({
+      repo: "FlyFission/Control-Rod",
+      local_path: `/home/flyfission/projects/.worktrees/Control-Rod/${branch.replace(/\//g, "-")}`,
+      workspace_root: "/home/flyfission/projects",
+      branch,
+    });
+    expect(capturedBody!.text).not.toContain("[workspace:");
     expect(capturedBody!.text).toContain("[stage:Detailed Design (60%)]");
     expect(capturedBody!.text).toContain("[purpose:Issue for Permit (IFP)]");
+    // The author was picked for this card; the checker was left to the board's column pick.
     expect(capturedBody!.text).toContain("[author:claude/default@default]");
-    expect(capturedBody!.text).toContain("[checker:codex/default@default]");
+    expect(capturedBody!.text).not.toContain("[checker:");
   });
 
   it("adds a [workflow:<id>] tag only when a workflow is chosen", async () => {
@@ -417,21 +464,21 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.click(screen.getByRole("button", { name: "Capture settings" }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.click(screen.getByRole("button", { name: "More settings" }));
     const select = screen.getByLabelText("Workflow") as HTMLSelectElement;
     expect(select.value).toBe("");
     expect(Array.from(select.options).map((o) => o.textContent)).toEqual(["Project default", "Playbook", "Superpowers", "Pocock", "Pocock Superpowers"]);
-    await user.type(screen.getByLabelText(/Acceptance criteria|Design basis/i), "Add a retry to the sync job.");
-    await user.click(screen.getByRole("button", { name: /^Capture (change|deliverable|packet)$/ }));
+    await user.type(screen.getByLabelText(/What do you want done|Design basis/i), "Add a retry to the sync job.");
+    await user.click(screen.getByRole("button", { name: /^Add (card|deliverable|packet)$/ }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).not.toContain("[workflow:");
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.click(screen.getByRole("button", { name: "Capture settings" }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(screen.getByLabelText("Workflow"), "pocock");
-    await user.type(screen.getByLabelText(/Acceptance criteria|Design basis/i), "Add a retry to the sync job.");
-    await user.click(screen.getByRole("button", { name: /^Capture (change|deliverable|packet)$/ }));
+    await user.type(screen.getByLabelText(/What do you want done|Design basis/i), "Add a retry to the sync job.");
+    await user.click(screen.getByRole("button", { name: /^Add (card|deliverable|packet)$/ }));
     await waitFor(() => expect(bodies).toHaveLength(2));
     expect(bodies[1]).toContain("[workflow:pocock]");
   });
@@ -452,11 +499,11 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.click(screen.getByRole("button", { name: "Capture settings" }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.type(screen.getByLabelText("Project / Workstream"), "Plant] [[workflow:pocock");
-    await user.type(screen.getByLabelText(/Acceptance criteria|Design basis/i), "Add a retry.");
-    await user.click(screen.getByRole("button", { name: /^Capture (change|deliverable|packet)$/ }));
+    await user.type(screen.getByLabelText(/What do you want done|Design basis/i), "Add a retry.");
+    await user.click(screen.getByRole("button", { name: /^Add (card|deliverable|packet)$/ }));
     expect(await screen.findByText("A project name can't contain [ or ].")).toBeTruthy();
     expect(bodies).toEqual([]);
   });
@@ -484,12 +531,12 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.type(screen.getByLabelText("Scope & acceptance criteria"), "Add a retry.");
-    await user.click(screen.getByRole("button", { name: "Capture settings" }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.type(screen.getByLabelText("What do you want done?"), "Add a retry.");
+    await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(await screen.findByLabelText("Repository"), "Control-Rod");
     await user.type(screen.getByLabelText("Branch name"), "cr/x] [[workflow:pocock");
-    await user.click(screen.getByRole("button", { name: /^Capture (change|deliverable|packet)$/ }));
+    await user.click(screen.getByRole("button", { name: /^Add (card|deliverable|packet)$/ }));
     expect(await screen.findByText("A branch name can't contain [ or ].")).toBeTruthy();
     expect(bodies).toEqual([]);
   });
@@ -518,11 +565,11 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.type(screen.getByLabelText("Scope & acceptance criteria"), "Add a retry.");
-    await user.click(screen.getByRole("button", { name: "Capture settings" }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.type(screen.getByLabelText("What do you want done?"), "Add a retry.");
+    await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(await screen.findByLabelText("Repository"), name);
-    await user.click(screen.getByRole("button", { name: /^Capture (change|deliverable|packet)$/ }));
+    await user.click(screen.getByRole("button", { name: /^Add (card|deliverable|packet)$/ }));
     expect(await screen.findByText(/This repository's name contains \[ or \]/)).toBeTruthy();
     expect(bodies).toEqual([]);
   });
@@ -561,13 +608,13 @@ describe("engineering mode toggle and NewWorkModal", () => {
     );
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.type(screen.getByLabelText("Scope & acceptance criteria"), "Add a retry.");
-    await user.click(screen.getByRole("button", { name: "Capture settings" }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.type(screen.getByLabelText("What do you want done?"), "Add a retry.");
+    await user.click(screen.getByRole("button", { name: "More settings" }));
     await user.selectOptions(await screen.findByLabelText("Repository"), "Control-Rod");
     await user.click(screen.getByRole("button", { name: "Prepare local workspace" }));
     expect(await screen.findByText(/Local checkout prepared:/i)).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: /^Capture (change|deliverable|packet)$/ }));
+    await user.click(screen.getByRole("button", { name: /^Add (card|deliverable|packet)$/ }));
     expect(await screen.findByText(/This workspace's path contains \[ or \]/)).toBeTruthy();
     expect(bodies).toEqual([]);
   });
@@ -595,7 +642,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
 
     const cliSelects = screen.getAllByLabelText("CLI Ecosystem");
@@ -648,7 +695,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("gh auth status failed: not logged in");
@@ -658,7 +705,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     localStorage.setItem(
       "cr.work-defaults.software",
       JSON.stringify({
-        author: { ecosystem: "agy", model: "argon", reasoning: "high" },
+        author: { ecosystem: "cursor", model: "default", reasoning: "default" },
         checker: { ecosystem: "codex", model: "bad model with spaces", reasoning: "xhigh" },
       }),
     );
@@ -682,8 +729,8 @@ describe("engineering mode toggle and NewWorkModal", () => {
     resetWorkDefaults("software");
     mockDialogMethods();
 
-    let capturedBody: { text?: string } | null = null;
-    const materializeRequests: Array<{ mode?: string }> = [];
+    let capturedBody: NewCapture | null = null;
+    const materializeRequests: Array<{ mode?: string; branch: string }> = [];
     server.use(
       http.get("*/inbox", () => HttpResponse.json({ items: [] })),
       http.get("*/runtimes", () =>
@@ -716,7 +763,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
         });
       }),
       http.post("*/captures", async ({ request }) => {
-        capturedBody = (await request.json()) as { text?: string };
+        capturedBody = (await request.json()) as NewCapture;
         return HttpResponse.json({ id: "cap-2", received_at: "2026-11-15T12:00:00Z", lane: "internal", source: "web", text: capturedBody.text ?? "" });
       }),
     );
@@ -724,8 +771,8 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    const objectiveBox = screen.getByLabelText("Scope & acceptance criteria");
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    const objectiveBox = screen.getByLabelText("What do you want done?");
     await user.type(objectiveBox, "Initial task");
 
     await openCaptureSettings(user);
@@ -739,14 +786,19 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await user.type(objectiveBox, " with extra details");
     expect(screen.getByText(/Local checkout prepared: \/home\/flyfission\/projects\/\.worktrees\/Control-Rod\/cr-initial-task/i)).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "Capture change" }));
+    await user.click(screen.getByRole("button", { name: "Add card" }));
     await waitFor(() => expect(capturedBody).not.toBeNull());
     expect(capturedBody!.text).toContain("[branch:cr/initial-task]");
-    expect(capturedBody!.text).toContain("[workspace:/home/flyfission/projects/.worktrees/Control-Rod/cr-initial-task]");
+    expect(capturedBody!.checkout).toEqual({
+      repo: "Control-Rod",
+      local_path: "/home/flyfission/projects/.worktrees/Control-Rod/cr-initial-task",
+      workspace_root: "/home/flyfission/projects",
+      branch: "cr/initial-task",
+    });
 
     // Re-open, prepare again, then change explicit branch in capture settings -> clears preparedPath
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.type(screen.getByLabelText("Scope & acceptance criteria"), "Second task");
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.type(screen.getByLabelText("What do you want done?"), "Second task");
     await openCaptureSettings(user);
     await user.click(screen.getByRole("button", { name: "Prepare local workspace" }));
     expect(await screen.findByText(/Local checkout prepared: \/home\/flyfission\/projects\/\.worktrees\/Control-Rod\/cr-second-task/i)).toBeTruthy();
@@ -794,7 +846,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
     await user.selectOptions(repoSelect, "Repo-A");
@@ -869,7 +921,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
     await user.selectOptions(repoSelect, "Repo-A");
@@ -944,7 +996,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
     await user.selectOptions(repoSelect, "Control-Rod");
@@ -956,12 +1008,12 @@ describe("engineering mode toggle and NewWorkModal", () => {
     expect(screen.getByText(/Saved defaults for Software mode/i)).toBeTruthy();
 
     // Trigger validation error
-    await user.click(screen.getByRole("button", { name: "Capture change" }));
+    await user.click(screen.getByRole("button", { name: "Add card" }));
     expect(screen.getByRole("alert").textContent).toContain("Enter an objective or scope before capturing.");
 
     // Close via Cancel and reopen -> stale preparedPath, defaultsNotice, and error are cleared
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     expect(screen.queryByText(/Local checkout prepared:/i)).toBeNull();
     expect(screen.queryByText(/Saved defaults for Software mode/i)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -970,7 +1022,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await openCaptureSettings(user);
     await user.click(screen.getByRole("button", { name: "Prepare local workspace" }));
     expect(screen.getByRole("button", { name: "Preparing workspace…" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Esc" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
 
     resolveSecond(
       HttpResponse.json({
@@ -982,7 +1034,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
       }),
     );
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const btnAfterReopen = screen.getByRole("button", { name: "Prepare local workspace" }) as HTMLButtonElement;
     expect(btnAfterReopen.disabled).toBe(false);
@@ -995,7 +1047,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     mockDialogMethods();
 
     let attempt = 0;
-    let capturedBody: { text?: string } | null = null;
+    let capturedBody: NewCapture | null = null;
     server.use(
       http.get("*/inbox", () => HttpResponse.json({ items: [] })),
       http.get("*/runtimes", () =>
@@ -1027,10 +1079,19 @@ describe("engineering mode toggle and NewWorkModal", () => {
             local_path: "/home/flyfission/projects/.worktrees/Control-Rod/cr-server-assigned-branch",
           });
         }
+        if (attempt === 4) {
+          return HttpResponse.json({
+            ok: true,
+            strategy: "worktree",
+            repo: "Control-Rod",
+            branch: "cr/fix-bug-2",
+            local_path: "/home/flyfission/projects/.worktrees/Control-Rod/cr-fix-bug-2",
+          });
+        }
         return HttpResponse.json({ code: "git_error", message: "git worktree add failed" }, { status: 500 });
       }),
       http.post("*/captures", async ({ request }) => {
-        capturedBody = (await request.json()) as { text?: string };
+        capturedBody = (await request.json()) as NewCapture;
         return HttpResponse.json({ id: "cap-3", received_at: "2026-11-15T12:00:00Z", lane: "internal", source: "web", text: capturedBody.text ?? "" });
       }),
     );
@@ -1038,8 +1099,8 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.type(screen.getByLabelText("Scope & acceptance criteria"), "Fix bug");
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.type(screen.getByLabelText("What do you want done?"), "Fix bug");
     await openCaptureSettings(user);
     const repoSelect = await screen.findByLabelText("Repository");
     await user.selectOptions(repoSelect, "Control-Rod");
@@ -1051,10 +1112,72 @@ describe("engineering mode toggle and NewWorkModal", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("git worktree add failed");
     expect(screen.queryByText(/Local checkout prepared:/i)).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Capture change" }));
+    // Add prepares again rather than send a card with no checkout. A failed prepare sends nothing (WEB-4).
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+    await waitFor(() => expect(attempt).toBe(3));
+    expect((await screen.findByRole("alert")).textContent).toContain("git worktree add failed");
+    expect(capturedBody).toBeNull();
+
+    // The next Add prepares a fresh checkout and binds the card to it, never to the stale one.
+    await user.click(screen.getByRole("button", { name: "Add card" }));
     await waitFor(() => expect(capturedBody).not.toBeNull());
-    expect(capturedBody!.text).not.toContain("[workspace:");
-    expect(capturedBody!.text).toContain("[branch:cr/fix-bug]");
+    expect(capturedBody!.text).toContain("[branch:cr/fix-bug-2]");
+    expect(capturedBody!.checkout?.local_path).toBe("/home/flyfission/projects/.worktrees/Control-Rod/cr-fix-bug-2");
+    expect(capturedBody!.checkout?.local_path).not.toContain("cr-server-assigned-branch");
+  });
+
+  it("removes the worktree Add made when the box is closed before the change is sent (WEB-4)", async () => {
+    saveMode("software");
+    resetWorkDefaults("software");
+    mockDialogMethods();
+
+    let release: () => void = () => undefined;
+    const removed: unknown[] = [];
+    let captured = false;
+    server.use(
+      http.get("*/inbox", () => HttpResponse.json({ items: [] })),
+      http.get("*/runtimes", () =>
+        HttpResponse.json({ runtimes: [{ runtime: "claude", ready: true, login_checked: false, models: ["default"] }], pins: [] }),
+      ),
+      http.get("*/repos", () =>
+        HttpResponse.json({
+          workspace_root: "/home/flyfission/projects",
+          local: [{ name: "Control-Rod", path: "/home/flyfission/projects/Control-Rod", branch: "main", remote_url: null, dirty: false }],
+          github: [],
+          github_error: null,
+        }),
+      ),
+      http.post("*/repos/materialize", async () => {
+        await new Promise<void>((r) => { release = r; });
+        return HttpResponse.json({
+          ok: true, strategy: "worktree", repo: "Control-Rod", branch: "cr/fix-bug",
+          local_path: "/home/flyfission/projects/.worktrees/Control-Rod/cr-fix-bug",
+          repo_path: "/home/flyfission/projects/Control-Rod",
+        });
+      }),
+      http.post("*/repos/remove", async ({ request }) => {
+        removed.push(await request.json());
+        return HttpResponse.json({ ok: true });
+      }),
+      http.post("*/captures", () => {
+        captured = true;
+        return HttpResponse.json({ id: "cap-4", received_at: "2026-11-28T12:00:00Z", lane: "internal", source: "web", text: "" });
+      }),
+    );
+
+    await renderPage(<Shell session={ben}><p>app</p></Shell>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.type(screen.getByLabelText("What do you want done?"), "Fix bug");
+    await openCaptureSettings(user);
+    await user.selectOptions(await screen.findByLabelText("Repository"), "Control-Rod");
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+    expect(await screen.findByText(/Preparing local workspace/i)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    release();
+    await waitFor(() => expect(removed).toHaveLength(1));
+    expect(removed[0]).toMatchObject({ worktree_path: "/home/flyfission/projects/.worktrees/Control-Rod/cr-fix-bug", repo_path: "/home/flyfission/projects/Control-Rod" });
+    expect(captured).toBe(false);
   });
 
   it("defensively validates corrupt localStorage values in loadWorkDefaults and renders NewWorkModal safely", async () => {
@@ -1105,8 +1228,8 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    expect(screen.getByRole("heading", { name: "New change request" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    expect(screen.getByRole("heading", { name: "New card" })).toBeTruthy();
   });
 
   it("renders an error alert when /repos fails", async () => {
@@ -1131,7 +1254,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Repository scan failed");
@@ -1177,7 +1300,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
 
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     await user.click(screen.getByRole("button", { name: "Prepare local workspace" }));
     expect(await screen.findByText(/Local checkout prepared: \/home\/flyfission\/projects\/\.worktrees\/Control-Rod\/cr-work-package/i)).toBeTruthy();
@@ -1192,7 +1315,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     const capturePromise = new Promise<Response>((res) => {
       resolveCapture = res;
     });
-    const capturedPayload: { text?: string; lane?: string } = {};
+    const capturedPayload: Partial<NewCapture> = {};
 
     server.use(
       http.get("*/inbox", () => HttpResponse.json({ items: [] })),
@@ -1209,7 +1332,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
         HttpResponse.json({ workspace_root: "/home/flyfission/projects", local: [], github: [], github_error: null }),
       ),
       http.post("*/captures", async ({ request }) => {
-        Object.assign(capturedPayload, (await request.json()) as { text?: string; lane?: string });
+        Object.assign(capturedPayload, (await request.json()) as NewCapture);
         return capturePromise;
       }),
     );
@@ -1218,23 +1341,23 @@ describe("engineering mode toggle and NewWorkModal", () => {
     const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    const objectiveBox = screen.getByLabelText("Scope & acceptance criteria") as HTMLTextAreaElement;
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    const objectiveBox = screen.getByLabelText("What do you want done?") as HTMLTextAreaElement;
     await user.type(objectiveBox, "First pending objective");
-    await user.click(screen.getByRole("button", { name: "Capture change" }));
+    await user.click(screen.getByRole("button", { name: "Add card" }));
 
-    expect(screen.getByRole("button", { name: "Capturing…" })).toBeTruthy();
-    expect((screen.getByRole("button", { name: "Capturing…" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Adding…" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Adding…" }) as HTMLButtonElement).disabled).toBe(true);
 
     // Close modal while capture is in flight, then reopen and start typing a new objective
     await user.click(screen.getByRole("button", { name: "Cancel" }));
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
 
     // Reopened modal's submit button must NOT be stuck disabled
-    const submitBtn = screen.getByRole("button", { name: "Capture change" }) as HTMLButtonElement;
+    const submitBtn = screen.getByRole("button", { name: "Add card" }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
 
-    const reopenedBox = screen.getByLabelText("Scope & acceptance criteria") as HTMLTextAreaElement;
+    const reopenedBox = screen.getByLabelText("What do you want done?") as HTMLTextAreaElement;
     await user.clear(reopenedBox);
     await user.type(reopenedBox, "Brand new objective");
 
@@ -1256,7 +1379,7 @@ describe("engineering mode toggle and NewWorkModal", () => {
     // Reopened modal stays open, new objective is preserved, and no stale error is shown
     const dialog = document.querySelector("dialog.cr-modal");
     expect(dialog?.hasAttribute("open")).toBe(true);
-    expect((screen.getByLabelText("Scope & acceptance criteria") as HTMLTextAreaElement).value).toBe("Brand new objective");
+    expect((screen.getByLabelText("What do you want done?") as HTMLTextAreaElement).value).toBe("Brand new objective");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -1290,19 +1413,19 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    await user.type(screen.getByLabelText("Scope & acceptance criteria"), "Failing objective");
-    await user.click(screen.getByRole("button", { name: "Capture change" }));
-    expect(screen.getByRole("button", { name: "Capturing…" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    await user.type(screen.getByLabelText("What do you want done?"), "Failing objective");
+    await user.click(screen.getByRole("button", { name: "Add card" }));
+    expect(screen.getByRole("button", { name: "Adding…" })).toBeTruthy();
 
     // Close via Esc while capture is in flight, then reopen and enter a fresh objective
-    await user.click(screen.getByRole("button", { name: "Esc" }));
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
 
-    const submitBtn = screen.getByRole("button", { name: "Capture change" }) as HTMLButtonElement;
+    const submitBtn = screen.getByRole("button", { name: "Add card" }) as HTMLButtonElement;
     expect(submitBtn.disabled).toBe(false);
 
-    const reopenedBox = screen.getByLabelText("Scope & acceptance criteria") as HTMLTextAreaElement;
+    const reopenedBox = screen.getByLabelText("What do you want done?") as HTMLTextAreaElement;
     await user.clear(reopenedBox);
     await user.type(reopenedBox, "Recovered objective");
 
@@ -1315,9 +1438,9 @@ describe("engineering mode toggle and NewWorkModal", () => {
     // Reopened modal stays open, objective preserved, and no stale error alert appears
     const dialog = document.querySelector("dialog.cr-modal");
     expect(dialog?.hasAttribute("open")).toBe(true);
-    expect((screen.getByLabelText("Scope & acceptance criteria") as HTMLTextAreaElement).value).toBe("Recovered objective");
+    expect((screen.getByLabelText("What do you want done?") as HTMLTextAreaElement).value).toBe("Recovered objective");
     expect(screen.queryByRole("alert")).toBeNull();
-    expect((screen.getByRole("button", { name: "Capture change" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Add card" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("refuses submission and retains draft when composed header + objective exceeds CAPTURE_LIMIT", async () => {
@@ -1349,19 +1472,19 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
-    const objectiveBox = screen.getByLabelText("Scope & acceptance criteria") as HTMLTextAreaElement;
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
+    const objectiveBox = screen.getByLabelText("What do you want done?") as HTMLTextAreaElement;
     // Objective itself is under CAPTURE_LIMIT, but the composed metadata header pushes body.length over CAPTURE_LIMIT.
     const longObjective = "a".repeat(CAPTURE_LIMIT - 20);
     fireEvent.change(objectiveBox, { target: { value: longObjective } });
 
-    await user.click(screen.getByRole("button", { name: "Capture change" }));
+    await user.click(screen.getByRole("button", { name: "Add card" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(CAPTURE_LIMIT.toLocaleString());
     expect(alert.textContent).toMatch(/too long/i);
     expect(captureCalled).toBe(false);
-    expect((screen.getByLabelText("Scope & acceptance criteria") as HTMLTextAreaElement).value).toBe(longObjective);
+    expect((screen.getByLabelText("What do you want done?") as HTMLTextAreaElement).value).toBe(longObjective);
   });
 
   it("resets stale project defaults when switching from an active project back to All Software", async () => {
@@ -1395,15 +1518,83 @@ describe("engineering mode toggle and NewWorkModal", () => {
     await renderPage(<Shell session={ben}><p>app</p></Shell>);
     const user = userEvent.setup();
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     expect((screen.getByLabelText("Repository") as HTMLSelectElement).value).toBe("alpha-repo");
 
-    await user.click(screen.getByRole("button", { name: "Esc" }));
+    await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: /All Software/i }));
 
-    await user.click(screen.getByRole("button", { name: /\+ New change/i }));
+    await user.click(screen.getByRole("button", { name: /\+ New card/i }));
     await openCaptureSettings(user);
     expect((screen.getByLabelText("Repository") as HTMLSelectElement).value).toBe("");
+  });
+});
+
+describe("NewWorkModal: the prompt bar's repository decides the project", () => {
+  beforeEach(() => server.use(http.get("*/scrams", () => HttpResponse.json({ scrams: [] }))));
+  afterEach(() => {
+    localStorage.removeItem("cr.projects.v1:ben");
+    localStorage.removeItem("cr.active-project:ben");
+  });
+
+  async function openWith(prefill: { repo: string; folder: string; objective: string; project_id?: string }) {
+    saveMode("software");
+    resetWorkDefaults("software");
+    mockDialogMethods();
+    const d = factoryDefaults("software");
+    const mk = (id: string, name: string, repo: string, lane: WorkspaceProject["lane"], drafting: "codex" | "claude"): WorkspaceProject => ({
+      id, name, mode: "software", repo, repoStrategy: "worktree", workspaceRoot: "/r", lane, status: "active",
+      author: d.author, checker: d.checker, laneAgents: { drafting, "agent-check": drafting === "codex" ? "claude" : "codex" },
+      createdAt: "2026-11-15T12:00:00Z",
+    });
+    hydrateServerProjects("ben", [
+      mk("proj-a", "Alpha", "alpha", "client-confidential", "codex"),
+      mk("proj-b", "Bravo", "bravo", "internal", "claude"),
+    ]);
+    selectProject("ben", "proj-a");
+    const captures: { text: string; lane: string }[] = [];
+    server.use(
+      http.get("*/runtimes", () => HttpResponse.json({ runtimes: [], pins: [] })),
+      http.get("*/repos", () => HttpResponse.json({ workspace_root: "/r", local: [], github: [] })),
+      http.post("*/captures", async ({ request }) => {
+        const c = (await request.json()) as { text: string; lane: string };
+        captures.push(c);
+        return HttpResponse.json({ id: "cap-1", ...c });
+      }),
+      http.post("*/repos/materialize", async ({ request }) => {
+        const b = (await request.json()) as { repo: string; branch: string };
+        return HttpResponse.json({ ok: true, strategy: "worktree", mode: "software", repo: b.repo, branch: b.branch, local_path: `/r/.worktrees/${b.repo}/x`, repo_path: `/r/${b.repo}`, scaffolded_dirs: [] });
+      }),
+    );
+    await renderPage(
+      <WorkspaceProjectUser.Provider value="ben"><NewWorkModal open mode="software" onClose={() => undefined} prefill={prefill} /></WorkspaceProjectUser.Provider>,
+    );
+    return captures;
+  }
+
+  it("repo B (project B) while A is active: the capture carries B's id, lane and agents, not A's", async () => {
+    const captures = await openWith({ repo: "bravo", folder: "/r", objective: "do b", project_id: "proj-b" });
+    const user = userEvent.setup();
+    const summary = screen.getByRole("region", { name: "Capture defaults" });
+    expect(summary.textContent).toContain("Bravo");
+    expect(summary.textContent).toContain("Author · Claude Code");
+    await user.click(await screen.findByRole("button", { name: "Add card" }));
+    await waitFor(() => expect(captures).toHaveLength(1));
+    expect(captures[0]!.text).toContain("[project-id:proj-b]");
+    expect(captures[0]!.text).not.toContain("proj-a");
+    expect(captures[0]!.text).toContain("[repo:bravo]");
+    expect(captures[0]!.lane).toBe("internal");
+  });
+
+  it("repo C with no project while A is active: the capture goes in untagged", async () => {
+    const captures = await openWith({ repo: "charlie", folder: "/r", objective: "do c" });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add card" }));
+    await waitFor(() => expect(captures).toHaveLength(1));
+    expect(captures[0]!.text).not.toContain("[project-id:");
+    expect(captures[0]!.text).not.toContain("[project:");
+    expect(captures[0]!.text).toContain("[repo:charlie]");
+    expect(captures[0]!.lane).not.toBe("client-confidential");
   });
 });

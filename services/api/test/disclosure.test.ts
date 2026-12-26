@@ -92,6 +92,37 @@ describe("captures", () => {
     expect((await post(`/captures/${c.id}/classify`, { lane: "nonsense" })).statusCode).toBe(400);
   });
 
+  it("raises a capture to its project's default lane when the page sent a lower one", async () => {
+    await h.admin.query("insert into projects (body) values ($1)", [{ id: "prj_lane_floor", org_id: "org_local", name: "Restricted work", status: "active" }]);
+    await h.admin.query(
+      "insert into settings (key, value) values ('workspace_project_prefs:org_local', $1) on conflict (key) do update set value = excluded.value",
+      [JSON.stringify({ prj_lane_floor: { lane: "restricted" } })],
+    );
+    // A page holding a stale default sends internal; the project says restricted, so restricted wins.
+    const c = (await post("/captures", { text: "[mode:software] [project-id:prj_lane_floor]\n\nSensitive work", lane: "internal" })).json();
+    expect(c.lane).toBe("restricted");
+    const later = (await post("/captures", { text: "[project-id:prj_lane_floor]\n\nClassify me later" })).json();
+    expect((await post(`/captures/${later.id}/classify`, { lane: "public" })).json().lane).toBe("restricted");
+    // Archiving the project keeps its floor for a page that still holds the old default.
+    await h.admin.query("update projects set body = body || '{\"status\":\"retired\"}' where id = 'prj_lane_floor'");
+    expect((await post("/captures", { text: "[project-id:prj_lane_floor]\n\nAfter archive", lane: "internal" })).json().lane).toBe("restricted");
+    // A higher lane than the project's stays as sent.
+    await h.admin.query("update settings set value = $1 where key = 'workspace_project_prefs:org_local'", [JSON.stringify({ prj_lane_floor: { lane: "proprietary" } })]);
+    expect((await post("/captures", { text: "[project-id:prj_lane_floor]\n\nMore", lane: "restricted" })).json().lane).toBe("restricted");
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+  });
+
+  it("holds intake with the no-agent reason when the daemon offers nothing a card could use (#443)", async () => {
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+    const c = (await post("/captures", { text: "Nobody can take this", lane: "internal" })).json();
+    // Only the practice agents are on offer: a real card cannot use them.
+    expect((await claim(["practice", "practice-check"])).statusCode).toBe(204);
+    const [held] = await queuedFor(c.id);
+    expect(held!.body.waiting_reason).toMatch(/^No agent is ready, so intake can't start\. Open Setup/);
+    expect(held!.body.waiting_reason).not.toMatch(/lane admits none/);
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+  });
+
   it("holds a proprietary capture from the subscription CLIs, with the reason recorded, and gives it to a local runtime", async () => {
     await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
     const c = (await post("/captures", { text: "Client drawings attached", lane: "proprietary" })).json();
@@ -108,9 +139,11 @@ describe("captures", () => {
 
   it("does not classify a capture for a member without lane authority", async () => {
     await h.admin.query(`insert into members (body) values ('{"id":"mem_nolane","org_id":"org_local","user_name":"nolane","display_name":"No Lane","status":"active"}')`);
+    // They hold a passkey of their own, and the session names it.
+    await h.admin.query("insert into credentials (id, user_name, public_key, counter, transports) values ('cred-nolane', 'nolane', '\\x00', 0, '{}')");
     const token = "nolane-session";
     const { createHash } = await import("node:crypto");
-    await h.admin.query("insert into sessions (token_hash, user_name, expires_at) values ($1, 'nolane', now() + interval '1 day')", [createHash("sha256").update(token).digest("hex")]);
+    await h.admin.query("insert into sessions (token_hash, user_name, expires_at, credential_id) values ($1, 'nolane', now() + interval '1 day', 'cred-nolane')", [createHash("sha256").update(token).digest("hex")]);
     const asNoLane = (url: string, payload: unknown) => h.app.inject({ method: "POST", url, headers: { cookie: `cr_session=${token}`, origin: ORIGIN }, payload: payload as object });
     const c = await asNoLane("/captures", { text: "From someone without lane authority", lane: "internal" });
     expect(c.statusCode, c.body).toBe(201);
@@ -157,6 +190,20 @@ describe("every source a job carries", () => {
   };
   const example = () => parse(readFileSync(new URL("../../../spec/examples/work-package.hvac-load-calc.yaml", import.meta.url), "utf8"));
   const waiting = async (runId: string) => (await h.db.query("select body->>'waiting_reason' as r from runs where id = $1", [runId])).rows[0].r;
+
+  it("holds an author run for want of any agent, never blaming its lane, when only practice agents are ready", async () => {
+    await h.admin.query("update runs set status = 'stopped' where status = 'queued'");
+    await h.admin.query("insert into packages (id, revision, status, body) values ('WP-NO-AGENT', 0, 'released', $1)",
+      [{ ...example(), id: "WP-NO-AGENT", revision: 0, status: "released", data_lane: "internal", design_inputs: [] }]);
+    const runId = await queueAuthor("WP-NO-AGENT");
+    expect((await claim(["practice", "practice-check"])).statusCode).toBe(204);
+    expect(await waiting(runId)).toMatch(/^No agent is ready to do this\. Open Setup/);
+    // Once an agent is ready it starts on its own.
+    const started = await claim(["claude", "codex"]);
+    expect(started.statusCode).toBe(200);
+    expect(started.json().run.id).toBe(runId);
+    await h.admin.query("update runs set status = 'stopped' where status in ('queued', 'running')");
+  });
 
   it("holds a legacy package whose capture was never classified", async () => {
     const c = (await post("/captures", { text: "Never classified" })).json();

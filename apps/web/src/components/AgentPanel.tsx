@@ -1,12 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, explain } from "../api/client.js";
 import type { NormalizedEvent, Run } from "../api/types.js";
 import { isVisible } from "../lib/live.js";
 import { sessionGeneration, stillCurrent } from "../lib/session.js";
-import { story } from "../features/case/story.js";
-import { StoryLine, allRunEvents } from "../features/case/StoryLine.js";
+import { type StoryStep, story } from "../features/case/story.js";
+import { StoryLine } from "../features/case/StoryLine.js";
+import { isLive, isNearBottom, pickRun, useRunEvents, usePollMs } from "./run-tail.js";
 import { canStop, runState, runStatusText } from "./RunLog.js";
 import { StateMark } from "./StateMark.js";
 import { VendorBadge } from "./VendorBadge.js";
@@ -14,30 +15,26 @@ import { VendorBadge } from "./VendorBadge.js";
 /** How many of the latest steps the panel shows; the full story is on the case page. */
 export const PANEL_STEPS = 200;
 
-const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check", "requirements-preparer": "Requirements preparation", "technical-preparer": "Technical preparation" };
+export { BOTTOM_PIN_THRESHOLD_PX, FALLBACK_POLL_MS, LIVE_SAFETY_POLL_MS, isNearBottom, pickRun } from "./run-tail.js";
 
-const stamp = (r: Run) => Date.parse(r.finished_at ?? r.started_at ?? r.queued_at);
-const isLive = (r: Run) => r.status === "running" || r.status === "queued";
+const CommittedSteps = memo(function CommittedSteps({ steps }: { steps: readonly StoryStep[] }) {
+  return (
+    <>
+      {steps.map((s) => (
+        <StoryLine key={s.seq} step={s} />
+      ))}
+    </>
+  );
+});
 
-/**
- * The run the panel follows: the one asked for, else the newest live run, else the newest run.
- * Undefined when the package has no runs.
- */
-export function pickRun(runs: readonly Run[], runId?: string): Run | undefined {
-  if (runId !== undefined) {
-    const asked = runs.find((r) => r.id === runId);
-    if (asked) return asked;
-  }
-  const newest = [...runs].sort((a, b) => stamp(b) - stamp(a));
-  return newest.find(isLive) ?? newest[0];
-}
+export const ROLE_WORDS: Record<string, string> = { intake: "Intake", author: "Author", "pre-check": "Pre-check", "requirements-preparer": "Requirements preparation", "technical-preparer": "Technical preparation" };
 
 /**
  * The agent panel (click-to-talk design, slice S1): what an agent on a card is doing, as a live,
  * terminal-style transcript drawn from the run's recorded events. Every line maps to an event the
  * daemon reported; nothing is shown that the record does not hold. A controlled run takes one
- * prompt and cannot be steered (ADR 0020; board design K1), so the panel offers Stop and points to
- * the Return decision, whose reason the next run receives as direction.
+ * prompt (ADR 0020; board design K1), so a note from the card's drawer stops it and starts the next
+ * run with the note (issue #383).
  */
 export function AgentPanel({ packageId, runId, showStop = true }: { packageId: string; runId?: string; showStop?: boolean }) {
   const view = useQuery({ queryKey: ["package", packageId], queryFn: () => api.packageView(packageId) });
@@ -90,20 +87,9 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
 }) {
   const qc = useQueryClient();
   const live = isLive(run);
-  const key = ["run-events", packageId, run.id, run.status] as const;
+  const pollMs = usePollMs();
   const windowKey = ["run-transcript", packageId, run.id] as const;
-  const legacy = useQuery({
-    queryKey: key,
-    enabled: !bounded,
-    queryFn: async () => {
-      const held = qc.getQueryData<Awaited<ReturnType<typeof allRunEvents>>>(key);
-      const last = held?.at(-1)?.seq;
-      if (held === undefined || last === undefined) return allRunEvents(packageId, run.id);
-      const fresh = await allRunEvents(packageId, run.id, last);
-      return fresh.length === 0 ? held : [...held, ...fresh];
-    },
-    refetchInterval: () => (live && isVisible() ? 2000 : false),
-  });
+  const legacy = useRunEvents(packageId, run, !bounded);
   const window = useQuery({
     queryKey: windowKey,
     enabled: bounded,
@@ -128,7 +114,7 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
       }
       return mergeTranscript(held, incoming);
     },
-    refetchInterval: () => (live && isVisible() ? 2000 : false),
+    refetchInterval: () => (live && isVisible() ? pollMs : false),
   });
   const priorStatus = useRef(run.status);
   useEffect(() => {
@@ -175,8 +161,13 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
   const [frozen, setFrozen] = useState<typeof steps | null>(null);
   const shownAll = frozen ?? steps;
   const shown = bounded ? shownAll : shownAll.slice(-PANEL_STEPS);
+  const splitTail = live && frozen === null && shown.length > 0;
+  const committedSteps = splitTail ? shown.slice(0, -1) : shown;
+  const tailStep = splitTail ? shown[shown.length - 1] : undefined;
   const terminal = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLOListElement>(null);
   const restored = useRef(false);
+  const pinnedToBottom = useRef(true);
   const initialPosition = useRef({
     anchor: Number.isSafeInteger(initialAnchor) ? initialAnchor : undefined,
     offset: Number.isFinite(initialScroll) ? initialScroll : 0,
@@ -195,10 +186,36 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
     const item = anchor === undefined ? null : el.querySelector(`[data-story-seq="${anchor}"]`);
     const offset = initialPosition.current.offset;
     el.scrollTop = item ? el.scrollTop + item.getBoundingClientRect().top - el.getBoundingClientRect().top + offset : offset;
+    pinnedToBottom.current =
+      initialPosition.current.anchor === undefined && initialPosition.current.offset === 0
+        ? true
+        : isNearBottom(el);
     restored.current = true;
   }, [anchor, fetchBeforeAnchor, shown.length]);
 
-  function rememberScroll(el: HTMLDivElement) {
+  useLayoutEffect(() => {
+    const el = terminal.current;
+    if (!el || !restored.current || !live || frozen !== null || !pinnedToBottom.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [shown.length, live, frozen]);
+
+  useEffect(() => {
+    const el = terminal.current;
+    const list = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!restored.current || !live || frozen !== null || !pinnedToBottom.current) return;
+      el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    if (list) observer.observe(list);
+    return () => observer.disconnect();
+  }, [live, frozen, shown.length > 0]);
+
+  function handleScroll(el: HTMLDivElement) {
+    if (restored.current) {
+      pinnedToBottom.current = isNearBottom(el);
+    }
     if (!onScroll || !restored.current) return;
     const top = el.getBoundingClientRect().top;
     const item = Array.from(el.querySelectorAll<HTMLElement>("[data-story-seq]")).find(
@@ -271,11 +288,10 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
               The transcript could not be refreshed; it may be missing the latest steps.
             </p>
           )}
-          <div ref={terminal} onScroll={(event) => rememberScroll(event.currentTarget)} className="agent-term" role="log" aria-live={live && frozen === null ? "polite" : "off"} aria-label={`${role} transcript`}>
-            <ol className="story">
-              {shown.map((s) => (
-                <StoryLine key={s.seq} step={s} />
-              ))}
+          <div ref={terminal} onScroll={(event) => handleScroll(event.currentTarget)} className="agent-term" role="log" aria-live={live && frozen === null ? "polite" : "off"} aria-label={`${role} transcript`}>
+            <ol ref={listRef} className="story">
+              <CommittedSteps steps={committedSteps} />
+              {tailStep && <StoryLine key={tailStep.seq} step={tailStep} />}
             </ol>
           </div>
         </>
@@ -293,8 +309,7 @@ export function RunTranscript({ packageId, run, showStop, bounded = false, initi
         )}
         {!bounded && (
           <p className="muted small">
-            This run took one prompt and cannot be steered. To change what the next run does, return the work with a direction; the next run
-            receives it.
+            This run took one prompt. A note sent from the card stops it and starts the next run with your note and the work so far.
           </p>
         )}
       </footer>

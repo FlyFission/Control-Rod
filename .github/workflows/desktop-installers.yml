@@ -1,0 +1,455 @@
+name: desktop-installers
+
+# Builds the Control Rod desktop installers, each on its own OS and architecture because the staged
+# daemon and embedded PostgreSQL binaries are the runner's (change records
+# .nuclear/changes/desktop-dmg-release/ and .nuclear/changes/desktop-windows-linux/, docs/desktop.md):
+#
+# - macOS .dmg on an Apple Silicon and an Intel Mac
+# - Windows .exe (NSIS, per-user, x64), unsigned
+# - Linux AppImage and .deb on x64 and arm64
+#
+# - Pull request touching what ships inside the app: installers kept as run artifacts (.dmg ad-hoc
+#   signed), and the .deb installed and proven on stock Ubuntu. No secret.
+# - Release: create it as a draft, then run this workflow by hand with its tag. It builds the draft's
+#   commit, proves the .deb on stock Ubuntu, tags that commit, and attaches every installer and
+#   SHA256SUMS to the draft. Publish once the assets are there; publishing rebuilds the website.
+#   Publishing a release that has no installers yet builds and attaches them the same way.
+# - The .dmg is Developer ID signed and notarized when the secrets are set (ad-hoc otherwise).
+# No schedule: it runs only on these events.
+on:
+  pull_request:
+    # Everything the app bundles, so a change that breaks the installed app is caught here.
+    paths:
+      - apps/desktop/**
+      - apps/web/**
+      - services/api/**
+      - daemon/**
+      - governance/**
+      - scripts/**
+      - package.json
+      - pnpm-lock.yaml
+      - .github/workflows/desktop-installers.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build and attach the installers to (for example v0.2.0)
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-installers-${{ github.event.pull_request.number || github.event.release.tag_name || inputs.tag }}
+  # Only a pull request's older run is cancelled. A release run cancelled mid-upload would leave a
+  # release with some installers, so release runs for one tag queue instead.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  resolve:
+    # Which commit to build and which release to attach to. Draft releases are visible only to a
+    # token that can write; this job checks nothing out and runs no repository code.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.r.outputs.sha }}
+      tag: ${{ steps.r.outputs.tag }}
+      skip: ${{ steps.r.outputs.skip }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          MAIN: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            echo "sha=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag $TAG is not vX.Y.Z" >&2
+            exit 1
+          fi
+          release="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)][0]')"
+          if [ -z "$release" ] || [ "$release" = null ]; then
+            echo "No release has the tag $TAG. Create it (as a draft) first." >&2
+            exit 1
+          fi
+          assets="$(jq '[.assets[].name | select(startswith("Control-Rod-"))] | length' <<<"$release")"
+          sums="$(jq '[.assets[].name | select(. == "SHA256SUMS")] | length' <<<"$release")"
+          if [ "$EVENT" = release ] && [ "$assets" = 7 ] && [ "$sums" = 1 ]; then
+            echo "The release already has its installers, built from the draft. Nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$assets" != 0 ] || [ "$sums" != 0 ]; then
+            echo "Release $TAG has an incomplete set of installers ($assets of 7, SHA256SUMS $sums). Delete them from the release, then run this workflow by hand with the tag." >&2
+            exit 1
+          fi
+          if sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha 2>/dev/null)"; then
+            echo "Building the existing tag $TAG at $sha."
+          else
+            target="$(jq -r .target_commitish <<<"$release")"
+            sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$target" --jq .sha)"
+            echo "Tag $TAG does not exist yet: building the draft's target $target at $sha."
+          fi
+          # The build below holds the signing secrets, so it builds only a commit that came through
+          # main (and its pull request checks), never a tag or target pointing anywhere else.
+          on_main="$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$MAIN" --jq .status)"
+          if [ "$on_main" != identical ] && [ "$on_main" != ahead ]; then
+            echo "Release $TAG points at $sha, which is not on $MAIN. Tag a commit that is on it." >&2
+            exit 1
+          fi
+          { echo "sha=$sha"; echo "tag=$TAG"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    if: needs.resolve.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is Apple Silicon, macos-15-intel an Intel Mac; ubuntu-24.04-arm is arm64 Linux.
+        # Each builds its own arch only: the staged daemon and PostgreSQL binaries are the runner's.
+        include:
+          - { os: macos-15, installers: "Control-Rod-*.dmg" }
+          - { os: macos-15-intel, installers: "Control-Rod-*.dmg" }
+          - { os: windows-2025, installers: "Control-Rod-*.exe" }
+          - { os: ubuntu-24.04, installers: "Control-Rod-*.AppImage Control-Rod-*.deb" }
+          - { os: ubuntu-24.04-arm, installers: "Control-Rod-*.AppImage Control-Rod-*.deb" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        # Git Bash on Windows, so every step reads the same on every runner.
+        shell: bash
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      # Git on Windows turns LF into CRLF on checkout; the web build compares generated files byte for byte.
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.sha }}
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          # The mise release itself, so no job floats to a newer one (checked against its signed checksums).
+          version: 2026.12.0
+          install_args: go node pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: App version from the release tag
+        if: env.RELEASE_TAG != ''
+        working-directory: apps/desktop
+        run: |
+          version="${RELEASE_TAG#v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Release tag $RELEASE_TAG is not vX.Y.Z" >&2
+            exit 1
+          fi
+          npm pkg set version="$version"
+
+      - name: Build the installers (pull request; the .dmg ad-hoc signed)
+        if: env.RELEASE_TAG == ''
+        env:
+          # electron-builder skips all signing on pull requests unless told otherwise, and an
+          # unsigned Electron app is "damaged" on Apple Silicon. No secret is in this step.
+          CSC_FOR_PULL_REQUEST: "true"
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: node scripts/build-desktop.mjs
+
+      - name: Build the installers (release; the .dmg signed and notarized when the secrets are set)
+        if: env.RELEASE_TAG != ''
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: |
+          # An unset secret arrives as an empty string; drop it so the build falls back to ad-hoc.
+          for v in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            [ -n "${!v}" ] || unset "$v"
+          done
+          node scripts/build-desktop.mjs
+
+      - name: Check the signature
+        if: runner.os == 'macOS'
+        run: |
+          app="$(find apps/desktop/release -maxdepth 2 -name 'Control Rod.app' -type d | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if spctl --assess --type execute --verbose "$app" 2>&1; then
+            echo "Gatekeeper accepts the app: signed and notarized."
+          else
+            echo "Ad-hoc signed: a downloaded copy needs Open Anyway once."
+          fi
+
+      - name: Prove each installer installs and starts
+        working-directory: apps/desktop/release
+        env:
+          INSTALLERS: ${{ matrix.installers }}
+        # Unquoted on purpose: INSTALLERS holds fixed glob patterns from the matrix above.
+        run: node ../verify-installer.mjs $INSTALLERS
+
+      - name: The one-line installer installs the .dmg and the controlrod command
+        # scripts/install.sh, pointed at this build through a local releases list, into a scratch
+        # Applications folder. The command it writes must run the app's own launcher and daemon.
+        if: runner.os == 'macOS'
+        run: |
+          dmg="$(cd apps/desktop/release && ls Control-Rod-*.dmg)"
+          tag="v$(node -p "require('./apps/desktop/package.json').version")"
+          rel="$RUNNER_TEMP/release"
+          mkdir -p "$rel/download/$tag" "$RUNNER_TEMP/Applications"
+          cp "apps/desktop/release/$dmg" "$rel/download/$tag/"
+          (cd "$rel/download/$tag" && shasum -a 256 "$dmg" > SHA256SUMS)
+          printf '[{"tag_name":"%s","assets":[{"name":"%s","browser_download_url":"file://%s"},{"name":"SHA256SUMS","browser_download_url":"file://%s"}]}]' \
+            "$tag" "$dmg" "$rel/download/$tag/$dmg" "$rel/download/$tag/SHA256SUMS" > "$rel/releases.json"
+          CONTROLROD_RELEASES_API="file://$rel/releases.json" CONTROLROD_APP_DIR="$RUNNER_TEMP/Applications" \
+            CONTROLROD_BIN_DIR="$RUNNER_TEMP/bin" sh scripts/install.sh
+          test -d "$RUNNER_TEMP/Applications/Control Rod.app"
+          # Go is off the PATH, so a command that tried to build the daemon would fail here.
+          env PATH=/usr/bin:/bin "$RUNNER_TEMP/bin/controlrod" --version
+          out="$(env PATH=/usr/bin:/bin CONTROLROD_HOME="$RUNNER_TEMP/cli-home" "$RUNNER_TEMP/bin/controlrod" agents check 2>&1 || true)"
+          echo "$out"
+          if grep -Eiq "go: not found|go build|spawnSync go|no such file" <<<"$out"; then
+            echo "controlrod did not use the app's own daemon" >&2
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: control-rod-installers-${{ matrix.os }}
+          path: |
+            apps/desktop/release/Control-Rod-*.dmg
+            apps/desktop/release/Control-Rod-*.exe
+            apps/desktop/release/Control-Rod-*.AppImage
+            apps/desktop/release/Control-Rod-*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  installed-linux:
+    # The .deb on a stock Ubuntu runner with Ubuntu's user-namespace restriction on: apt installs it
+    # with nothing else, and the installed app can start the sandboxes a check needs, including the
+    # nested one that Ubuntu 26.04 refuses from anywhere else (.nuclear/changes/ubuntu-sandbox/).
+    # No credentials: it only reads the build's artifacts.
+    needs: [resolve, build]
+    if: needs.resolve.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # arm64 on releases and runs by hand; pull requests prove x64 on both Ubuntu releases.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04", "ubuntu-26.04"]' || '["ubuntu-24.04", "ubuntu-26.04", "ubuntu-24.04-arm"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      APP: /opt/Control Rod/control-rod
+      DAEMON: /opt/Control Rod/resources/app-runtime/bin/controlrod
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: control-rod-installers-${{ matrix.os == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+          path: installers
+
+      - name: Ubuntu's user-namespace restriction is on
+        # So the proof can't pass by testing a machine without the restriction.
+        run: |
+          . /etc/os-release && echo "$PRETTY_NAME"
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" != 1 ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          fi
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = 1
+          sudo aa-status --enabled && echo "AppArmor is enabled"
+
+      # The one-line installer (scripts/install.sh) is how people install, so it is what installs here:
+      # pointed at this build through a local releases list, it checks the .deb against SHA256SUMS and
+      # installs it with apt, with nothing else installed first.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: src
+          sparse-checkout: scripts/install.sh
+          sparse-checkout-cone-mode: false
+
+      - name: The one-line installer installs the .deb with nothing else
+        run: |
+          deb="installers/$(cd installers && ls Control-Rod-*-"$(dpkg --print-architecture)".deb)"
+          depends="$(dpkg-deb -f "$deb" Depends)"
+          echo "Depends: $depends"
+          for p in bubblewrap socat; do
+            grep -Eq "(^|, )$p( |,|$)" <<<"$depends" || { echo "The .deb does not depend on $p" >&2; exit 1; }
+          done
+          tag="v$(dpkg-deb -f "$deb" Version)"
+          rel="$RUNNER_TEMP/release"
+          mkdir -p "$rel/download/$tag"
+          cp "$deb" "$rel/download/$tag/"
+          name="$(basename "$deb")"
+          (cd "$rel/download/$tag" && sha256sum "$name" > SHA256SUMS)
+          printf '[{"tag_name":"%s","assets":[{"name":"%s","browser_download_url":"file://%s"},{"name":"SHA256SUMS","browser_download_url":"file://%s"}]}]' \
+            "$tag" "$name" "$rel/download/$tag/$name" "$rel/download/$tag/SHA256SUMS" > "$rel/releases.json"
+          CONTROLROD_RELEASES_API="file://$rel/releases.json" sh src/scripts/install.sh
+          test -x "$APP" && test -x "$DAEMON"
+          sudo aa-status | grep -F "control-rod" && echo "The app's AppArmor profile is loaded"
+          # Run again: it says it is up to date and changes nothing.
+          CONTROLROD_RELEASES_API="file://$rel/releases.json" sh src/scripts/install.sh | tee "$RUNNER_TEMP/again.txt"
+          grep -q "is installed and up to date" "$RUNNER_TEMP/again.txt"
+
+      - name: On a minimal Ubuntu, like WSL's, the one-line installer ends with a working controlrod
+        # The runner image already has every library a desktop has, which hid a missing dependency
+        # once (libasound2). A bare container of the same Ubuntu has only what the .deb pulls in.
+        run: |
+          image="ubuntu:$(. /etc/os-release && echo "$VERSION_ID")"
+          rel="$RUNNER_TEMP/release"
+          docker run --rm -v "$rel:$rel:ro" -v "$PWD/src/scripts/install.sh:/install.sh:ro" \
+            -e CONTROLROD_RELEASES_API="file://$rel/releases.json" -e DEBIAN_FRONTEND=noninteractive "$image" \
+            sh -c 'apt-get update -q > /dev/null && apt-get install -y -q curl > /dev/null && sh /install.sh && controlrod --version'
+
+      - name: The controlrod terminal command uses the app's own daemon
+        # Go is off the PATH, so a command that tried to build the daemon would fail here.
+        run: |
+          test -x /usr/bin/controlrod
+          env PATH=/usr/bin:/bin controlrod --version
+          out="$(env PATH=/usr/bin:/bin CONTROLROD_HOME="$RUNNER_TEMP/cli-home" controlrod agents check 2>&1 || true)"
+          echo "$out"
+          if grep -Eiq "go: not found|go build|spawnSync go" <<<"$out"; then
+            echo "controlrod tried to build the daemon instead of using the app's" >&2
+            exit 1
+          fi
+
+      - name: Negative control, from a plain shell
+        # The case the app fixes: from outside the app's profile Ubuntu refuses it (24.04 refuses any
+        # sandbox, 26.04 a sandbox inside the checker's). If this passed, the next step would prove nothing.
+        run: |
+          set +e
+          out="$("$DAEMON" checker-nest-check)"
+          status=$?
+          set -e
+          echo "$out"
+          if [ "$status" = 0 ]; then
+            echo "A plain shell started the nested sandbox: the restriction is not in effect here" >&2
+            exit 1
+          fi
+
+      - name: Pinned Codex CLI, installed the way a user installs it
+        run: |
+          npm install -g --no-audit --no-fund --prefix "$HOME/.npm-global" "@openai/codex@0.166.0"
+          echo "$HOME/.npm-global/bin" >> "$GITHUB_PATH"
+
+      - name: A check's nested sandboxes, started through the installed app
+        # The app starts the daemon from its own executable with ELECTRON_RUN_AS_NODE=1
+        # (apps/desktop/src/lifecycle.ts), so the daemon runs in the app's AppArmor profile.
+        # checker-nest-check runs each command inside the real checker mount.
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+        run: |
+          run_in_app() {
+            ARGS="$(jq -cn '$ARGS.positional' --args checker-nest-check -- "$@")" "$APP" -e '
+              const r = require("child_process").spawnSync(process.env.DAEMON, JSON.parse(process.env.ARGS), { encoding: "utf8" });
+              process.stdout.write(r.stdout || ""); process.stderr.write(r.stderr || "");
+              process.exit(r.status ?? 1);'
+          }
+          check() {
+            local name="$1"; shift
+            local out
+            out="$(run_in_app "$@")" || { echo "$name: $out" >&2; exit 1; }
+            jq -e '.ok and (.apparmor | startswith("control-rod"))' <<<"$out" > /dev/null \
+              || { echo "$name did not run in the app's profile" >&2; exit 1; }
+            echo "$out"
+          }
+          check "Nested bubblewrap" sh -c 'cat /proc/self/attr/current; bwrap --unshare-user --unshare-net --ro-bind / / --dev /dev sh -c "cat /proc/self/attr/current; echo nested-ran"' \
+            | tee nested.txt
+          grep -q nested-ran nested.txt
+          codex="$(ls "$HOME"/.npm-global/lib/node_modules/@openai/codex/node_modules/@openai/codex-*/vendor/*/bin/codex | head -n 1)"
+          # Inside the checker mount the home folder is read-only and /tmp is the sandbox's own.
+          check "Codex sandbox" env CODEX_HOME=/tmp/codex-home sh -c \
+            'mkdir -p "$CODEX_HOME" && exec "$0" sandbox -- sh -c "echo codex-sandbox-ran; if touch /codex-denied 2>/dev/null; then echo wrote-root; fi"' "$codex" \
+            | tee codex.txt
+          grep -q codex-sandbox-ran codex.txt
+          if grep -q wrote-root codex.txt; then echo "Codex's sandbox wrote to /" >&2; exit 1; fi
+          jq -r '"\(env.ImageOS // "ubuntu"): outer bubblewrap \(.outer), private copy \(.private_copy)"' nested.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.resolve.outputs.sha }}
+          sparse-checkout: apps/desktop/verify-places.mjs
+          sparse-checkout-cone-mode: false
+          path: src
+
+      - name: Every place opens in the installed app
+        # Started the way the app starts it (apps/desktop/src/main/lifecycle.ts): the bundled launcher
+        # under the app's executable, on a fresh Control Rod home. Then a fresh first run and every
+        # place in Chromium: no uncaught error, console error, failed request or error panel. The page
+        # uses localhost, the app's own origin; the server refuses other origins.
+        env:
+          ELECTRON_RUN_AS_NODE: "1"
+          CONTROLROD_DESKTOP: "1"
+          CONTROLROD_PACKAGED: "1"
+          CONTROLROD_PORT: "7311"
+        run: |
+          export CONTROLROD_HOME="$RUNNER_TEMP/controlrod-home" CONTROLROD_DAEMON_BIN="$DAEMON"
+          (cd "/opt/Control Rod/resources/app-runtime" && "$APP" scripts/cr.mjs start --foreground --no-open > "$RUNNER_TEMP/stack.log" 2>&1 &)
+          for _ in $(seq 1 120); do curl -sf http://127.0.0.1:7311/auth/session > /dev/null && break; sleep 2; done
+          curl -sf http://127.0.0.1:7311/auth/session > /dev/null || { tail -80 "$RUNNER_TEMP/stack.log"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/places" && cd "$RUNNER_TEMP/places"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund playwright@1.65.2
+          npx playwright install --with-deps chromium
+          # Beside its playwright install, since Node resolves packages from the script's own folder.
+          cp "$GITHUB_WORKSPACE/src/apps/desktop/verify-places.mjs" .
+          node verify-places.mjs http://localhost:7311 "$CONTROLROD_HOME" "$RUNNER_TEMP/places/shots" \
+            || { tail -80 "$RUNNER_TEMP/stack.log"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: installed-places-${{ matrix.os }}
+          path: ${{ runner.temp }}/places/shots
+          if-no-files-found: ignore
+          retention-days: 14
+
+  attach:
+    # A separate job so only this one can write to the release, and it never runs on a pull request.
+    needs: [resolve, build, installed-linux]
+    if: github.event_name != 'pull_request' && needs.resolve.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: control-rod-installers-*
+          merge-multiple: true
+          path: installers
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd installers
+          files=(*.dmg *.exe *.AppImage *.deb)
+          if [ "${#files[@]}" != 7 ]; then
+            echo "Expected 7 installers, found ${#files[@]}: ${files[*]}" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS
+          # Tag the commit that was built, so publishing the draft releases exactly these installers.
+          if ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" > /dev/null 2>&1; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$SHA" > /dev/null
+          fi
+          # No --clobber: a release's installers are never replaced in place.
+          gh release upload "$RELEASE_TAG" "${files[@]}" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          attached="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
+          echo "The release has $attached assets."
+          test "$attached" -ge 8

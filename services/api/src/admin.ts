@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { defaultPolicyKey, defaultPolicyOf, parseSteps, policyOf, policyRef, signPolicy } from "./signing-policy.js";
 import type { CommandName } from "./commands/catalog.js";
 import { command } from "./commands/executor.js";
 import type { Db, Tx } from "./db/index.js";
@@ -11,17 +10,24 @@ import {
   addMember, bindRepo, checkSchema, qualificationIdFor, createProject, currentCredential, currentPolicySet, currentQualification, firstMemberOf, memberIdFor,
   recordCredential, recordDelegation, recordPolicySet, recordQualification, setStatus,
 } from "./tenancy.js";
-import { isLane } from "./disclosure.js";
+import { LANE_ORDER, isLane } from "./disclosure.js";
 import { configuredClosure, covers, declassify, downstreamOf, effectiveLane, ensureMarking } from "./markings.js";
 import { teach } from "./refusals.js";
 import { pinRuntime, rollbackRuntime } from "./runtimes.js";
 import { enrollDaemonKey, retireDaemonKey } from "./run-attestation.js";
+import { passkeysOn } from "./passkeys.js";
 import { pullScram, restartAfterScram, reviewQuarantine } from "./scram.js";
 import { sealChain } from "./seals.js";
 import { checkBudget } from "./budgets.js";
 import { getObject, recordObject, transition } from "./workbench.js";
-import { Refusal } from "./work.js";
-import { archiveWorkspaceProject, createWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
+import { Refusal } from "./refusal.js";
+import { autoDecide } from "./work.js";
+import type { WorkConfig } from "./work-types.js";
+import { enterScramGate } from "./scram.js";
+import { archiveWorkspaceProject, createWorkspaceProject, restoreWorkspaceProject, projectDefaultLane, repointWorkspaceProject, updateWorkspaceProject } from "./workspace-projects.js";
+import { defaultPracticeDir, startPracticeProject } from "./practice.js";
+import { resolveChoice } from "./work-lanes.js";
+import { saveRepoFolders } from "./repo-folders.js";
 
 /**
  * Administrative commands (specification 10.2; workbench plan task 1.5). Each declares how it is
@@ -29,6 +35,21 @@ import { archiveWorkspaceProject, createWorkspaceProject, updateWorkspaceProject
  * command name and the digest of its exact payload (`adminSubject`). Authority is checked inside the
  * writer transaction against the Member's latest qualification and active status.
  */
+
+/** The lane a new workspace project starts at; creating one below it widens where its data may go. */
+const FLOOR_LANE = "internal";
+const laneOf = (v: unknown): string | undefined => {
+  if (v === undefined) return undefined;
+  if (!isLane(v)) throw new Refusal(400, "invalid", `lane must be one of ${LANE_ORDER.join(", ")}`);
+  return v;
+};
+const LOWERING = "Lowering a data lane changes where data may go, so it is signed with your passkey";
+
+/**
+ * Keys a workspace-update press may not carry: they would set or change a signing policy, autonomy or
+ * who may approve. The request is refused and points to the signed commands.
+ */
+const POLICY_KEYS = new Set(["signing_preset", "signing_policy", "autonomy_level", "approvers"]);
 
 export interface Caller { userName: string; memberId: string; orgId: string }
 type Need = "administrator" | "policy" | "administrator+policy" | "lane" | "member";
@@ -39,7 +60,8 @@ interface AdminCommand {
   /** A command that exists in the catalog but is refused for everyone for now: its reason code. */
   unavailable?: string;
   catalog: CommandName;
-  signature: "direct" | "none";
+  /** direct: needs a passkey. none: a press. press-or-sign: a press, recorded as signed when a passkey came with it. */
+  signature: "direct" | "none" | "press-or-sign";
   need: Need;
   /** Runs inside the writer transaction after authority is confirmed. Returns what the client sees. */
   run: (c: Tx, caller: Caller, payload: Record<string, unknown>, ctx: AdminContext) => Promise<unknown>;
@@ -54,6 +76,10 @@ export interface AdminContext {
   assertion?: { credential_id: string; authenticator_data: string; client_data_json: string; signature: string };
   /** The signed subject and the challenge nonce, for records whose signature is checked again later (seals). */
   signed?: { subject: string; nonce: string };
+  /** The work configuration, for commands that let Control Rod take a step on a card at once. */
+  work?: WorkConfig;
+  /** Set when the command line's first request in a repository runs the command, not a press in the app. */
+  via?: "cli";
 }
 
 const str = (p: Record<string, unknown>, k: string, required = true): string | undefined => {
@@ -133,20 +159,6 @@ export async function authorizeInstallSetting(c: Tx, caller: Caller): Promise<vo
   const bootstrap = (orgs.rowCount ?? 0) === 1 && (await needsBootstrap(c, caller.orgId))
     && (await firstMemberOf(c, caller.orgId)) === caller.memberId;
   await authorize(c, caller, "administrator", bootstrap);
-}
-
-/** Bundled office themes: each pack's manifest and its digest. Only these can be selected. */
-export function bundledThemes(root: string): Map<string, string> {
-  const dir = join(root, "apps", "web", "public", "floor-themes");
-  const out = new Map<string, string>();
-  for (const id of readdirSync(dir)) {
-    try {
-      out.set(id, createHash("sha256").update(readFileSync(join(dir, id, "assets.json"))).digest("hex"));
-    } catch {
-      // Not a theme pack.
-    }
-  }
-  return out;
 }
 
 async function lastUsableCredential(c: Tx, memberId: string, except: string): Promise<boolean> {
@@ -273,7 +285,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "member.suspend": {
     label: "Suspend a member",
-    catalog: "admin.member-suspend", signature: "direct", need: "administrator",
+    catalog: "admin.member-suspend", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "member_id")!;
       const m = await member(c, id, caller.orgId);
@@ -299,7 +311,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "member.remove": {
     label: "Remove a member",
-    catalog: "admin.member-remove", signature: "direct", need: "administrator",
+    catalog: "admin.member-remove", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "member_id")!, reason = str(p, "reason")!;
       const m = await member(c, id, caller.orgId);
@@ -403,7 +415,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "delegation.revoke": {
     label: "Revoke a delegation",
-    catalog: "admin.delegation-revoke", signature: "direct", need: "member",
+    catalog: "admin.delegation-revoke", signature: "press-or-sign", need: "member",
     async run(c, caller, p) {
       const id = str(p, "delegation_id")!;
       const r = await c.query<{ from_member_id: string }>("select from_member_id from delegations where id = $1 and org_id = $2", [id, caller.orgId]);
@@ -418,7 +430,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.create": {
     label: "Create a project",
-    catalog: "admin.project-create", signature: "direct", need: "administrator",
+    catalog: "admin.project-create", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       return createProject(c, {
         id: idFor("prj"), org_id: caller.orgId, name: str(p, "name")!, mode: str(p, "mode")! as never,
@@ -426,24 +438,68 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
         autonomy_level: 0, status: "active",
         ...(p.default_context_profile !== undefined ? { default_context_profile: str(p, "default_context_profile")! as never } : {}),
         ...(p.default_workflow !== undefined ? { default_workflow: str(p, "default_workflow")! as never } : {}),
+        ...(p.work_lanes !== undefined ? { work_lanes: resolveChoice(p.work_lanes) } : {}),
       }, actorOf(caller));
+    },
+  },
+
+  "settings.repo-folders": {
+    label: "Choose your Repo folders",
+    // Agents only work inside these folders. Widening them is the owner's press; an agent on this
+    // Mac cannot take that press, because it holds no session.
+    catalog: "admin.repo-folders", signature: "press-or-sign", need: "administrator",
+    async run(c, _caller, p) {
+      return { folders: await saveRepoFolders(c, p.folders) };
     },
   },
 
   "project.workspace-create": {
     label: "Create a workspace project",
-    catalog: "admin.project-create", signature: "direct", need: "administrator",
-    run: createWorkspaceProject,
+    catalog: "admin.project-create", signature: "press-or-sign", need: "administrator",
+    // A press makes the project. A signing preset in the same request is a policy, so it needs the
+    // passkey: the signature over the create also signs the preset.
+    run: async (c, caller, p, ctx) => {
+      if (!ctx.assertion && p.signing_preset !== undefined) throw new Refusal(403, "signature-required", "This step needs a passkey");
+      // A project made below the starting lane widens where its data may go, like lowering one.
+      const lane = laneOf(p.lane);
+      if (!ctx.assertion && passkeysOn() && lane && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(FLOOR_LANE)) throw new Refusal(403, "signature-required", LOWERING);
+      return createWorkspaceProject(c, caller, p, ctx.assertion
+      ? { subject: adminSubject("project.workspace-create", caller, p), assertion: ctx.assertion, ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}) }
+      : undefined, ctx.via ? { via: ctx.via } : undefined);
+    },
+  },
+
+  "project.practice-start": {
+    label: "Start the practice project",
+    // Making the practice project makes a project, so it is a press like any new project.
+    // It runs once: a second start returns the practice project already there.
+    catalog: "admin.project-create", signature: "press-or-sign", need: "administrator",
+    run: (c, caller, _p, ctx) => startPracticeProject(c, caller, ctx.root, ctx.work?.practiceDir ?? defaultPracticeDir(), ctx.assertion
+      ? { subject: adminSubject("project.practice-start", caller, _p), assertion: ctx.assertion, ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}) }
+      : undefined),
   },
 
   "project.workspace-update": {
     label: "Update workspace project defaults",
-    catalog: "admin.project-update", signature: "direct", need: "administrator",
-    async run(c, caller, p) {
+    // Every project default here (repository, folder, data lane, work lanes, agent picks) is a press.
+    // What a press may not do is set or change a signing policy, autonomy or who approves: those keys
+    // are refused unless a valid passkey assertion came with the request.
+    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
+    async run(c, caller, p, ctx) {
       const id = str(p, "project_id")!;
       const { patch } = p;
       if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
         throw new Refusal(400, "invalid", "A workspace project update needs a patch object");
+      }
+      if (Object.keys(patch).some((k) => POLICY_KEYS.has(k))) {
+        throw new Refusal(400, "invalid", "A project update does not set a signing policy or autonomy. Use project.set-signing-policy or project.set-autonomy, signed with your passkey.");
+      }
+      // Lowering the default data lane widens where new cards' data may go: a passkey over the request.
+      // An unknown lane is refused outright, never read as the default. Compared with the stored lane in this transaction.
+      const lane = laneOf((patch as Record<string, unknown>).lane);
+      if (!ctx.assertion && passkeysOn() && lane) {
+        const current = await projectDefaultLane(c, caller.orgId, id);
+        if (current && LANE_ORDER.indexOf(lane as never) < LANE_ORDER.indexOf(current)) throw new Refusal(403, "signature-required", LOWERING);
       }
       return updateWorkspaceProject(c, caller, id, patch as Record<string, unknown>);
     },
@@ -451,23 +507,103 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "project.workspace-archive": {
     label: "Archive a workspace project",
-    catalog: "admin.project-update", signature: "direct", need: "administrator",
+    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
     run: (c, caller, p) => archiveWorkspaceProject(c, caller, str(p, "project_id")!),
+  },
+
+  "project.workspace-restore": {
+    label: "Restore an archived workspace project",
+    catalog: "admin.project-update", signature: "press-or-sign", need: "administrator",
+    run: (c, caller, p) => restoreWorkspaceProject(c, caller, str(p, "project_id")!),
+  },
+
+  "project.set-signing-policy": {
+    label: "Choose what needs your passkey",
+    catalog: "admin.project-set-signing-policy", signature: "direct", need: "administrator",
+    async run(c, caller, p, ctx) {
+      // While passkeys are off a press chooses the steps (the board's "Stop for me" toggles); the
+      // choice is stored as pressed and stops counting once passkeys are turned on.
+      if (!ctx.assertion && passkeysOn()) throw new Refusal(403, "signature-required", "This step needs a passkey");
+      const id = str(p, "project_id")!;
+      const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
+      if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
+      const { preset, steps } = parseSteps(p.preset, p.steps);
+      const prior = policyOf(r.rows[0].body);
+      const policy = signPolicy({
+        prior, preset, steps, signedBy: caller.userName, subject: adminSubject("project.set-signing-policy", caller, p),
+        ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}),
+        assertion: ctx.assertion ?? { credential_id: "", authenticator_data: "", client_data_json: "", signature: "" },
+        ...(ctx.assertion ? {} : { pressed: true as const }),
+      });
+      await c.query("update projects set body = jsonb_set(body, '{signing_policy}', $2::jsonb) where id = $1", [id, policy]);
+      await appendEvent(c, "project.signing-policy-set", id, actorOf(caller), {
+        policy: policy.id, version: policy.version, preset, steps, ...(prior ? { from: prior.steps } : {}), ...(policy.pressed ? { pressed: true } : {}),
+      });
+      // Drafts already waiting in this project start now, as they would had the policy been there
+      // when intake drafted them. autoDecide checks the policy covers each one and leaves the rest.
+      if (ctx.work && steps.release === "auto") {
+        await enterScramGate(c);
+        const drafts = await c.query<{ id: string; revision: number }>(
+          `select p.id, p.revision from packages p
+            where p.status = 'draft' and p.body->>'project' = $1
+              and p.revision = (select max(q.revision) from packages q where q.id = p.id)
+            order by p.created_at, p.id`, [id]);
+        for (const d of drafts.rows) await autoDecide(c, ctx.work, d.id, d.revision, "release");
+      }
+      return { project_id: id, ...policyRef(policy) };
+    },
+  },
+
+  "settings.default-signing-policy": {
+    label: "Choose the default for what needs your passkey",
+    // The one policy every project without its own is governed by (never a Nuclear-grade project).
+    // Signed like a project's policy, with the same assertion, and checked the same way later.
+    catalog: "admin.default-signing-policy", signature: "direct", need: "administrator",
+    async run(c, caller, p, ctx) {
+      if (!ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
+      const { preset, steps } = parseSteps(p.preset, p.steps);
+      const prior = await defaultPolicyOf(c, caller.orgId);
+      const policy = signPolicy({
+        prior, preset, steps, signedBy: caller.userName, subject: adminSubject("settings.default-signing-policy", caller, p),
+        ...(ctx.signed?.nonce ? { nonce: ctx.signed.nonce } : {}), assertion: ctx.assertion,
+      });
+      const key = defaultPolicyKey(caller.orgId);
+      await c.query("insert into settings (key, value) values ($1, $2) on conflict (key) do update set value = excluded.value", [key, JSON.stringify(policy)]);
+      // Every signed version is kept with the exact request the passkey signed, so a later reader can
+      // recompute the signed subject from the stored payload (adminSubject) and match it; the live row above only ever holds the latest.
+      await c.query("insert into settings (key, value) values ($1, $2)", [`${key}:${policy.id}:v${policy.version}`, JSON.stringify({ policy, command: "settings.default-signing-policy", member: caller.memberId, org: caller.orgId, request: p, prior: prior ? { id: prior.id, version: prior.version, subject_digest: prior.subject_digest } : null })]);
+      await appendEvent(c, "settings.default-signing-policy-set", caller.orgId, actorOf(caller), {
+        policy: policy.id, version: policy.version, preset, steps, subject_digest: policy.subject_digest, credential_id: ctx.assertion.credential_id,
+        ...(prior ? { from: prior.steps, prior_version: prior.version } : {}),
+      });
+      return policyRef(policy);
+    },
   },
 
   "project.update": {
     label: "Update a project",
-    catalog: "admin.project-update", signature: "direct", need: "administrator",
+    // Signed: it can change a project's QA overlays and context profile, which is what makes a project
+    // Nuclear-grade, so it can change which approval floor applies.
+    catalog: "admin.project-update-signed", signature: "direct", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "project_id")!;
       const r = await c.query<{ body: Record<string, unknown> }>("select body from projects where id = $1 and org_id = $2 for update", [id, caller.orgId]);
       if (!r.rows[0]) throw new Refusal(404, "not-found", "No such project");
       const next = { ...r.rows[0].body };
       for (const k of ["name", "default_rigor", "default_context_profile", "default_workflow", "lanes", "qa_overlays"]) if (p[k] !== undefined) next[k] = p[k];
+      if (p.work_lanes !== undefined) next.work_lanes = resolveChoice(p.work_lanes);
       checkSchema("Project.json", next);
       await c.query("update projects set body = $2 where id = $1", [id, next]);
       await appendEvent(c, "project.updated", id, actorOf(caller), { fields: Object.keys(p).filter((k) => k !== "project_id").sort() });
       return next;
+    },
+  },
+
+  "project.repoint": {
+    label: "Point a project at its repository folder",
+    catalog: "admin.project-repoint", signature: "press-or-sign", need: "administrator",
+    async run(c, caller, p) {
+      return repointWorkspaceProject(c, caller, str(p, "project_id")!, p.workspace_root);
     },
   },
 
@@ -492,7 +628,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "repo.bind": {
     label: "Bind a repository",
-    catalog: "admin.repo-bind", signature: "direct", need: "administrator",
+    catalog: "admin.repo-bind", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const prj = await c.query("select 1 from projects where id = $1 and org_id = $2", [str(p, "project_id")!, caller.orgId]);
       if (!prj.rowCount) throw new Refusal(404, "not-found", "No such project");
@@ -503,7 +639,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "repo.unbind": {
     label: "Unbind a repository",
-    catalog: "admin.repo-unbind", signature: "direct", need: "administrator",
+    catalog: "admin.repo-unbind", signature: "press-or-sign", need: "administrator",
     async run(c, caller, p) {
       const id = str(p, "binding_id")!;
       const r = await c.query("select 1 from repo_bindings where id = $1 and org_id = $2", [id, caller.orgId]);
@@ -607,7 +743,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
 
   "budget.set": {
     label: "Set a budget",
-    catalog: "admin.budget-set", signature: "direct", need: "policy",
+    catalog: "admin.budget-set", signature: "press-or-sign", need: "policy",
     async run(c, caller, p) {
       const existing = p.budget_id ? await getObject<Record<string, unknown>>(c, "budget", str(p, "budget_id")!) : null;
       if (p.budget_id && (!existing || existing.org_id !== caller.orgId)) throw new Refusal(404, "not-found", "No such budget");
@@ -633,15 +769,16 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
     // Any active Member may vouch, with their passkey, for the chain as they saw it (specification 11.6).
     catalog: "admin.chain-seal", signature: "direct", need: "member",
     async run(c, caller, p, ctx) {
-      if (!ctx.signed || !ctx.assertion) throw new Refusal(403, "signature-required", "A seal needs your passkey");
+      if (!ctx.signed || !ctx.assertion) throw new Refusal(403, "signature-required", "This step needs a passkey");
       return sealChain(c, caller.orgId, caller.memberId, p, { ...ctx.signed, assertion: ctx.assertion }, actorOf(caller));
     },
   },
 
   "scram.pull": {
     label: "Pull SCRAM",
-    // Anyone active may stop the work: stopping is always safe. It is signed and has a reason.
-    catalog: "admin.scram-pull", signature: "direct", need: "member",
+    // Anyone active may stop the work: stopping is always safe, so it is one press with a reason, and
+    // signed when a passkey comes with it. Restarting after a SCRAM stays signed.
+    catalog: "admin.scram-pull", signature: "press-or-sign", need: "member",
     async run(c, caller, p, ctx) {
       return pullScram(c, caller.orgId, caller.memberId, p, ctx.assertion, actorOf(caller));
     },
@@ -694,22 +831,6 @@ export const ADMIN_COMMANDS: Record<string, AdminCommand> = {
       return { pins: await rollbackRuntime(c, caller.orgId, p, actorOf(caller)) };
     },
   },
-
-  "theme.select": {
-    label: "Choose the office theme",
-    catalog: "admin.theme-select", signature: "none", need: "member",
-    async run(c, caller, p, ctx) {
-      const themeId = str(p, "theme_id")!;
-      const manifest = bundledThemes(ctx.root).get(themeId);
-      if (!manifest) throw new Refusal(400, "unknown-theme", "Only bundled office themes can be selected");
-      const selection = { theme_id: themeId, manifest_digest: { algorithm: "sha256", value: manifest } };
-      checkSchema("OfficeThemeSelection.json", selection);
-      // Only the theme changes; a concurrent status change is never overwritten.
-      await c.query("update members set body = jsonb_set(body, '{office_theme}', $2::jsonb) where id = $1 and body->>'status' = 'active'", [caller.memberId, selection]);
-      await appendEvent(c, "member.theme-selected", caller.memberId, actorOf(caller), selection);
-      return selection;
-    },
-  },
 };
 
 /** What a Direct signature covers: the command, the caller and the digest of the exact payload. */
@@ -751,7 +872,8 @@ function translate(error: unknown): unknown {
  * the subject digest its passkey assertion was verified over; anything else refuses.
  */
 export async function runAdmin(db: Db, ctx: AdminContext, name: string, caller: Caller, payload: Record<string, unknown>,
-  signed: { subject: string; credentialId: string; nonce?: string; assertion?: Record<string, unknown> } | null) {
+  signed: { subject: string; credentialId: string; nonce?: string; assertion?: Record<string, unknown> } | null,
+  assertionRejected = false) {
   if (signed?.nonce) ctx = { ...ctx, signed: { subject: signed.subject, nonce: signed.nonce } };
   if (signed?.assertion) {
     const a = signed.assertion as { id?: unknown; response?: Record<string, unknown> };
@@ -760,9 +882,16 @@ export async function runAdmin(db: Db, ctx: AdminContext, name: string, caller: 
   }
   const cmd = ADMIN_COMMANDS[name];
   if (!cmd) throw new Refusal(404, "not-found", "No such administrative command");
-  if (cmd.signature === "direct") {
+  // Passkeys deferred (passkeys.ts): a Direct command takes a press, and a passkey that comes is still checked.
+  if (cmd.signature === "direct" && (passkeysOn() || signed !== null)) {
     if (signed === null) throw new Refusal(403, "signature-required", "This command needs your passkey");
     if (signed.subject !== adminSubject(name, caller, payload)) throw new Refusal(403, "signature-mismatch", "The signature does not cover this exact request");
+  }
+  // A passkey that came with a press-or-sign command must still cover this exact request.
+  // A passkey that came and did not verify is refused, never taken as a press.
+  if (cmd.signature === "press-or-sign" && assertionRejected) throw new Refusal(403, "signature-mismatch", "The signature does not cover this exact request");
+  if (cmd.signature === "press-or-sign" && signed && signed.subject !== adminSubject(name, caller, payload)) {
+    throw new Refusal(403, "signature-mismatch", "The signature does not cover this exact request");
   }
   const signedSubject = signed?.subject ?? null;
   return command(db, cmd.catalog, async (c) => {
@@ -786,7 +915,7 @@ export async function runAdmin(db: Db, ctx: AdminContext, name: string, caller: 
     }
     const result = await cmd.run(c, caller, payload, ctx);
     await appendEvent(c, "admin.command", name, actorOf(caller), {
-      signature: cmd.signature, ...(signedSubject ? { subject_digest: signedSubject, credential_id: signed!.credentialId } : {}), ...(bootstrap ? { bootstrap: true } : {}),
+      signature: cmd.signature === "none" ? "none" : signedSubject ? "direct" : "none", ...(signedSubject ? { subject_digest: signedSubject, credential_id: signed!.credentialId } : {}), ...(bootstrap ? { bootstrap: true } : {}),
     });
     return result;
   }).catch((e) => { throw translate(e); });
@@ -801,7 +930,7 @@ export async function adminActions(db: Db, caller: Caller) {
   const me = await member(db, caller.memberId, caller.orgId);
   const held = new Set<string>((await currentQualification(db, caller.memberId))?.authorities ?? []);
   return Object.entries(ADMIN_COMMANDS).map(([name, cmd]) => {
-    const base = { command: name, label: cmd.label, signature: cmd.signature, ...(cmd.need === "member" ? {} : { authority: cmd.need.split("+") }) };
+    const base = { command: name, label: cmd.label, signature: cmd.signature === "direct" && passkeysOn() ? "direct" : "none", ...(cmd.need === "member" ? {} : { authority: cmd.need.split("+") }) };
     if (me.status !== "active") return { ...base, allowed: false, reason_code: "member-inactive", reason: teach("member-inactive").sentence, change: teach("member-inactive").change };
     // Refused for everyone, whatever their authority: say so rather than offer it.
     if (cmd.unavailable) {

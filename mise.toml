@@ -1,6 +1,6 @@
 # Toolchain pins. Every developer and CI job uses exactly these versions.
 [tools]
-node = "22"
+node = "22.24.0"
 pnpm = "10.28.0"
 rust = "1.97.0"
 go = "1.24.7"

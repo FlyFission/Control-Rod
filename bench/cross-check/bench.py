@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from crbench import adjudicate as adj  # noqa: E402
-from crbench import grading, manifest, power, preflight, release, run, score  # noqa: E402
+from crbench import grading, manifest, power, preflight, release, report, run, score  # noqa: E402
 from crbench.common import HERE, PHASES, Study, stamp, write_json  # noqa: E402
 from crbench.ledger import Ledger  # noqa: E402
 from crbench.workspace import workspace_root  # noqa: E402
@@ -83,10 +83,15 @@ def main(argv=None) -> None:
     cmd("status", help="ledger summary")
     p = sub.add_parser("image", help="build the pinned agent image and print what it holds (no study needed)")
     p.add_argument("--tag", default="cr-bench-agent:1")
+    p = sub.add_parser("report", help="deterministic summary.md, chart.svg and SHA-256 manifest.json")
+    p.add_argument("--input", required=True, help="results.json, JSONL records file, or run/study directory")
+    p.add_argument("--out", required=True, help="output directory for summary.md, chart.svg and manifest.json")
     a = ap.parse_args(argv)
     if a.cmd == "image":
         from crbench import container
         out(container.build_image(a.tag))
+    if a.cmd == "report":
+        out(report.generate_report(Path(a.input), Path(a.out)))
         return
     study = Study(Path(a.study))
 

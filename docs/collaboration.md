@@ -5,15 +5,30 @@ How work moves from an idea to `main`. The rules that cannot bend are in [AGENTS
 ## The path of a change
 
 1. **Issue.** Every piece of work starts as a GitHub issue (use a template under *New issue*). One issue, one outcome a reviewer can check.
-2. **Change record.** Create `.nuclear/changes/<slug>/` with risk, basis, plan, trace, verification and ship files before you touch code. A small administrative change may use the commit message as its record. CI validates every record with `--strict-custody`.
+2. **Change record, only when the change needs one.** A record is needed only when a change touches how work gets approved, signed or trusted: trust surfaces, sign-in, decisions, signing policy, or what an agent may do on its own ([AGENTS.md](../AGENTS.md) rule 1). For such a change, create `.nuclear/changes/<slug>/` with risk, basis, plan, trace, verification and ship files before you touch code. Every other change skips this step and is a normal pull request. CI validates every record with `--strict-custody`.
+   Evidence payloads stay in git. The owner declined the proposed move out of git on 2026-11-25 ("Payloads stay in git. Stop the ADR here."); the proposal is [proposed-adr.md](../.nuclear/changes/r4-evidence-lifecycle/evidence/proposed-adr.md) and it is not an ADR. A record may still carry `evidence/manifest.json` if someone opts in. `tools/check_evidence_manifest.py` fails a record that cites an evidence file which is neither in the tree nor in a manifest. Existing records, whose payloads are in git, still pass.
+
 3. **Branch.** From the latest `main`. Name it by kind: `feat/…`, `fix/…`, `docs/…`, or `phase-N/…` for planned phase work.
-4. **Pull request.** Fill in the template completely: the change record, what changed and why, whether a trust surface is touched, and the evidence. Link the issue with `Closes #N`. Open it as a draft until CI is green.
+4. **Pull request.** Fill in the template completely: the change record if the change needs one, what changed and why, whether a trust surface is touched, and the evidence. Link the issue with `Closes #N`. Open it as a draft until CI is green.
 5. **Review.** Answer every review thread, including the ones left by automated reviewers (Copilot, the Codex connector). A thread left open at merge has meant a follow-up PR before; resolve or reply to each one first.
 6. **Merge.** Squash merge, once CI is green and the required review is in. The squash title is the commit on `main`, so make it say what changed, with the PR number.
 
 ## Who reviews what
 
-[CODEOWNERS](../.github/CODEOWNERS) lists the trust surfaces: `policies/`, `tests/redteam/`, `.github/`, `kernel/`, `spec/` and `docs/adr/`. A change there needs a maintainer who did not author it. That includes agent-authored changes: the person who prompted the agent counts as the author. The one exception is [sole-maintainer sign-off](#sole-maintainer-sign-off) below.
+[CODEOWNERS](../.github/CODEOWNERS) lists the trust surfaces, and this list matches it:
+
+- `policies/` and `tests/redteam/`.
+- Everything under `.github/`: workflows, templates and CODEOWNERS.
+- `kernel/`, where the decision functions live, and `services/api/kernel/`, the WebAssembly build of the kernel that the control plane runs. CI rebuilds that build from the Rust source and fails if it differs.
+- `spec/` major versions. CODEOWNERS asks for review on every change under `spec/`.
+- `docs/adr/`.
+- `daemon/internal/runner/`, which starts agents and holds their sandbox.
+- `scripts/`, which sets up, starts and updates Control Rod on a person's machine.
+- `packages/check-action/`, the check other repositories run in their own CI, and `daemon/cmd/controlrod/`, the command that runs it and gives its verdict.
+- The desktop app's main and preload code (`apps/desktop/src/main/`, `apps/desktop/src/preload/`), its macOS entitlements and its packaging config (`apps/desktop/electron-builder.config.mjs`), which decide what the app may do on a person's machine.
+- `services/api/src/auth.ts`, passkey sign-in.
+
+A change there needs a maintainer who did not author it. That includes agent-authored changes: the person who prompted the agent counts as the author. The one exception is [sole-maintainer sign-off](#sole-maintainer-sign-off) below.
 
 The same rule works as a team habit: with two people building, each reviews the other's pull requests. Neither approves their own.
 
@@ -21,7 +36,7 @@ The same rule works as a team habit: with two people building, each reviews the 
 
 While [CODEOWNERS](../.github/CODEOWNERS) names a single maintainer, there is nobody else who could review, so that maintainer's own recorded yes is the human signature for a trust-surface change, including one they prompted an agent to make. It holds only on these conditions:
 
-1. **The yes is the maintainer's own words.** It is given in the maintainer's chat with the agent or in a comment on the pull request, in reply to a question that names the pull request and says it touches a trust surface. A reaction, a relayed summary, an automated reviewer or a second model never counts.
+1. **The yes is the maintainer's own words.** It is given in the maintainer's chat with the agent or in a comment on the pull request, in reply to a question that names the pull request and each trust surface it changes (a path such as `.github/workflows/`, or plain words such as "the live workflows on main"). A reaction, a relayed summary, an automated reviewer or a second model never counts.
 2. **It covers the pull request as it stood when asked.** If a trust-surface file changes after the yes, ask again.
 3. **It is recorded, not signed for.** The agent fills the change record's `Signature` table in `ship.md` with the decision, the question and the answer word for word, the date and time with its time zone, and where it was given, and marks the entry as recorded by the agent. The agent never types the maintainer's signature or initials.
 4. **Nothing else is waived.** CI is green, every review thread is answered, and the change record validates, as for any other change.
@@ -100,13 +115,15 @@ Seed the backlog from [status.md](status.md) (the stubbed and planned list) and 
 Settings, then Branches, then a rule for `main`. Recommended:
 
 - Require a pull request, with at least 1 approving review and review from Code Owners.
-- Require the seven CI checks to pass: `typescript`, `rust`, `go`, `python`, `licenses`, `change-records` and `sbom`.
+- Require the ten CI checks to pass: `typescript`, `rust`, `go`, `kernel-wasm`, `product`, `gates`, `python`, `licenses`, `change-records` and `sbom`. The owner adds the three new ones (`kernel-wasm`, `product`, `gates`) to the rule by hand once they have passed on `main`.
 - Require conversation resolution before merging.
 - Require branches to be up to date before merging.
 - Do not allow bypassing the above, including for administrators.
 - Allow squash merging only.
 
 A pull request that shows as `blocked` with green CI is usually waiting on one of these requirements, most often a review. Check the merge box on the PR before assuming CI is at fault.
+
+When the readme-shots workflow pushes new pictures to a pull request, that commit starts no CI run, because GitHub does not start workflows for pushes made with a workflow's own token. The pull request then waits on checks that never come. Start them by hand: open *Actions*, choose *ci*, *Run workflow*, and pick the pull request's branch. Closing and reopening the pull request also starts them.
 
 ## Dependabot
 

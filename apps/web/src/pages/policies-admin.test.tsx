@@ -6,7 +6,7 @@ import type { AdminView } from "../api/types.js";
 import type { Passkeys } from "../lib/decide.js";
 import { server } from "../test/server.js";
 import { renderPage } from "../test/render.js";
-import { BudgetsSection, DelegationsSection, MembersSection, PolicySection, ProjectsSection, QualificationsSection, parseLicenses } from "../features/admin/AdminSections.js";
+import { BudgetsSection, DelegationsSection, MembersSection, PolicySection, ProjectsSection, QualificationsSection, ROLE_PRESETS, parseLicenses } from "../features/admin/AdminSections.js";
 import { Policies } from "./Policies.js";
 import { SignIn } from "./SignIn.js";
 
@@ -28,7 +28,6 @@ function view(over: Partial<AdminView> = {}): AdminView {
     projects: [{ id: "prj_1", org_id: "org_local", name: "Plant A", mode: "capital-projects", default_rigor: "standard", lanes: ["internal"], qa_overlays: [], autonomy_level: 0, status: "active" }],
     policy: { settings: { autonomy_ceiling: "2" }, hardware_attestation_formats: ["packed", "tpm"] } as never,
     hardware_formats_in_force: ["packed", "tpm"],
-    themes: [],
     commands: [],
     actions: [
       allow("member.enroll", "Enroll a member"), allow("member.invite", "Invite a member"), allow("member.suspend", "Suspend a member"),
@@ -73,6 +72,18 @@ beforeEach(() => {
   );
 });
 const form = (name: string) => screen.getByRole("form", { name });
+
+describe("an owner with no passkey", () => {
+  it("sees one line on how to add one, and a holder of a passkey does not", async () => {
+    const none = await renderPage(<MembersSection view={view()} passkeys={passkeys} />);
+    expect(screen.getByText(/^No passkey yet\. Add one with/).textContent).toBe("No passkey yet. Add one with controlrod passkey add.");
+    none.unmount();
+    const mine = view().me.memberId;
+    const held = view({ registry: { ...view().registry, credentials: [{ id: "c", credential_id: "k", member_id: mine, revoked: false, registered_at: new Date().toISOString(), hardware: false }] } as never });
+    await renderPage(<MembersSection view={held} passkeys={passkeys} />);
+    expect(screen.queryByText(/^No passkey yet/)).toBeNull();
+  });
+});
 
 describe("administration forms", () => {
   it("states exactly what a command changes before it is signed, and signs exactly that", async () => {
@@ -138,6 +149,26 @@ describe("administration forms", () => {
     expect((within(f).getByRole("button", { name: /Sign with your passkey/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("gives a plain team role as a ready qualification, saying it replaces what they had", async () => {
+    const user = userEvent.setup();
+    await renderPage(<QualificationsSection view={view()} passkeys={passkeys} />);
+    const f = form("Give a role");
+    await user.selectOptions(within(f).getByRole("combobox", { name: "Member (required)" }), "mem_dora");
+    await user.selectOptions(within(f).getByRole("combobox", { name: "Role (required)" }), "reviewer");
+    await user.type(within(f).getByRole("textbox", { name: "Why (required)" }), "Reviews Plant A");
+    expect(within(f).getByText(/^Makes Dora a Reviewer: they confirm work, send it back, and accept or release it, for general-service work\. This replaces their qualification/)).toBeTruthy();
+    await user.click(within(f).getByRole("button", { name: "Sign with your passkey and give the role" }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.name).toBe("qualification.issue");
+    expect(sent[0]!.body.payload).toEqual({ member_id: "mem_dora", roles: ["originator", "checker", "approver"], authorities: [], grades: ["general-service"],
+      disciplines: [], licenses: [], reason: "Reviews Plant A" });
+  });
+
+  it("gives an administrator every authority issuing a qualification needs", () => {
+    expect(ROLE_PRESETS.administrator.authorities).toEqual(expect.arrayContaining(["administrator", "policy"]));
+    expect(ROLE_PRESETS.contributor.authorities).toEqual([]);
+  });
+
   it("issues a qualification with roles, authorities and parsed licenses, refusing a malformed license", async () => {
     expect(parseLicenses(["US-SC, 12345, 2027-06-30, mechanical"])).toEqual([{ jurisdiction: "US-SC", number: "12345", expires_on: "2027-06-30", discipline: "mechanical" }]);
     expect(parseLicenses(["US-SC, 12345"])).toBeNull();
@@ -145,7 +176,7 @@ describe("administration forms", () => {
     expect(parseLicenses(["US-SC, 12345, 2027-06-30, mechanical, extra"])).toBeNull();
     const user = userEvent.setup();
     await renderPage(<QualificationsSection view={view()} passkeys={passkeys} />);
-    const f = form("Issue a qualification");
+    const f = form("Issue a detailed qualification");
     await user.selectOptions(within(f).getByRole("combobox", { name: "Member (required)" }), "mem_dora");
     await user.click(within(f).getByRole("checkbox", { name: "checker" }));
     await user.click(within(f).getByRole("checkbox", { name: "material" }));

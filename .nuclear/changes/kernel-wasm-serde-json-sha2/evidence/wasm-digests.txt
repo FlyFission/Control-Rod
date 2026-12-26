@@ -1,0 +1,4 @@
+rustc 1.97.0 (2d8144b78 2026-07-07), wasm-bindgen-cli 0.2.104, scripts/build-kernel-wasm.sh
+main (committed, rebuilt with no difference): 406cd5a8865fb49227052e362dbf7f8a4d58bb33872465b4fec692b583194dba 409645 bytes
+#409 Dependabot head 5903c520 (committed): 406cd5a8865fb49227052e362dbf7f8a4d58bb33872465b4fec692b583194dba 409645 bytes
+#409 rebuilt, commit cbab98b6, two builds: 2fed986e1a740b98e08f409ded262b6af33f85b107e4bfc241e734a5af804296 418105 bytes

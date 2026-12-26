@@ -1,0 +1,68 @@
+/* The side panel's browser (BrowserPanel.tsx). The page gets every pixel the panel has: one thin bar
+   for the address, no box around the frame. */
+.browser-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.browser-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 20px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.browser-address {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-ui, 14px);
+}
+.browser-address:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.browser-newtab {
+  white-space: nowrap;
+}
+.browser-note {
+  margin: 0;
+  padding: 6px 20px;
+}
+/* Pages are drawn on white, as a browser draws them; most sites assume it. */
+.browser-frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+.browser-empty {
+  padding: 24px 20px;
+  max-width: 60ch;
+}
+.browser-empty p {
+  margin: 0;
+}
+.bd-calm-meta[data-problem] {
+  color: var(--needs);
+}
+@media (max-width: 640px) {
+  .browser-bar,
+  .browser-note,
+  .browser-empty {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .browser-bar {
+    flex-wrap: wrap;
+  }
+  .browser-address {
+    flex-basis: 100%;
+  }
+}

@@ -1,0 +1,79 @@
+$ python3 web_api_match.py   # run from the repo root; script text is at the end of this file. Reads inputs/api-routes.txt and apps/web/src/api/client.ts only.
+web client calls with no matching registered route:
+apps/web/src/api/client.ts:242 GET /packages/:p/runs/:p/outputs${after 
+apps/web/src/api/client.ts:250 GET /packages/:p/runs/:p/events${after > 0 
+
+web client calls found: 89  registered routes: 128
+
+registered routes (not /runner, not /auth/cli, not /health) that no apps/web/src/api/client.ts call names:
+services/api/src/app.ts:428 POST /auth/step-up/options
+services/api/src/app.ts:690 GET /packages/:id/outputs/*
+services/api/src/app.ts:707 GET /packages/:id/verification-evidence/:runId/*
+services/api/src/app.ts:722 GET /packages/:id/runs/:runId/outputs
+services/api/src/app.ts:793 POST /packages/:id/person-verifications/options
+services/api/src/app.ts:802 POST /packages/:id/person-verifications
+services/api/src/app.ts:849 GET /packages/:id/checker-attempts
+services/api/src/app.ts:854 POST /packages/:id/checks
+services/api/src/app.ts:859 POST /packages/:id/recheck-overrides/options
+services/api/src/app.ts:878 POST /packages/:id/recheck-overrides
+services/api/src/app.ts:923 GET /inbox
+services/api/src/app.ts:936 GET /office/figures
+services/api/src/app.ts:942 GET /scrams
+services/api/src/app.ts:1031 GET /usage/limits/history
+services/api/src/app.ts:1063 GET /runs
+services/api/src/app.ts:1101 GET /terminals/:id
+services/api/src/app.ts:1120 GET /terminals/:id/stream
+services/api/src/app.ts:1183 GET /events/verify
+services/api/src/app.ts:1201 GET /events/stream
+services/api/src/workflow-routes.ts:182 GET /workflows/catalog
+services/api/src/workflow-routes.ts:193 GET /workflows/spec
+services/api/src/workflow-routes.ts:269 PUT /workflows/spec
+services/api/src/workflow-routes.ts:304 POST /workflows/lanes/import
+services/api/src/workflow-routes.ts:324 POST /workflows/lanes/update-check
+services/api/src/workflow-routes.ts:433 POST /workflows/lanes/resolve-conflict
+services/api/src/workflow-routes.ts:490 POST /workflows/lanes/rollback
+services/api/src/workflow-routes.ts:548 GET /workflows/packages/:id/log
+services/api/src/workflow-routes.ts:574 GET /workflows/packs
+services/api/src/workflow-routes.ts:580 POST /workflows/packs
+services/api/src/workflow-routes.ts:607 GET /workflows/packs/:id/export
+services/api/src/workflow-routes.ts:624 POST /workflows/packs/import
+services/api/src/preparation/routes.ts:174 GET /packages/:id/preparation/history
+services/api/src/preparation/grant-routes.ts:46 POST /packages/:packageId/preparation-grants/:id/revoke
+services/api/src/repos.ts:1864 GET /repos
+count: 34
+
+Note: the first two lines of "no matching route" are query-string artifacts of the matcher, not missing routes. Calls made from other files (for example apps/web/src/lib/workflowApi.ts) are not seen by this script.
+
+--- web_api_match.py ---
+import re
+# Compare the web client's (METHOD, path) calls with the API's registered routes.
+routes = set()
+for line in open("docs/research/architecture-audit-2026-12/inputs/api-routes.txt"):
+    m = re.match(r"^\S+:\d+ (GET|POST|PUT|PATCH|DELETE) (\S+)$", line.strip())
+    if m: routes.add((m.group(1), re.sub(r":[A-Za-z]+", ":p", m.group(2))))
+src = open("apps/web/src/api/client.ts", encoding="utf8").read()
+calls = []
+for m in re.finditer(r"""\b(call|callTagged|send)(?:<[^()]*?>)?\(\s*"(GET|POST|PUT|PATCH|DELETE)"\s*,\s*([`"])(/[^`"]*)\3""", src):
+    path = re.sub(r"\$\{[^}]*\}", ":p", m.group(4)).split("?")[0].replace("/outputs:p","/outputs").replace("/events:p","/events")
+    calls.append((m.group(2), path, src.count("\n", 0, m.start()) + 1))
+print("web client calls with no matching registered route:")
+for meth, path, line in calls:
+    if (meth, path) not in routes:
+        print(f"apps/web/src/api/client.ts:{line} {meth} {path}")
+called = {(m, p) for m, p, _ in calls}
+print()
+print("web client calls found:", len(calls), " registered routes:", len(routes))
+
+print()
+print("registered routes (not /runner, not /auth/cli, not /health) that no apps/web/src/api/client.ts call names:")
+other = open("apps/web/src/api/client.ts", encoding="utf8").read()
+n = 0
+for line in open("docs/research/architecture-audit-2026-12/inputs/api-routes.txt"):
+    m = re.match(r"^(\S+:\d+) (GET|POST|PUT|PATCH|DELETE) (\S+)$", line.strip())
+    if not m: continue
+    meth, path = m.group(2), re.sub(r":[A-Za-z]+", ":p", m.group(3))
+    if path.startswith(("/runner", "/auth/cli", "/health")): continue
+    if (meth, path) in called: continue
+    n += 1
+    print(f"{m.group(1)} {meth} {m.group(3)}")
+print("count:", n)

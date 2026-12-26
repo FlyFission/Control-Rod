@@ -29,7 +29,7 @@ test.describe("@break inputs", () => {
   for (const [name, text] of nasty) {
     test(`quick add takes ${name} text literally`, async ({ page, journal, stack }) => {
       const tag = `fz${Date.now().toString(36)}`;
-      await page.getByRole("button", { name: "+ Add a card" }).click();
+      await page.getByRole("button", { name: "+ Quick add" }).click();
       const field = page.getByPlaceholder("What needs doing? Enter adds it");
       await field.fill(`${tag} ${text}`);
       await field.press("Enter");
@@ -51,7 +51,7 @@ test.describe("@break inputs", () => {
 
   test("an empty or blank line adds nothing", async ({ page, stack }) => {
     const before = (await page.context().request.get(`${stack.url}/captures`).then((r) => r.json()) as { text?: string }[]).filter((c) => (c.text ?? "").trim() === "").length;
-    await page.getByRole("button", { name: "+ Add a card" }).click();
+    await page.getByRole("button", { name: "+ Quick add" }).click();
     const field = page.getByPlaceholder("What needs doing? Enter adds it");
     for (const t of ["", "   ", "\n\n"]) {
       await field.fill(t);
@@ -66,7 +66,7 @@ test.describe("@break inputs", () => {
     const tag = `paste${Date.now().toString(36)}`;
     const count = () => capturesWith(page, stack.url, tag);
     const before = 0;
-    await page.getByRole("button", { name: "+ Add a card" }).click();
+    await page.getByRole("button", { name: "+ Quick add" }).click();
     const field = page.getByPlaceholder("What needs doing? Enter adds it");
     const lines = Array.from({ length: 40 }, (_, i) => `${tag} line ${i + 1}`).join("\n");
     await field.focus();
@@ -89,10 +89,15 @@ test.describe("@break double actions", () => {
   test("double clicking Classify starts one intake", async ({ page, stack }) => {
     const before = new Set((await packages(page, stack)).map((p) => p.id));
     const request = `Write the scope of work for a double classify ${Date.now()}`;
-    await addCard(page, request);
+    // Quick add sends the project's lane since #189 (3289bf94), so a card typed here never waits for one. A capture with no lane
+    // (the web source, as an issue brought in from GitHub is) still does, and that is the card Classify is for.
+    const posted = await page.context().request.post(`${stack.url}/captures`, { data: { text: request }, headers: { origin: stack.url } });
+    expect(posted.status(), await posted.text()).toBe(201);
+    await page.reload();
     const cap = captureCard(page, request);
     await cap.getByLabel("Data lane").selectOption("internal");
-    await cap.getByRole("button", { name: "Classify" }).dblclick();
+    // exact: the capture's title is a button named by the request text, which here contains the word "classify".
+    await cap.getByRole("button", { name: "Classify", exact: true }).dblclick();
     await expect.poll(async () => (await packages(page, stack)).filter((p) => !before.has(p.id)).length, { timeout: 60000 }).toBe(2);
     await page.waitForTimeout(3000);
     expect((await packages(page, stack)).filter((p) => !before.has(p.id)).length).toBe(2);
@@ -104,7 +109,7 @@ test.describe("@break double actions", () => {
     try {
       const asked = owner.ceremonies.length;
       await card(page, survey).locator(".bd-title").click();
-      await drawer(page).getByRole("button", { name: "Release", exact: true }).dblclick();
+      await drawer(page).getByRole("button", { name: "Yes, start it", exact: true }).dblclick();
       await expect.poll(async () => (await decisionsOf(page, stack, survey)).length, { timeout: 15000 }).toBeGreaterThan(0);
       await page.waitForTimeout(2000);
       expect((await decisionsOf(page, stack, survey)).map((d) => d.kind)).toEqual(["release"]);
@@ -122,14 +127,14 @@ test.describe("@break two tabs", () => {
     const stale = await context.newPage();
     await stale.goto(stack.url + "/");
     await card(stale, survey).locator(".bd-title").click();
-    await expect(drawer(stale).getByRole("button", { name: "Release", exact: true })).toBeVisible();
+    await expect(drawer(stale).getByRole("button", { name: "Yes, start it", exact: true })).toBeVisible();
 
     await releaseFromBoard(page, stack, survey);
     await expect.poll(async () => (await decisionsOf(page, stack, survey)).length).toBe(1);
 
     // The stale tab still shows the draft's Release button (or has updated live). Pressing it must not
     // record a second release, and must say why.
-    const btn = drawer(stale).getByRole("button", { name: "Release", exact: true });
+    const btn = drawer(stale).getByRole("button", { name: "Yes, start it", exact: true });
     if (await btn.isVisible()) {
       await btn.click();
       await stale.waitForTimeout(2000);
@@ -146,7 +151,7 @@ test.describe("@break outages", () => {
   test("the network drops while adding a card: the line is kept and nothing is lost or doubled", async ({ page, stack, context }) => {
     const text = `Offline line ${Date.now()}`;
     const count = () => capturesWith(page, stack.url, text);
-    await page.getByRole("button", { name: "+ Add a card" }).click();
+    await page.getByRole("button", { name: "+ Quick add" }).click();
     const field = page.getByPlaceholder("What needs doing? Enter adds it");
     await field.fill(text);
     await context.setOffline(true);
@@ -191,6 +196,9 @@ test.describe("@break outages", () => {
       await expect.poll(() => /role=author/.test(stack.log("daemon")) && stack.log("daemon").includes(survey), { timeout: 30000 }).toBe(true);
       await stack.killDaemon("SIGKILL");
       await openCase(page, stack, survey);
+      // The Runs panel, with the daemon notice and each run's state, sits under the Evidence tab since the card view got tabs
+      // (cd7bb994, "Card view with an Activity tab"); the Activity tab shows only the one run.
+      await page.getByRole("tab", { name: "Evidence" }).click();
       // Soft: a person should learn soon that no daemon is answering, not only after the lease lapses.
       await expect.soft(page.getByText(/daemon (is )?(not|isn't) (running|answering|connected)|no daemon|stopped answering|daemon has not answered/i).first(),
         "within 30 s the case says the daemon is gone").toBeVisible({ timeout: 30000 });
@@ -256,11 +264,15 @@ test.describe("@break sessions and links", () => {
   test("a lost session sends the person to sign in instead of failing silently", async ({ page, journal, stack, context }) => {
     journal.allow(/./);
     await context.clearCookies();
-    await page.getByRole("button", { name: "+ Add a card" }).click();
-    const field = page.getByPlaceholder("What needs doing? Enter adds it");
-    await field.fill(`After the session ended ${Date.now()}`);
-    await field.press("Enter");
     const signInShown = page.getByRole("button", { name: /sign in with passkey/i });
+    // The page may notice the lost session on its own before the person types (a poll or the click's own request), and then the
+    // sign-in screen is already up, which is the promise; otherwise the card's post is what finds out. Either way sign-in shows.
+    await page.getByRole("button", { name: "+ Quick add" }).click().catch(() => undefined);
+    const field = page.getByPlaceholder("What needs doing? Enter adds it");
+    if (await field.or(signInShown).first().waitFor({ timeout: 15000 }).then(() => field.isVisible(), () => false)) {
+      await field.fill(`After the session ended ${Date.now()}`);
+      await field.press("Enter");
+    }
     const explained = page.getByRole("alert").filter({ hasText: /sign in|session/i });
     await expect(signInShown.or(explained).first()).toBeVisible({ timeout: 15000 });
     await journal.step("session-lost", { axe: false });

@@ -1,0 +1,59 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "RunEgressEvent.json",
+    "type": "object",
+    "properties": {
+        "coverage": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "only-proxy-honouring-programs"
+                },
+                {
+                    "type": "string",
+                    "const": "filter-off"
+                }
+            ],
+            "description": "What the record covers. only-proxy-honouring-programs: it lists the connections of programs\nof the author run that use the filter; a program that ignores the proxy is not seen.\nfilter-off: the agent's process ran with the filter switched off, so nothing is listed and\nnothing was watched."
+        },
+        "lane": {
+            "$ref": "DataLane.json",
+            "description": "The data lane the daemon says was in force for the run."
+        },
+        "connections": {
+            "type": "array",
+            "items": {
+                "$ref": "EgressConnection.json"
+            },
+            "maxItems": 1000,
+            "description": "The connections in the order they ended; the first 1000 to end are listed, at most 1000."
+        },
+        "not_itemised": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "How many more connections there were than fit in the list; they are counted, not listed."
+        },
+        "package": {
+            "type": "string"
+        },
+        "role": {
+            "type": "string",
+            "const": "author"
+        },
+        "package_lane": {
+            "$ref": "DataLane.json",
+            "description": "The data lane the control plane held for the package when the record arrived. It can differ\nfrom lane, which is the daemon's word: a lane can be edited while a run is going. Both are kept\nand readers compare them. Absent when the package had no lane on record."
+        }
+    },
+    "required": [
+        "coverage",
+        "lane",
+        "connections",
+        "not_itemised",
+        "package",
+        "role"
+    ],
+    "description": "The egress record as it sits on the run's event chain (run.egress): what the daemon sent, plus\nwhat the control plane adds itself. The daemon cannot set package_lane; a record that carries it\nis refused.",
+    "unevaluatedProperties": false
+}

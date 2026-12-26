@@ -1,0 +1,51 @@
+# Checks run on 2026-12-03 at head 07deea5 (before this record was added)
+
+$ python3 tools/check_public_claims.py
+public claims check passed
+exit 0
+
+$ python3 tools/check_originality.py
+originality check passed
+exit 0
+
+$ python3 tools/check_offline_assets.py
+offline assets check passed
+exit 0
+
+$ python3 tools/check_agents_map.py
+agent map check passed
+exit 0
+
+$ python3 tools/check_owner_decisions.py
+owner decision check passed
+exit 0
+
+$ python3 tools/check_evidence_manifest.py
+OK  .nuclear/changes
+exit 0
+
+$ python3 tools/generate_command_inventory.py --check
+exit 0
+
+$ git diff --check origin/main...HEAD
+exit 0
+
+$ python -m pytest -q tools/test_agent_plugin.py
+........                                                                 [100%]
+8 passed in 0.02s
+
+$ claude --version
+2.1.335 (Claude Code)
+$ claude plugin validate --strict plugins/controlrod
+√ Validation passed
+$ claude plugin validate --strict .
+√ Validation passed
+
+# Mutation check: one line appended to plugins/controlrod/skills/check/SKILL.md, then restored with git checkout
+# appended: run `controlrod check --bogus-flag` and `controlrod frobnicate`
+$ python -m pytest -q tools/test_agent_plugin.py
+FAILED tools/test_agent_plugin.py::Skills::test_skills_name_only_flags_the_check_command_has
+FAILED tools/test_agent_plugin.py::Skills::test_skills_name_only_subcommands_the_command_has
+2 failed, 6 passed in 0.02s
+$ git status --short plugins/
+(empty: restored)

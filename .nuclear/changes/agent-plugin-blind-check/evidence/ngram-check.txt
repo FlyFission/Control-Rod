@@ -1,0 +1,48 @@
+# Six-word run comparison against spotify/portal-ai-plugins at aa252eb21df5bbf32b0beb45f84a2c03341ccad8
+# Donor files compared: every tracked file except LICENSE, *.svg and evals/fixtures/. Script follows the output.
+
+donor files compared: 36; donor six-word runs: 13016
+docs/patterns/portal-ai-plugins.md: 10 shared six-word run(s)
+    'ai plugins license apache 2 0'  <- .claude-plugin/plugin.json
+    'claude code codex cursor and pi'  <- AGENTS.md
+    'claude plugin codex plugin and cursor'  <- AGENTS.md
+    'com spotify portal ai plugins license'  <- .claude-plugin/plugin.json
+    'github com spotify portal ai plugins'  <- .claude-plugin/marketplace.json
+    'https github com spotify portal ai'  <- .claude-plugin/marketplace.json
+    'into claude code codex cursor and'  <- README.md
+    'plugin codex plugin and cursor plugin'  <- AGENTS.md
+    'portal ai plugins license apache 2'  <- .claude-plugin/plugin.json
+    'spotify portal ai plugins license apache'  <- .claude-plugin/plugin.json
+docs/patterns/README.md: 2 shared six-word run(s)
+    'claude code codex cursor and pi'  <- AGENTS.md
+    'into claude code codex cursor and'  <- README.md
+plugins/controlrod/skills/check/SKILL.md: 0 shared six-word run(s)
+plugins/controlrod/skills/doctor/SKILL.md: 0 shared six-word run(s)
+plugins/controlrod/README.md: 0 shared six-word run(s)
+plugins/controlrod/.claude-plugin/plugin.json: 0 shared six-word run(s)
+plugins/controlrod/.codex-plugin/plugin.json: 0 shared six-word run(s)
+.claude-plugin/marketplace.json: 0 shared six-word run(s)
+.agents/plugins/marketplace.json: 0 shared six-word run(s)
+docs/quickstart-check.md: 0 shared six-word run(s)
+docs/status.md: 0 shared six-word run(s)
+README.md: 0 shared six-word run(s)
+
+# --- script ---
+import re, sys, subprocess
+from pathlib import Path
+donor = Path(sys.argv[1]); host = Path(sys.argv[2]); ours = sys.argv[3:]
+def words(t): return re.findall(r"[a-z0-9']+", t.lower())
+def grams(w, n=6): return {" ".join(w[i:i+n]) for i in range(len(w)-n+1)}
+files = subprocess.run(["git","-C",str(donor),"ls-files"],capture_output=True,text=True).stdout.split()
+dg = {}
+for f in files:
+    if f.endswith((".svg",)) or "fixtures/" in f or f=="LICENSE": continue
+    try: t=(donor/f).read_text(encoding="utf-8")
+    except Exception: continue
+    for g in grams(words(t)): dg.setdefault(g,f)
+print(f"donor files compared: {len({v for v in dg.values()})}; donor six-word runs: {len(dg)}")
+for o in ours:
+    og = grams(words((host/o).read_text(encoding="utf-8")))
+    hit = sorted(g for g in og if g in dg)
+    print(f"{o}: {len(hit)} shared six-word run(s)")
+    for g in hit: print(f"    '{g}'  <- {dg[g]}")

@@ -4,6 +4,7 @@ import {
   redirect,
   createRoute,
   createRouter,
+  lazyRouteComponent,
 } from "@tanstack/react-router";
 import { type ReactNode, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,22 +12,33 @@ import { api, setUnauthorizedHandler } from "./api/client.js";
 import { Shell } from "./components/Shell.js";
 import { useLiveEvents } from "./lib/live.js";
 import { sessionIdentity, watchSessionIdentity } from "./lib/session.js";
-import { CasePage } from "./features/case/CasePage.js";
 import { Board } from "./pages/Board.js";
-import { Compare } from "./pages/Compare.js";
-import { Explore } from "./pages/Explore.js";
 import { Inbox } from "./pages/Inbox.js";
-import { OfficePlace } from "./pages/OfficePlace.js";
-import { PackagePage } from "./pages/PackagePage.js";
-import { Packages } from "./pages/Packages.js";
-import { Policies } from "./pages/Policies.js";
-import { Records } from "./pages/Records.js";
-import { Registers } from "./pages/Registers.js";
-import { AgentsRoster } from "./pages/AgentsRoster.js";
 import { SignIn } from "./pages/SignIn.js";
-import { Today } from "./pages/Today.js";
-import { Usage } from "./pages/Usage.js";
-import { Setup } from "./pages/Setup.js";
+
+/**
+ * Places past the Board and the Inbox load when first opened, so the first screen does not wait for
+ * the Plant's scenes, the file viewers or the admin pages (each becomes its own chunk in the build).
+ */
+const ControlRoom = lazyRouteComponent(() => import("./pages/ControlRoom.js"), "ControlRoom");
+const Explore = lazyRouteComponent(() => import("./pages/Explore.js"), "Explore");
+const CardView = lazyRouteComponent(() => import("./features/card/CardView.js"), "CardView");
+const Packages = lazyRouteComponent(() => import("./pages/Packages.js"), "Packages");
+const Policies = lazyRouteComponent(() => import("./pages/Policies.js"), "Policies");
+const Records = lazyRouteComponent(() => import("./pages/Records.js"), "Records");
+const Registers = lazyRouteComponent(() => import("./pages/Registers.js"), "Registers");
+const AgentsRoster = lazyRouteComponent(() => import("./pages/AgentsRoster.js"), "AgentsRoster");
+const Today = lazyRouteComponent(() => import("./pages/Today.js"), "Today");
+const Usage = lazyRouteComponent(() => import("./pages/Usage.js"), "Usage");
+const Setup = lazyRouteComponent(() => import("./pages/Setup.js"), "Setup");
+const Workflow = lazyRouteComponent(() => import("./pages/Workflow.js"), "Workflow");
+const Terminals = lazyRouteComponent(() => import("./pages/Terminals.js"), "Terminals");
+const TerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "TerminalPage");
+const RepoTerminalPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "RepoTerminalPage");
+const TerminalWorkPage = lazyRouteComponent(() => import("./pages/Terminals.js"), "TerminalWorkPage");
+const CasePage = lazyRouteComponent(() => import("./features/case/CasePage.js"), "CasePage");
+const PlantPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ PlantPlace: () => <m.OfficePlace view="office" /> })), "PlantPlace");
+const FloorPlace = lazyRouteComponent(() => import("./pages/OfficePlace.js").then((m) => ({ FloorPlace: () => <m.OfficePlace view="floor" /> })), "FloorPlace");
 
 /**
  * Decides between the sign-in page and the app from the session query. Exported so tests can drive
@@ -54,7 +66,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
     return (
       <main className="signin">
         <p role="alert" className="error">
-          The control plane is not reachable. Start it with pnpm cr start, then reload.
+          Control Rod is not answering. Start it again with controlrod restart, then press Retry.
         </p>
         <button type="button" className="btn" onClick={() => void session.refetch()}>
           Retry
@@ -85,22 +97,24 @@ const rootRoute = createRootRoute({ component: Root });
 const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/", component: Board }),
   createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: Inbox }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/plant", component: () => <OfficePlace view="office" /> }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/plant", component: PlantPlace }),
   // The office became the Plant; its old address (the shell's SCRAM banner and the floor link to it) still arrives.
   createRoute({ getParentRoute: () => rootRoute, path: "/office", beforeLoad: () => { throw redirect({ to: "/plant" }); } }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/floor", component: () => <OfficePlace view="floor" /> }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/floor", component: FloorPlace }),
   createRoute({ getParentRoute: () => rootRoute, path: "/board", beforeLoad: () => { throw redirect({ to: "/" }); } }),
   createRoute({ getParentRoute: () => rootRoute, path: "/packages", component: Packages }),
   createRoute({ getParentRoute: () => rootRoute, path: "/registers", component: Registers }),
   createRoute({ getParentRoute: () => rootRoute, path: "/snapshots", component: Explore }),
   createRoute({ getParentRoute: () => rootRoute, path: "/explore", beforeLoad: () => { throw redirect({ to: "/snapshots" }); } }),
-  createRoute({ getParentRoute: () => rootRoute, path: "/compare", component: Compare }),
   createRoute({ getParentRoute: () => rootRoute, path: "/today", component: Today }),
   createRoute({ getParentRoute: () => rootRoute, path: "/setup", component: Setup }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/workflow", component: Workflow }),
   createRoute({ getParentRoute: () => rootRoute, path: "/agents", component: AgentsRoster }),
   // The Roster and Provider CLIs became one Agents roster; their details sit under its Advanced section.
   createRoute({ getParentRoute: () => rootRoute, path: "/roster", beforeLoad: () => { throw redirect({ to: "/agents" }); } }),
   createRoute({ getParentRoute: () => rootRoute, path: "/usage", component: Usage }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/control-room", component: ControlRoom }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/terminals", component: Terminals }),
   createRoute({ getParentRoute: () => rootRoute, path: "/records", component: Records }),
   createRoute({ getParentRoute: () => rootRoute, path: "/policies", component: Policies }),
   createRoute({ getParentRoute: () => rootRoute, path: "/settings/subscriptions", beforeLoad: () => { throw redirect({ to: "/agents" }); } }),
@@ -111,7 +125,7 @@ const packageRoute = createRoute({
   path: "/packages/$id",
   component: function PackageRoute() {
     const { id } = packageRoute.useParams();
-    return <PackagePage id={id} />;
+    return <CardView id={id} />;
   },
 });
 
@@ -125,10 +139,57 @@ const caseRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute]);
+/** A card's terminal on a page of its own (the full window). */
+const terminalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/packages/$id/terminal",
+  component: function TerminalRoute() {
+    const { id } = terminalRoute.useParams();
+    return <TerminalPage id={id} />;
+  },
+});
+
+/** A repository's shell with no card, on a page of its own (opened from the Terminals page). */
+const repoTerminalRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/terminals/repo",
+  validateSearch: (search: Record<string, unknown>) => ({ path: typeof search["path"] === "string" ? search["path"] : "" }),
+  component: function RepoTerminalRoute() {
+    const { path } = repoTerminalRoute.useSearch();
+    return <RepoTerminalPage path={path} />;
+  },
+});
+
+/** The full window with tabs and an optional second terminal: `a` and `b` name terminals (a card's id, or "repo:" and a path). */
+const terminalWorkRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/terminals/work",
+  validateSearch: (search: Record<string, unknown>): { a: string; b?: string; dir?: "stack" } => ({
+    a: typeof search["a"] === "string" ? search["a"] : "",
+    ...(typeof search["b"] === "string" && search["b"] ? { b: search["b"] } : {}),
+    ...(search["dir"] === "stack" ? { dir: "stack" as const } : {}),
+  }),
+  component: function TerminalWorkRoute() {
+    const { a, b, dir } = terminalWorkRoute.useSearch();
+    return <TerminalWorkPage a={a} b={b ?? ""} dir={dir ?? "side"} />;
+  },
+});
+
+const routeTree = rootRoute.addChildren([...routes, packageRoute, caseRoute, terminalRoute, repoTerminalRoute, terminalWorkRoute]);
+
+/**
+ * A place's code arrives the first time it opens (the lazy chunks above). When that fetch fails, the
+ * place is fine: Control Rod stopped answering, or the computer or WSL under it restarted. The
+ * browsers word it differently.
+ */
+export function isChunkLoadError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(message);
+}
 
 /** A place that fails to render says so inside the shell; navigation and the palette keep working. */
 export function PlaceError({ error, reset }: { error: unknown; reset: () => void }) {
+  if (isChunkLoadError(error)) return <StoppedAnswering />;
   return (
     <section className="panel" role="alert" aria-labelledby="place-error-title">
       <h1 id="place-error-title">This place could not be shown</h1>
@@ -136,6 +197,46 @@ export function PlaceError({ error, reset }: { error: unknown; reset: () => void
       <p className="muted small">Other places still work. Try again, or open another place from the navigation.</p>
       <button type="button" className="btn small" onClick={reset}>
         Try again
+      </button>
+    </section>
+  );
+}
+
+/** How often the panel below asks whether Control Rod answers again. */
+export const ANSWER_POLL_MS = 3000;
+
+/**
+ * A place's code could not be fetched. The panel asks Control Rod every few seconds and reloads the
+ * page by itself once it answers, so the place opens without a press.
+ */
+const reloadPage = () => window.location.reload();
+
+export function StoppedAnswering({ reload = reloadPage }: { reload?: () => void }) {
+  useEffect(() => {
+    let stopped = false;
+    const timer = window.setInterval(() => {
+      void fetch("/auth/session", { cache: "no-store", credentials: "same-origin" })
+        .then((r) => {
+          if (!stopped && r.ok) {
+            stopped = true;
+            window.clearInterval(timer);
+            reload();
+          }
+        })
+        .catch(() => {});
+    }, ANSWER_POLL_MS);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [reload]);
+  return (
+    <section className="panel" role="alert" aria-labelledby="place-error-title">
+      <h1 id="place-error-title">Control Rod stopped answering</h1>
+      <p className="muted">This place loads from Control Rod the first time it opens, and Control Rod did not answer. It may have stopped, or the computer it runs on restarted.</p>
+      <p className="muted small">This page reloads by itself once Control Rod answers again. Start it again if it stopped. Your work is saved.</p>
+      <button type="button" className="btn small" onClick={reload}>
+        Reload
       </button>
     </section>
   );

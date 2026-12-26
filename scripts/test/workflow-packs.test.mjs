@@ -238,3 +238,19 @@ test("check requires a complete map and a current lock.json", (t) => {
 test("committed workflow packs pass --check", () => {
   run(process.execPath, [join(scripts, generator), "--check"]);
 });
+
+test("an add-on pack ships skills with no stage map, and may not carry one", async (t) => {
+  const { checkWorkflows } = await import(join(scripts, generator));
+  const out = mkdtempSync(join(tmpdir(), "workflow-addons-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  mkdirSync(join(out, "extra"));
+  mkdirSync(join(out, "base"));
+  const manifests = new Map([["extra", { skills: {} }], ["base", { skills: {} }]]);
+  const { problems } = checkWorkflows(out, manifests, new Set(["extra"]));
+  assert.deepEqual(problems, ["base: no workflow.json"]);
+  put(join(out, "extra", "workflow.json"), "{}");
+  assert.deepEqual(checkWorkflows(out, manifests, new Set(["extra"])).problems, [
+    "base: no workflow.json",
+    "extra: an add-on pack has no workflow.json or stage cards",
+  ]);
+});

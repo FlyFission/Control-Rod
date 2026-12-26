@@ -1,8 +1,19 @@
 # Trust surfaces need review from a maintainer who did not author the change.
 # While only one maintainer is listed, their recorded yes is the sign-off instead (docs/collaboration.md#sole-maintainer-sign-off).
-/policies/            @FlyFission
-/tests/redteam/       @FlyFission
-/.github/             @FlyFission
-/kernel/              @FlyFission
-/spec/                @FlyFission
-/docs/adr/            @FlyFission
+# Keep this list and the one in docs/collaboration.md#who-reviews-what the same.
+/policies/                        @FlyFission
+/tests/redteam/                   @FlyFission
+/.github/                         @FlyFission
+/kernel/                          @FlyFission
+/services/api/kernel/             @FlyFission
+/spec/                            @FlyFission
+/docs/adr/                        @FlyFission
+/daemon/internal/runner/          @FlyFission
+/scripts/                         @FlyFission
+/packages/check-action/          @FlyFission
+/daemon/cmd/controlrod/           @FlyFission
+/apps/desktop/src/main/           @FlyFission
+/apps/desktop/src/preload/        @FlyFission
+/apps/desktop/assets/entitlements.mac.plist @FlyFission
+/apps/desktop/electron-builder.config.mjs   @FlyFission
+/services/api/src/auth.ts         @FlyFission

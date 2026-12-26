@@ -31,7 +31,8 @@
             "minLength": 1
         },
         "assertion": {
-            "$ref": "PasskeyAssertion.json"
+            "$ref": "PasskeyAssertion.json",
+            "description": "The restarter's passkey. Absent only while passkeys are deferred (CONTROLROD_PASSKEYS not on),\nwhere the signed-in owner's press stands in, as it does for every administrative command."
         }
     },
     "required": [
@@ -40,9 +41,8 @@
         "scram_id",
         "scope",
         "released_by",
-        "reason",
-        "assertion"
+        "reason"
     ],
-    "description": "A staged restart after SCRAM (specification 22a): directly signed, with a reason, for one package,\none discipline, or everything the SCRAM stopped. Refused while anything in its scope has an\nunknown outcome or unreviewed quarantine. (A)",
+    "description": "A staged restart after SCRAM (specification 22a): signed (or pressed while passkeys are deferred),\nwith a reason, for one package,\none discipline, or everything the SCRAM stopped. Refused while anything in its scope has an\nunknown outcome or unreviewed quarantine. (A)",
     "unevaluatedProperties": false
 }

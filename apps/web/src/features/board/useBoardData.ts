@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { canStop } from "../../components/RunLog.js";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ApiError, api } from "../../api/client.js";
-import type { ActionDescriptor, CaptureView, Digest, PersonVerificationEntry, WorkPackage } from "../../api/types.js";
+import type { ActionDescriptor, CaptureView, Digest, PersonVerificationEntry, Run, WorkPackage } from "../../api/types.js";
 import { type ColumnId, acceptVerified, blockUnverifiedAccept, boardColumn, needsIndependentCheck, preCheckState, verificationRead } from "../../lib/board.js";
 import { type Kind, kindsOf } from "../../lib/kind.js";
+import { MODE_COPY, useMode } from "../../lib/mode.js";
 import { useLiveStatus } from "../../lib/live.js";
 import { projectContextDefault, resolveContextProfile } from "../../lib/context-profile.js";
-import { type NextLine, hasOtherQualified, nextLine } from "../../lib/next.js";
+import { type NextLine, hasOtherQualified, nextLine, isNoAgentHold } from "../../lib/next.js";
+import { type CardFacts, cardFactsOf } from "./cardFacts.js";
+import { type WaitingOn, waitingOn } from "../../lib/waitingOn.js";
 
 export type BoardCard = {
   pkg: WorkPackage;
@@ -20,6 +23,12 @@ export type BoardCard = {
   runActive: boolean;
   /** An agent run on this revision is running now (not only queued). */
   runRunning?: boolean;
+  /**
+   * An agent run on this revision is running, or queued with nothing holding it: what "agents running or
+   * queued" counts. A run held by a recorded hold, or an author waiting for the cards it depends on to be
+   * accepted, is queued but not on its way to an agent, so it is not counted (it read as a ghost run).
+   */
+  runUnderway?: boolean;
   /** Set when a read behind the next line failed: reads it again. */
   retry?: () => void;
   /** A read behind this card has not succeeded since the latest stream drop: what it shows is last known. */
@@ -34,6 +43,23 @@ export type BoardCard = {
   digest?: Digest;
   /** The run that Stop would end, when one is queued or running. */
   activeRunId?: string;
+  /** The run "Run again" would queue again, when the newest run ended without a result. */
+  requeueRunId?: string;
+  /** The run whose log must settle an unknown outcome before it can run again. */
+  settleRunId?: string;
+  /** A check of this deliverable is blocked by an earlier fail: the package page shows the history and override. */
+  openChecks?: boolean;
+  /** A check waits for its checker's usage limit: Setup is where another agent is made ready to take it. */
+  openSetup?: boolean;
+  /** The runtime providers of the latest author run and the latest pre-check run, for the card's agent icons. */
+  author?: string;
+  checker?: string;
+  /** The quiet facts of the full card, from the package view; absent when the view has none. */
+  facts?: CardFacts;
+  /** Cards this one waits for that are not accepted yet: it starts only once they are. */
+  waitingOn?: WaitingOn[];
+  /** The run executing now, so the card can say which step of its plan the agent is on. */
+  runningRunId?: string;
   /** The brief carries the Nuclear context (card value, else project default; Safety and Material always). */
   nuclear: boolean;
 };
@@ -45,6 +71,8 @@ export type BoardData = {
   cards: BoardCard[];
   /** Captures not yet drafted into a package, newest first; they sit at the top of Ready (spec 6.2). */
   captures: CaptureView[];
+  /** Cards that intake drafted from one request with others: which one this is, of how many, and the request. */
+  splits: Map<string, Split>;
   /** The captures read succeeded since the latest stream drop: their tones are current, not last known. */
   capturesFresh: boolean;
   loading: boolean;
@@ -71,6 +99,8 @@ export type BoardData = {
   me: string;
   /** Map of project id to project name from admin view. */
   projects: Record<string, string>;
+  /** Cards someone closed: off the board, still one click away under "Closed cards". */
+  closed: WorkPackage[];
 };
 
 /**
@@ -89,6 +119,7 @@ const NO_NEXT: NextLine = { tone: "wait", text: "Could not read what is next" };
  * recorded verifications. Status comes from the event stream: when it is unknown, the cards say so.
  */
 export function useBoardData(): BoardData {
+  const mode = useMode();
   const live = useLiveStatus();
   const session = useQuery({ queryKey: ["session"], queryFn: api.session });
   const packages = useQuery({ queryKey: ["packages"], queryFn: api.packages });
@@ -97,6 +128,7 @@ export function useBoardData(): BoardData {
   const capturesQ = useQuery({ queryKey: ["captures"], queryFn: api.captures });
 
   const visible = (packages.data ?? []).filter((p) => p.status !== "closed");
+  const statusOf = new Map((packages.data ?? []).map((p) => [p.id, p.status]));
   const views = useQueries({ queries: visible.map((p) => ({ queryKey: ["package", p.id], queryFn: () => api.packageView(p.id) })) });
   const actions = useQueries({ queries: visible.map((p) => ({ queryKey: ["actions", p.id], queryFn: () => api.packageActions(p.id) })) });
   const verifs = useQueries({
@@ -156,8 +188,10 @@ export function useBoardData(): BoardData {
     // Person verifies rather than reading as cleared in Needs signature.
     // A failed refresh of a cached pass is unknown too, never a pass.
     const verified = verifQ ? verificationRead(p, verifQ) === true : false;
-    const column = boardColumn(p, pre, verified);
-    if (column === null) return;
+    const step = boardColumn(p, pre, verified);
+    if (step === null) return;
+    // Released, but no agent is ready to start it: it is still in Ready, never "Agent working".
+    const column = p.status === "released" && (view?.runs ?? []).some((r) => r.status === "queued" && isNoAgentHold(r)) ? "ready" : step;
     // The server lists only the caller's organization's work; a view that answers not-found means the
     // package is not this viewer's to see, so it gets no card even if a list once named it.
     if (viewQ?.error instanceof ApiError && viewQ.error.status === 404) return;
@@ -165,6 +199,7 @@ export function useBoardData(): BoardData {
     const activeRun = (view?.runs ?? []).find((r) => r.status === "running" || r.status === "queued");
     const runActive = activeRun !== undefined;
     const runRunning = (view?.runs ?? []).some((r) => r.status === "running");
+    const runUnderway = runRunning || (view?.runs ?? []).some((r) => r.status === "queued" && !queuedButWaiting(p, r, statusOf));
     const waitingOnVerifs = verifQ?.isPending === true && verifQ.fetchStatus !== "idle";
     let next: NextLine;
     let retry: (() => void) | undefined;
@@ -209,10 +244,20 @@ export function useBoardData(): BoardData {
         runActive,
         heldPreCheck: (view?.runs ?? []).some((r) => r.role === "pre-check" && r.status === "queued" && r.waiting_reason !== undefined),
         runs: view?.runs ?? [],
+        ...(view?.pre_check?.outcome ? { preOutcome: view.pre_check.outcome } : {}),
+        checkBlocked: view?.check_blocked,
+        pullRequest: view?.pull_request,
       });
       offered = offeredNow;
     }
+    // A queued run held only because the cards it needs are not accepted is not waiting for an agent.
+    const waits = waitingOn(p, packages.data ?? []);
+    if (waits.length > 0 && activeRun?.status === "queued" && activeRun.role === "author" && next.tone === "wait" && next.command === undefined) {
+      next = { tone: "wait", text: waits.length === 1 ? "Starts once the card it needs is accepted" : "Starts once the cards it needs are accepted" };
+    }
+    const runningRun = (view?.runs ?? []).find((r) => r.status === "running");
     if (next === CHECKING || next === NO_NEXT || retry !== undefined) undetermined = true;
+    const facts = cardFactsOf(view, p.revision);
     const nuclear = resolveContextProfile(p, projectContextDefault(admin.data?.projects, p.project)).profile === "nuclear";
     // Actions are offered only from current reads: a last-known card shows its line but offers nothing.
     const actionable = cardFresh && live.status === "live" ? { offered, view } : undefined;
@@ -224,12 +269,21 @@ export function useBoardData(): BoardData {
       ...(owner ? { owner } : {}),
       runActive,
       ...(runRunning ? { runRunning: true } : {}),
+      runUnderway,
+      ...latestProviders(view?.runs),
+      ...(facts ? { facts } : {}),
+      ...(waits.length > 0 ? { waitingOn: waits } : {}),
+      ...(runningRun ? { runningRunId: runningRun.id } : {}),
       ...(retry ? { retry } : {}),
       lastKnown: !cardFresh,
       nuclear,
       ...(actionable?.offered && actionable.view ? { offered: actionable.offered, digest: actionable.view.subject_digest } : {}),
       // Stop only while the run can still be stopped: not after a stop was requested (the run log's rule).
       ...(actionable?.offered && actionable.view && activeRun && canStop(activeRun) ? { activeRunId: activeRun.id } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "requeue" && next.runId ? { requeueRunId: next.runId } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "open-run-log" && next.runId ? { settleRunId: next.runId } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "open-checks" ? { openChecks: true } : {}),
+      ...(actionable?.offered && actionable.view && next.command === "open-setup" ? { openSetup: true } : {}),
     });
   });
 
@@ -241,13 +295,15 @@ export function useBoardData(): BoardData {
   }, [nextGraceEnd]);
 
   const problems: string[] = [];
+  const checkColumn = MODE_COPY[mode].boardColumns["agent-check"];
   if (packages.isError) problems.push("Could not load the work on this board.");
-  if (office.isError) problems.push("Could not read the agent pre-check results, so cards may sit in Agent check.");
+  if (office.isError) problems.push(`Could not read the agent pre-check results, so cards may sit in ${checkColumn}.`);
   if (capturesQ.isError) problems.push("Could not read the captures, so new cards may be missing from Ready.");
 
   return {
     cards,
     captures: pendingCaptures(capturesQ.data ?? []),
+    splits: splitsOf(capturesQ.data ?? []),
     capturesFresh: fresh(capturesQ),
     loading: packages.isPending || capturesQ.isPending,
     problems,
@@ -263,10 +319,20 @@ export function useBoardData(): BoardData {
     needsYouCounts: packages.data === undefined || undetermined ? "unknown" : live.status === "unknown" || anyStale || packages.isError ? "last-known" : "current",
     agentsRunningCounts: packages.data === undefined || runsUnread ? "unknown" : live.status === "unknown" || viewStale || !fresh(packages) ? "last-known" : "current",
     needsYou: cards.filter((c) => c.next.tone === "needs" || c.next.tone === "block").length,
-    agentsRunning: cards.filter((c) => c.runActive).length,
+    agentsRunning: cards.filter((c) => c.runUnderway ?? c.runActive).length,
     me: session.data?.user ?? "",
     projects: Object.fromEntries((admin.data?.projects ?? []).map((p) => [p.id, p.name])),
+    closed: (packages.data ?? []).filter((p) => p.status === "closed"),
   };
+}
+
+/** Providers of the most recent author and pre-check runs, newest first by when each was queued. */
+export function latestProviders(runs: readonly Run[] | undefined): { author?: string; checker?: string } {
+  const newest = (role: Run["role"]) =>
+    [...(runs ?? [])].filter((r) => r.role === role).sort((a, b) => (Date.parse(b.queued_at) || 0) - (Date.parse(a.queued_at) || 0))[0];
+  const author = newest("author")?.runtime?.provider;
+  const checker = newest("pre-check")?.runtime?.provider;
+  return { ...(author ? { author } : {}), ...(checker ? { checker } : {}) };
 }
 
 /**
@@ -277,4 +343,42 @@ export function pendingCaptures(all: CaptureView[]): CaptureView[] {
   return all
     .filter((c) => c.disposition !== "answered" && (c.package_ids ?? (c.package_id ? [c.package_id] : [])).length === 0)
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
+/** Where a card came from when intake turned one request into several cards. */
+export interface Split {
+  index: number;
+  total: number;
+  request: string;
+}
+
+/**
+ * Intake may draft one request into several cards. Each such card learns its place among its
+ * siblings and the request it came from, so the board can say so instead of a card seeming to
+ * appear from nowhere. A request drafted into one card is not a split and is left out.
+ */
+export function splitsOf(all: CaptureView[]): Map<string, Split> {
+  const out = new Map<string, Split>();
+  for (const c of all) {
+    const ids = c.package_ids ?? [];
+    if (ids.length < 2) continue;
+    const request = String(c.text ?? "").replace(/\[[a-z-]+:[^\]]*\]/g, "").replace(/\s+/g, " ").trim();
+    ids.forEach((id, i) => out.set(id, { index: i + 1, total: ids.length, request }));
+  }
+  return out;
+}
+
+/**
+ * Whether a queued run waits on something other than a free agent: a recorded hold, or (for an author
+ * on released work) a card it depends on that is not accepted yet, as the server's claim checks
+ * (work.ts dependenciesReady). A card the list does not hold counts as not accepted, as there.
+ */
+export function queuedButWaiting(
+  pkg: Pick<WorkPackage, "status" | "depends_on">,
+  run: Pick<Run, "role" | "waiting_reason" | "waiting_cause">,
+  statusOf: ReadonlyMap<string, string>,
+): boolean {
+  if (run.waiting_reason !== undefined || run.waiting_cause !== undefined) return true;
+  if (run.role !== "author" || pkg.status !== "released") return false;
+  return (pkg.depends_on ?? []).some((d) => statusOf.get(d.package_id) !== "accepted");
 }

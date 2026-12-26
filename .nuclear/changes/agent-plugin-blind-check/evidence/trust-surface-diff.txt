@@ -1,0 +1,19 @@
+# Taken at head 07deea5, before this record was added.
+$ git diff origin/main...HEAD --stat -- policies tests/redteam .github kernel services/api/kernel spec docs/adr daemon/internal/runner scripts packages/check-action/action.yml services/api/src/auth.ts
+(empty output above means no trust-surface path changed)
+
+$ git diff origin/main...HEAD --stat
+ .agents/plugins/marketplace.json              |  20 ++++
+ .claude-plugin/marketplace.json               |  16 +++
+ README.md                                     |   3 +
+ docs/patterns/README.md                       |   1 +
+ docs/patterns/portal-ai-plugins.md            |  35 +++++++
+ docs/quickstart-check.md                      |  21 ++++
+ docs/status.md                                |   1 +
+ plugins/controlrod/.claude-plugin/plugin.json |  20 ++++
+ plugins/controlrod/.codex-plugin/plugin.json  |  35 +++++++
+ plugins/controlrod/README.md                  |  48 +++++++++
+ plugins/controlrod/skills/check/SKILL.md      | 103 +++++++++++++++++++
+ plugins/controlrod/skills/doctor/SKILL.md     |  63 ++++++++++++
+ tools/test_agent_plugin.py                    | 137 ++++++++++++++++++++++++++
+ 13 files changed, 503 insertions(+)

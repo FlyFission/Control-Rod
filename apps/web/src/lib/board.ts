@@ -11,7 +11,39 @@ export const COLUMNS: { id: ColumnId; title: string }[] = [
   { id: "reached", title: "Accepted" },
 ];
 
+/** The card's line when the checker could not tell and nothing is running: it waits on the person. */
+export const NEEDS_YOUR_DECISION = "Needs your decision";
+export const CHECKER_COULD_NOT_CONFIRM = "The checker could not confirm this work";
+
+/**
+ * Whether a card waits on the person because its latest check was inconclusive and no run is queued
+ * or running. The server starts no new author run after an inconclusive check, so nothing else will
+ * move the card. A queued check (a held one, or one the person asked for) is not this: it is waiting
+ * on a runtime, and the card says so.
+ */
+export function waitsOnPersonAfterCheck(pkg: WorkPackage, preOutcome: string | undefined, runs: readonly { status: string }[] | undefined): boolean {
+  return pkg.status === "in-verification" && preOutcome === "inconclusive" && !(runs ?? []).some((r) => r.status === "queued" || r.status === "running");
+}
+
 export type PreCheck = "none" | "passed" | "disputed";
+
+/**
+ * Where a card stands on its way to Accepted, as "step N of M", so a person never has to hold it in
+ * their head (Focus writing rule 5, docs/reading-comfort.md). The steps are the board's columns; Person
+ * verifies counts only for work that needs it. A passed pre-check counts as Ready to accept, as the
+ * drawer's column word does. Closed work has no step.
+ */
+export function workStep(pkg: WorkPackage, preOutcome: string | undefined): { n: number; of: number } | null {
+  const steps = COLUMNS.map((c) => c.id).filter((id) => id !== "person-verifies" || needsIndependentCheck(pkg));
+  const at: ColumnId | null =
+    pkg.status === "draft" ? "ready"
+    : pkg.status === "released" || pkg.status === "in-work" ? "drafting"
+    : pkg.status === "in-verification" ? (preOutcome === "pass" ? "needs-signature" : "agent-check")
+    : pkg.status === "accepted" ? "reached"
+    : null;
+  if (at === null) return null;
+  return { n: steps.indexOf(at) + 1, of: steps.length };
+}
 
 /** Safety and Material work needs a person verification by someone other than its originator (spec 6.2). */
 export function needsIndependentCheck(pkg: WorkPackage): boolean {

@@ -29,6 +29,10 @@ func (claudeAdapter) CheckerEnv() []string {
 	return []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"}
 }
 
+// CopiesBeforeExec: on macOS the native single-file build starts from a verified copy in the
+// private stage folder (review DMN-17).
+func (claudeAdapter) CopiesBeforeExec() bool { return true }
+
 func (claudeAdapter) ID() string                  { return RuntimeClaude }
 func (claudeAdapter) Binary() string              { return "claude" }
 func (claudeAdapter) DisplayName() string         { return "Claude Code" }
@@ -77,7 +81,7 @@ func (a claudeAdapter) Probe(ctx context.Context, _ string, run CommandRunner) R
 }
 
 func (a claudeAdapter) Command(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths) (*exec.Cmd, error) {
-	return exec.Command(a.Binary(), ClaudeArgs(ws, RequestedModel(run), p, at)...), nil
+	return exec.Command(a.Binary(), append(ClaudeArgs(ws, RequestedModel(run), p, at), ClaudeEffortArgs(run)...)...), nil
 }
 
 func (claudeAdapter) LaunchInfo(run Run, ws *Workspace, p *SandboxPolicy) Launch {
@@ -107,7 +111,12 @@ func (claudeAdapter) PrepareHook(ws *Workspace, daemonHome, runID string) bool {
 
 func (claudeAdapter) PreflightCLI(ctx context.Context, run CommandRunner) error {
 	if _, code, err := run(ctx, claudeAdapter{}.Binary(), "auth", "status"); err != nil || code != 0 {
-		return refuse("Claude Code is not signed in. Run `claude login`; Control Rod never signs in for you.")
+		return refuse("Claude Code is not signed in. Run `claude` and sign in; Control Rod never signs in for you.")
 	}
 	return nil
+}
+
+// ParseUsageLine reads Claude Code's rate_limit_event line from the stream the daemon already reads.
+func (claudeAdapter) ParseUsageLine(line string) (UsageWindow, bool) {
+	return parseClaudeRateLimit(line)
 }

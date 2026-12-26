@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "packageManager": "pnpm@10.28.0",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.23.4"
   },
   "scripts": {
     "check:workflow-packs": "node scripts/generate-workflow-packs.mjs --check",
@@ -12,10 +12,15 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "spec": "pnpm --filter @control-rod/spec run build && node scripts/generate-runner-schemas.mjs && pnpm --filter @control-rod/web exec openapi-typescript ../../spec/generated/openapi/openapi.json -o ../../services/api/src/preparation/schema.d.ts",
-    "cr": "node scripts/cr.mjs"
+    "cr": "node scripts/cr.mjs",
+    "autonomy": "node tools/autonomy-harness/run.mjs"
   },
   "devDependencies": {
-    "turbo": "2.11.11",
-    "typescript": "5.9.3"
+    "turbo": "2.11.17",
+    "typescript": "6.0.3"
+  },
+  "dependencies": {
+    "commander": "15.1.0",
+    "proper-lockfile": "4.1.2"
   }
 }

@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { readRoleTools } from "../src/sandbox.js";
-import { findRoleIn, jobIntakeGuides, packFiles, preCheckRole, roleToolText, type WorkConfig } from "../src/work.js";
+import { findRoleIn, jobIntakeGuides, packFiles, preCheckRole, roleToolText } from "../src/work.js";
+import type { WorkConfig } from "../src/work-types.js";
 
 const repo = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 const softwarePack = join(repo, "packs", "software");
@@ -49,12 +50,26 @@ describe("packs/software", () => {
     expect(author!.text).toBe(readFileSync(join(softwarePack, "roles", "software-author.md"), "utf8"));
     expect(author!.text).toContain("out/");
     expect(author!.text).toContain("acceptance criterion");
+    // The smallest-change ladder (Ponytail, MIT) and its never-cut list reach every software author.
+    expect(author!.text).toContain("## The smallest complete change");
+    expect(author!.text).toContain("Never cut validation of untrusted input");
+    // The after-the-fact simplify pass runs in the same author run, keeps behavior, and may change nothing.
+    expect(author!.text).toContain("## Simplify what you wrote, then hand off");
+    expect(author!.text).toContain("Never delete, skip or loosen a test or an assertion to make a simplification pass");
+    // In a fix round the pass stays inside the files the checker's findings allow, so tidying never costs a round.
+    expect(author!.text).toContain("inside the files the fix may change");
+    expect(author!.text).toContain("no new import or dependency");
+    expect(author!.text).toContain("If nothing truly gets simpler, change nothing.");
 
     // Family fallback: software-author -> software -> software-pre-check
     const checker = preCheckRole(cfg, "software-author");
     expect(checker).toBe(readFileSync(join(softwarePack, "roles", "software-pre-check.md"), "utf8"));
     expect(checker).toContain("inputs/deliverables/");
     expect(checker).toContain("Never edit or fix the deliverables yourself");
+    // Lean findings are minor, so a bigger-than-needed change is named but never fails the check alone.
+    expect(checker).toContain("These findings do not stop a pass.");
+    // A changed expected test result in a behavior-preserving change is a real defect, not a lean note.
+    expect(checker).toMatch(/deleted, skipped or loosened.{0,60}`major`.{0,400}moved, renamed or newly added is not this\. If you cannot see how the tests changed, say nothing/s);
     expect(preCheckRole(cfg, "software-bugfix")).toBe(checker);
 
     // Job intake.md files must never mask the top-level intake role.
@@ -71,6 +86,12 @@ describe("packs/software", () => {
     expect(parsed.malformed).toEqual([]);
     expect(parsed.hosts).toEqual([]);
     expect(parsed.tools).toEqual(expect.arrayContaining(["Read", "Write", "Edit", "Glob", "Grep"]));
+
+    // File and formatting commands are allowed; shells, env, network tools and anything that opens apps are not.
+    const bash = parsed.tools.filter((t) => t.startsWith("Bash(")).map((t) => t.slice(5, -3));
+    expect(bash).toEqual(expect.arrayContaining(["git", "pnpm", "ls", "cat", "mv", "mkdir", "gofmt", "tsc", "vitest", "turbo", "make"]));
+    for (const never of ["env", "printenv", "sh", "bash", "zsh", "sudo", "curl", "wget", "ssh", "open", "osascript"]) expect(bash, never).not.toContain(never);
+    expect(parsed.tools.every((t) => /^(Read|Write|Edit|Glob|Grep|Bash\([a-z0-9]+:\*\))$/.test(t))).toBe(true);
 
     const checkerTools = roleToolText(cfg, { role: "pre-check" }, pkg);
     expect(checkerTools).not.toMatch(/^\s*network\s*:/im);

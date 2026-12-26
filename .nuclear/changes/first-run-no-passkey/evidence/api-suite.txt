@@ -1,0 +1,11 @@
+services/api: pnpm exec vitest run --maxWorkers=3 (2026-12-08)
+[control-rod] the database dropped an idle writer connection (terminating connection due to administrator command); a new one opens on next use
+
+ Test Files  133 passed | 2 skipped (135)
+      Tests  1520 passed | 3 skipped (1523)
+   Start at  12:55:15
+   Duration  55.95s (tests 90%, import 9%)
+
+    Isolate  135 workers spawned · ~97ms startup each (spawn + environment, per file)
+             at least ~4.27s faster with isolate: false — reuses workers across files instead of one per file
+

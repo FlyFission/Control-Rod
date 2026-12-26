@@ -1,0 +1,10 @@
+{
+  "name": "pnpm-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@{{PNPM_VERSION}}",
+  "scripts": {
+    "test": "node --test"
+  }
+}

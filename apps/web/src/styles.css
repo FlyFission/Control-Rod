@@ -1,4 +1,5 @@
 @import "./design/tokens.css";
+@import "./design/plant-palette.css";
 
 * {
   box-sizing: border-box;
@@ -141,6 +142,21 @@ p {
   opacity: 0.55;
   cursor: not-allowed;
 }
+/* A locked primary or danger button must not still read as the lit target: drop its fill and glow. */
+.btn.primary:disabled,
+.btn.danger:disabled {
+  background-color: transparent;
+  background-image: none;
+  color: var(--muted);
+  border-color: var(--line-2);
+  box-shadow: none;
+  opacity: 0.7;
+}
+.lock-note {
+  margin: 0 0 8px;
+  color: #ffd6d6;
+  font-size: var(--fs-ui);
+}
 .field {
   display: flex;
   flex-direction: column;
@@ -213,11 +229,13 @@ textarea {
   border-color: var(--stuck);
   color: var(--stuck);
 }
+/* Information, not a call to act (lib/severity.ts): an inconclusive round starts again on its own, and a
+   minor finding is read, not answered. Grey, never the changed-input colour. */
 .tag.outcome-inconclusive,
 .tag.sev-minor {
   background-color: var(--surface);
-  border-color: var(--changed);
-  color: var(--changed);
+  border-color: var(--muted);
+  color: var(--muted);
 }
 .small-tag {
   margin-left: 6px;
@@ -257,10 +275,10 @@ textarea {
   font-size: var(--fs-ui);
 }
 
-/* Shell — 224px navigation rail + 50px operational topbar + scrollable workspace */
+/* Shell — resizable navigation rail (react-resizable-panels) + operational topbar + scrollable workspace */
 .shell {
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
   background: var(--ground);
@@ -415,6 +433,11 @@ textarea {
   background-color: var(--done);
   box-shadow: 0 0 8px rgb(34 245 158 / 0.7), 0 0 2px var(--done);
 }
+/* Not live: no green. A grey dot says the screen cannot vouch for what it shows. */
+.console-live-dot.is-unknown {
+  background-color: var(--muted);
+  box-shadow: none;
+}
 .crumb {
   font-family: var(--mono);
   font-size: var(--fs-ui);
@@ -431,25 +454,23 @@ textarea {
     opacity: 0.58;
   }
 }
-.shell[data-scram="active"] .topbar {
+.shell[data-scram="trip"] .topbar {
   border-bottom-color: #ff4d4d;
   box-shadow: inset 0 2px 0 #ff4d4d, 0 4px 20px rgb(255 77 77 / 0.18);
 }
-.shell[data-scram="active"] .console-live-dot {
+.shell[data-scram="trip"] .console-live-dot {
   background-color: #ff4d4d;
   box-shadow: 0 0 10px rgb(255 77 77 / 0.85), 0 0 3px #ff4d4d;
   animation: scram-beacon 1.4s ease-in-out infinite;
 }
-.shell[data-scram="active"] .topbar-scram {
+.shell[data-scram="trip"] .topbar-scram {
   background-color: #4a1017;
   border-color: #ff6b6b;
   color: #ffffff;
   box-shadow: 0 0 22px rgb(255 77 77 / 0.55), inset 0 1px 0 rgb(255 200 200 / 0.35);
-  animation: scram-beacon 1.6s ease-in-out infinite;
 }
 /* No pulse runs in a hidden tab. */
-.shell[data-tab-hidden] .console-live-dot,
-.shell[data-tab-hidden] .topbar-scram {
+.shell[data-tab-hidden] .console-live-dot {
   animation-play-state: paused;
 }
 .stream-pill {
@@ -812,6 +833,42 @@ select {
   margin: 0;
   padding: 0;
 }
+.packages-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.packages-head .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.packages-list,
+.packages-place .captures-panel {
+  max-width: 920px;
+}
+.captures-panel > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  cursor: pointer;
+}
+.captures-panel > summary h2 {
+  margin: 0;
+}
+.captures-panel > summary::-webkit-details-marker {
+  display: none;
+}
+/* The flex summary drops the native marker; this puts the open/closed cue back. */
+.captures-panel > summary::before {
+  content: "▸";
+  color: var(--muted);
+  width: 1em;
+  flex-shrink: 0;
+}
+.captures-panel[open] > summary::before {
+  content: "▾";
+}
 .package-row {
   display: flex;
   flex-direction: column;
@@ -953,16 +1010,53 @@ select {
   color: var(--muted);
 }
 
+/* A file's name, its fingerprint one press away (DrawerOutputs, the side panel's file view). */
+.file-fingerprint {
+  min-width: 0;
+  font-size: var(--fs-small);
+}
+.file-fingerprint > summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.file-fingerprint[open] > span {
+  display: block;
+  margin-top: 4px;
+}
+
 /* Case view */
 .case {
   max-width: 920px;
   padding-bottom: 64px;
 }
 .case-head h1 {
-  margin: 2px 0 8px;
+  margin: 6px 0 6px;
 }
 .case-head .btn {
-  margin-top: 6px;
+  margin-top: 10px;
+}
+.case-back {
+  color: var(--muted);
+}
+.case-status {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.case-about summary {
+  cursor: pointer;
+}
+.case-about-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+}
+.case-about-list dt {
+  color: var(--muted);
+}
+.case-about-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .case-steps {
   list-style: none;
@@ -1432,7 +1526,7 @@ select {
   font-family: var(--mono);
   font-size: var(--fs-small);
   line-height: var(--lh-mono);
-  max-height: 320px;
+  max-height: min(50vh, 480px);
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1501,6 +1595,19 @@ select {
 .markdown pre {
   line-height: var(--lh-mono);
 }
+/* A code block's Copy button sits in its top right corner, quiet until the block is hovered or focused. */
+.markdown .md-code {
+  position: relative;
+}
+.markdown .md-code > .md-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  opacity: 0.6;
+}
+.markdown .md-code:is(:hover, :focus-within) > .md-copy {
+  opacity: 1;
+}
 .markdown table {
   border-collapse: collapse;
 }
@@ -1508,6 +1615,41 @@ select {
 .markdown th {
   border: 1px solid var(--line-2);
   padding: 4px 8px;
+}
+/* A Mermaid diagram: centred, never wider than the panel (wide ones scroll), its source folded under it. */
+.markdown .md-diagram {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.markdown .md-diagram-svg {
+  overflow-x: auto;
+  text-align: center;
+}
+.markdown .md-diagram-svg svg {
+  max-width: 100%;
+  height: auto;
+}
+.markdown .md-diagram-source {
+  margin-top: 8px;
+}
+.markdown .md-diagram-source summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.markdown .md-diagram-failed figcaption {
+  margin-bottom: 6px;
+}
+/* Display math scrolls sideways rather than overflowing the panel. */
+.markdown .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+}
+.markdown .katex-error {
+  color: var(--stuck);
 }
 
 /* Board */
@@ -1669,8 +1811,7 @@ select {
     transition: none;
   }
   .figure .mark.pulse::after,
-  .shell[data-scram="active"] .console-live-dot,
-  .shell[data-scram="active"] .topbar-scram {
+  .shell[data-scram="trip"] .console-live-dot {
     animation: none;
   }
   .figure .mark.pulse::after {
@@ -1828,28 +1969,6 @@ select {
   color: var(--text-2);
 }
 
-/* Look switch in the top bar */
-.look-switch {
-  display: inline-flex;
-  gap: 2px;
-}
-.look-btn {
-  min-width: 26px;
-  padding: 3px 6px;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line-2);
-  border-radius: 6px;
-  font: inherit;
-  font-size: var(--fs-label);
-  cursor: pointer;
-}
-.look-btn[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-ink);
-  border-color: var(--accent);
-}
-
 /* Engineering mode switch, rail CTA, grouped nav, and New Work modal */
 .shell {
   background: var(--ground);
@@ -1979,9 +2098,18 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.rail-proj-needs {
+  flex-shrink: 0;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  margin-right: auto;
+  border-radius: 50%;
+  background: var(--needs);
+}
 .rail-proj-repo {
   flex-shrink: 0;
-  max-width: 82px;
+  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2007,6 +2135,7 @@ select {
   align-items: center;
   justify-content: space-between;
   padding: 4px 10px;
+  min-height: 24px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -2120,8 +2249,13 @@ select {
   border-color: var(--accent);
   font-weight: 600;
 }
+/* A warning the person must act on (lib/severity.ts attention): a checker to change before accept,
+   work signed at every step. Information that asks nothing is .cr-note-text, grey. */
 .cr-warn-text {
-  color: var(--changed);
+  color: var(--needs);
+}
+.cr-note-text {
+  color: var(--muted);
 }
 .cr-modal-foot {
   display: flex;
@@ -2214,12 +2348,6 @@ select {
 }
 
 /* Split-pane Inbox review */
-.inbox.inbox-has-drawer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 440px;
-  gap: 14px;
-  align-items: start;
-}
 .inbox-main {
   display: flex;
   flex-direction: column;
@@ -2230,13 +2358,9 @@ select {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
-@media (max-width: 1100px) {
-  .inbox.inbox-has-drawer {
-    grid-template-columns: 1fr;
-  }
-}
 
-/* Shown on the board and a package's runs when no run daemon is answering (lib/daemon.ts). */
+/* Shown on the board and a package's runs when no agent can run (lib/daemon.ts). Its level comes from
+   lib/severity.ts: red only when work is stuck (a daemon gone silent); setup is one grey line. */
 .daemon-notice {
   flex-basis: 100%;
   margin: 8px 0;
@@ -2246,6 +2370,55 @@ select {
   color: var(--text);
   font-size: var(--fs-small);
   overflow-wrap: anywhere;
+}
+.daemon-notice.sev-note {
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+}
+/* The note's detail, one press away: the summary is the row's words, the detail opens under it. */
+.sev-note-more > summary {
+  cursor: pointer;
+}
+.sev-note-more[open] {
+  flex-basis: 100%;
+}
+.sev-note-more > span {
+  display: block;
+  margin-top: 2px;
+}
+
+/* The one rule's levels (lib/severity.ts). A note is information: one grey line, never red or amber. */
+.sev-note {
+  color: var(--muted);
+  font-size: var(--fs-small);
+}
+
+/* Signing from a terminal (components/TerminalSignHint.tsx): one line at the bottom while a step
+   waits for a security key signature from `controlrod sign`. */
+.terminal-sign-hint {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: var(--fs-small);
+}
+.terminal-sign-hint p {
+  margin: 0;
 }
 
 /* Agent updates (components/AgentUpdates.tsx): a card over the top right, shown when the daemon's
@@ -2276,12 +2449,6 @@ select {
 .agent-updates .au-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--line-2); }
 .agent-updates .au-foot:empty { display: none; }
 .agent-updates .au-close { background: none; border: 0; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; padding: 2px 6px; }
-.today-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-  gap: 1rem;
-  align-items: start;
-}
 .today-list {
   list-style: none;
   margin: 0;
@@ -2630,4 +2797,697 @@ select {
 .shortcut-toggle {
   display: block;
   margin: 0;
+}
+
+/* SCRAM, app-wide (control room redesign, section 6.6). A real trip rims the whole frame in the trip colour; a drill never does. */
+.shell[data-scram="trip"]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  border: 3px solid var(--plant-trip);
+  pointer-events: none;
+  z-index: 50;
+}
+.shell-notlive {
+  padding: 2px 8px;
+  border: 1px dashed var(--line-2);
+  border-radius: 6px;
+  color: var(--text-2);
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.places-cta:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* What needs your passkey (Setup) and the quiet line under a decision that will ask for one. */
+.signing-settings {
+  display: grid;
+  gap: 10px;
+}
+.signing-steps th {
+  text-align: left;
+  font-weight: 500;
+  padding: 4px 12px 4px 0;
+}
+.passkey-hint {
+  margin: 6px 0 0;
+}
+
+/* The one close button (components/CloseX.tsx): same ✕, same size, top-right of every drawer, dialog and panel. */
+.close-x {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.close-x:hover {
+  color: var(--text);
+  border-color: var(--text-2);
+}
+.close-x:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.close-x:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* The run log at full size: nearly the whole screen, wrapped, numbered, plain summary first. */
+.log-viewer {
+  width: calc(100vw - 32px);
+  max-width: 1400px;
+  height: calc(100dvh - 32px);
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  display: none;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+}
+.log-viewer[open] {
+  display: flex;
+}
+.log-viewer::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+.log-viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.log-viewer-head h2 {
+  margin: 0;
+  font-size: var(--fs-ui);
+}
+.log-viewer-summary {
+  padding: 12px 16px 0;
+  font-size: 16px;
+}
+.log-viewer-summary p {
+  margin: 0;
+}
+.log-viewer-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.log-viewer-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 16px 16px;
+  background: var(--ground);
+}
+.log-viewer-lines {
+  margin: 0;
+  padding-left: 5ch;
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  line-height: var(--lh-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.log-viewer-lines li::marker {
+  color: var(--muted);
+}
+.log-viewer-lines li[data-problem] {
+  color: var(--stuck);
+}
+/* A web address or file:line in a log line: pressable, quiet until pointed at. */
+.log-link {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-underline-offset: 2px;
+}
+.log-link:hover {
+  color: var(--accent);
+  text-decoration-color: currentColor;
+}
+.log-file-link {
+  all: unset;
+  cursor: pointer;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-underline-offset: 2px;
+  font: inherit;
+}
+.log-file-link:hover {
+  color: var(--accent);
+}
+.log-file-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 2px;
+}
+/* A file opened from a log line: numbered, the line the log named marked. */
+.folder-file-note {
+  margin: 0 0 8px;
+}
+.folder-file-lines {
+  margin: 0;
+  padding: 10px 12px 10px 6ch;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: var(--fs-small);
+  line-height: var(--lh-mono);
+  white-space: pre;
+  overflow-x: auto;
+}
+.folder-file-lines li::marker {
+  color: var(--muted);
+}
+.folder-file-lines li[data-target] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* ---- File viewers (components/viewers/) ---- */
+.code-view {
+  margin-top: 8px;
+  max-height: 520px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: var(--fs-small);
+  line-height: var(--lh-mono);
+}
+.code-view pre.shiki {
+  margin: 0;
+  padding: 12px;
+  min-width: max-content;
+  font-family: var(--mono);
+}
+.code-view.numbered pre.shiki code {
+  counter-reset: line;
+}
+.code-view.numbered pre.shiki .line::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 3.5ch;
+  margin-right: 1.5ch;
+  text-align: right;
+  color: var(--muted);
+  opacity: 0.6;
+  user-select: none;
+}
+.file-markdown table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+.file-markdown th,
+.file-markdown td {
+  border: 1px solid var(--line-2);
+  padding: 4px 8px;
+  text-align: left;
+}
+/* A block with no language: the same frame as a coloured one, scrolling sideways rather than spilling. */
+.file-markdown > pre {
+  margin: 8px 0;
+  padding: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ground);
+  font-size: var(--fs-small);
+  line-height: var(--lh-mono);
+}
+.file-markdown .code-view {
+  max-height: none;
+}
+.file-markdown li.task-list-item {
+  list-style: none;
+}
+.file-markdown ul.contains-task-list {
+  padding-left: 4px;
+}
+.file-markdown li.task-list-item input[type="checkbox"] {
+  box-shadow: none;
+  appearance: auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0 8px 0 0;
+  padding: 0;
+  vertical-align: middle;
+  background: none;
+  border: 0;
+  accent-color: var(--accent);
+}
+/* Plain blockquotes get a subtle left rule. */
+.file-markdown blockquote {
+  margin: 10px 0;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--line-2);
+  color: var(--text-2);
+  max-width: var(--measure);
+}
+/* GitHub alert callouts */
+.file-markdown .md-alert {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-left: 3px solid;
+  border-radius: 0 6px 6px 0;
+  background: var(--surface);
+  max-width: var(--measure);
+}
+.file-markdown .md-alert > p:last-child {
+  margin-bottom: 0;
+}
+.file-markdown .md-alert-title {
+  font-weight: 600;
+  font-size: var(--fs-small);
+  margin: 0 0 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.file-markdown .md-alert-note {
+  border-color: var(--kind-code);
+}
+.file-markdown .md-alert-note .md-alert-title {
+  color: var(--kind-code);
+}
+.file-markdown .md-alert-tip {
+  border-color: var(--done);
+}
+.file-markdown .md-alert-tip .md-alert-title {
+  color: var(--done);
+}
+.file-markdown .md-alert-warning {
+  border-color: var(--needs);
+}
+.file-markdown .md-alert-warning .md-alert-title {
+  color: var(--needs);
+}
+.file-markdown .md-alert-caution {
+  border-color: var(--stuck);
+}
+.file-markdown .md-alert-caution .md-alert-title {
+  color: var(--stuck);
+}
+/* ---- Markdown outline (MarkdownView sidebar) ---- */
+.markdown-with-outline {
+  display: flex;
+  gap: 0;
+  align-items: stretch;
+}
+.md-outline-panel {
+  flex-shrink: 0;
+  width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 8px 0;
+  border-right: 1px solid var(--line-2);
+  overflow-y: auto;
+  /* Match .preview max-height so the sidebar and content are the same height in compact view */
+  max-height: 520px;
+}
+.file-screen-body .md-outline-panel {
+  max-height: none;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+}
+.markdown-with-outline > .file-markdown {
+  flex: 1;
+  min-width: 0;
+}
+.md-ol-toggle {
+  align-self: flex-start;
+  margin: 0 8px;
+  flex-shrink: 0;
+  font-size: var(--fs-label);
+  min-height: 28px;
+  padding: 0 8px;
+}
+.md-ol-nav {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+.md-ol-list,
+.md-ol-nested {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.md-ol-item {
+  display: flex;
+  flex-direction: column;
+}
+.md-ol-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 26px;
+}
+/* Indent per heading level */
+.md-ol-h1 > .md-ol-row { padding-left: 6px; }
+.md-ol-h2 > .md-ol-row { padding-left: 14px; }
+.md-ol-h3 > .md-ol-row { padding-left: 22px; }
+.md-ol-h4 > .md-ol-row { padding-left: 30px; }
+.md-ol-h5 > .md-ol-row { padding-left: 38px; }
+.md-ol-h6 > .md-ol-row { padding-left: 46px; }
+.md-ol-chev {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--fs-chip);
+  color: var(--muted);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+.md-ol-chev:hover {
+  color: var(--text);
+}
+.md-ol-leaf {
+  cursor: default;
+}
+.md-ol-link {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-small);
+  color: var(--text-2);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 6px 3px 2px;
+  border-radius: 4px;
+  line-height: 1.3;
+}
+.md-ol-link:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+.md-ol-link[aria-current="location"] {
+  color: var(--accent);
+  font-weight: 500;
+  background: var(--surface);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+/* Responsive: collapse sidebar on narrow viewports */
+@media (max-width: 640px) {
+  .md-outline-panel {
+    width: 160px;
+  }
+}
+@media (max-width: 480px) {
+  .markdown-with-outline {
+    flex-direction: column;
+  }
+  .md-outline-panel {
+    width: 100%;
+    max-height: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--line-2);
+  }
+}
+
+.csv-view td.num,
+.csv-view th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.csv-view {
+  margin-top: 8px;
+}
+.csv-view table {
+  display: block;
+  max-height: 520px;
+  overflow: auto;
+  border-collapse: collapse;
+  font-size: var(--fs-small);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.file-screen-body .csv-view table {
+  max-height: none;
+}
+.csv-view th,
+.csv-view td {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+.csv-view th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  font-weight: 600;
+}
+.image-view-btn {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.image-view.full {
+  overflow: auto;
+  max-height: 80vh;
+}
+.image-view.full .image-view-btn {
+  cursor: zoom-out;
+}
+.image-view.full .preview-img {
+  max-width: none;
+}
+.pdf-view {
+  margin-top: 8px;
+}
+.pdf-view .pdf-page {
+  margin: 0 auto 10px;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.4);
+}
+.pdf-view .pdf-page-wait {
+  background: var(--ground);
+  margin-bottom: 10px;
+}
+.pdf-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* A Word document keeps its own paper colours, like a page on the desk. */
+.docx-view {
+  margin-top: 8px;
+  background: #fff;
+  color: #111;
+  border-radius: 8px;
+  padding: 16px;
+  overflow-x: auto;
+}
+.docx-view section.docx {
+  padding: 0 !important;
+  min-height: 0 !important;
+  width: auto !important;
+  box-shadow: none !important;
+}
+.log-viewer-bar label {
+  display: inline-flex;
+  align-items: center;
+}
+.log-viewer-bar input[type="checkbox"] {
+  box-shadow: none;
+  border: 0;
+  appearance: auto;
+  width: auto;
+  height: auto;
+  min-height: 0;
+  margin: 0 6px 0 0;
+  padding: 0;
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+.badge[data-error] {
+  background: var(--line-2);
+  color: var(--text);
+  box-shadow: none;
+}
+
+/* Repo folders (Setup): each folder with its real path, and projects that lost their repository. */
+.repo-folders { display: grid; gap: 10px; }
+.repo-folders h3 { margin: 0; }
+.repo-folder-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.repo-folder-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--line-2); }
+.repo-folder-list li .btn { margin-left: auto; }
+.repo-folders .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* A project's row in the rail: its name, and the same ⋯ menu on every project. */
+.rail-proj-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+.rail-proj-row > .rail-proj-btn,
+.rail-proj-row > .rail-proj-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rail-proj-more > summary {
+  list-style: none;
+  cursor: pointer;
+  width: 26px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.rail-proj-more > summary::-webkit-details-marker {
+  display: none;
+}
+.rail-proj-more > summary:hover,
+.rail-proj-more[open] > summary,
+.rail-proj-more > summary:focus-visible {
+  background: var(--panel);
+  color: var(--text);
+}
+.rail-proj-menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 30;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+}
+.rail-proj-menu > button {
+  text-align: left;
+  font: inherit;
+  font-size: var(--fs-small);
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 7px 10px;
+  cursor: pointer;
+}
+.rail-proj-menu > button:hover:not(:disabled),
+.rail-proj-menu > button:focus-visible {
+  background: var(--panel);
+}
+.rail-proj-menu > button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.rail-proj-menu > p {
+  margin: 4px 10px 6px;
+}
+.rail-proj-rename > input {
+  width: 100%;
+  font: inherit;
+  font-size: var(--fs-small);
+  padding: 5px 8px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+}
+.rail-proj-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 10px;
+}
+.rail-proj-archived {
+  padding: 0 10px;
+}
+.rail-proj-archived > summary {
+  cursor: pointer;
+}
+.rail-proj-archived ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.rail-proj-archived li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Hosts in the egress note can be long and unbroken. */
+.egress-note {
+  overflow-wrap: anywhere;
+}
+
+/* The desktop app on Linux and Windows draws no native frame (apps/desktop/src/main/window-chrome.ts).
+   Screens outside the shell (sign-in, first run, "not reachable") get a strip along the top to drag
+   the window by; the window buttons sit over its right end. The shell's own top bar does this inside it. */
+:root[data-window-controls] body:not(:has(.shell))::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: env(titlebar-area-height, 40px);
+  -webkit-app-region: drag;
+  app-region: drag;
+  z-index: 1000;
+}
+:root[data-window-controls] body:not(:has(.shell)):has(dialog[open])::before {
+  display: none;
+}
+.case-facts {
+  margin: 8px 0;
+}
+.case-facts > summary {
+  cursor: pointer;
+}
+
+/* Records: the auditor's layers, closed until asked for. */
+.records-more {
+  margin: 0 0 14px;
+}
+.records-more > summary {
+  cursor: pointer;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+}
+.records-more[open] > summary {
+  margin-bottom: 10px;
 }

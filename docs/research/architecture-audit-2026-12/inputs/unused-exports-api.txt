@@ -1,0 +1,264 @@
+$ python3 unused_exports.py   # run from the repo root; script text is at the end of this file
+file:line symbol kind other_files_incl_tests own_file_uses
+services/api/src/agent-sessions.ts:25 LIVE_MS value NO-OTHER-FILE other=0 own_uses=7
+services/api/src/agent-sessions.ts:86 claudeProjectName value TESTS-ONLY other=1 own_uses=1
+services/api/src/agent-sessions.ts:90 claudeSession value TESTS-ONLY other=1 own_uses=1
+services/api/src/agent-sessions.ts:111 codexSession value TESTS-ONLY other=1 own_uses=1
+services/api/src/agent-sessions.ts:266 opencodeSession value TESTS-ONLY other=1 own_uses=1
+services/api/src/agent-sessions.ts:331 grokSession value TESTS-ONLY other=1 own_uses=1
+services/api/src/anchors.ts:70 validPath value TESTS-ONLY other=1 own_uses=1
+services/api/src/anchors.ts:307 checkAnchor value TESTS-ONLY other=1 own_uses=0
+services/api/src/app.ts:123 STREAM_REPLAY_MAX value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/app.ts:166 setupCodeMatches value TESTS-ONLY other=1 own_uses=1
+services/api/src/app.ts:184 APP_CSP value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/app.ts:197 OUTPUT_CSP value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/app.ts:213 DEFAULT_BODY_LIMIT value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/app.ts:215 CAPTURE_BODY_LIMIT value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/app.ts:217 EDIT_BODY_LIMIT value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/app.ts:219 DAEMON_BODY_LIMIT value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/app.ts:228 canonicalJsonProblem value TESTS-ONLY other=1 own_uses=1
+services/api/src/auth.ts:66 takeChallenge value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/auth.ts:340 assertionVerify value NO-OTHER-FILE other=0 own_uses=0
+services/api/src/brief.ts:132 FINDINGS_FENCE value TESTS-ONLY other=1 own_uses=2
+services/api/src/budgets.ts:35 BUDGET_UNITS value NO-OTHER-FILE other=0 own_uses=4
+services/api/src/budgets.ts:57 nearShare value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/budgets.ts:63 parsePeriod value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/budgets.ts:73 windowStart value TESTS-ONLY other=1 own_uses=1
+services/api/src/budgets.ts:136 budgetUse value TESTS-ONLY other=1 own_uses=2
+services/api/src/budgets.ts:208 budgetState value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/card-terminals.ts:25 SCROLLBACK_BYTES value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/card-terminals.ts:27 TERMINAL_MAX value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/change-files.ts:140 patchSections value TESTS-ONLY other=1 own_uses=1
+services/api/src/checker-attempts.ts:49 classifyCheckerOutcome value TESTS-ONLY other=1 own_uses=2
+services/api/src/checker-attempts.ts:207 consumeOverride value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/checker-attempts.ts:214 REPEATED_INCONCLUSIVE_AT value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/checker-attempts.ts:215 REPEATED_INCONCLUSIVE_REASON value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/checker-attempts.ts:432 reconcileLiveChecks value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/commands/executor.ts:49 firstWord value TESTS-ONLY other=1 own_uses=1
+services/api/src/context-profile.ts:28 TRUST_SURFACE_PATHS value NO-OTHER-FILE other=0 own_uses=0
+services/api/src/context-profile.ts:47 CLUSTER_IDS value TESTS-ONLY other=1 own_uses=2
+services/api/src/context-profile.ts:217 templateModes value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/db/migrate.ts:35 MIGRATIONS value TESTS-ONLY other=4 own_uses=1
+services/api/src/db/migrations/009-tenancy.ts:300 TENANCY_DOWN_SQL value TESTS-ONLY other=2 own_uses=0
+services/api/src/db/migrations/009-tenancy.ts:317 TENANCY_TABLES value TESTS-ONLY other=1 own_uses=0
+services/api/src/db/migrations/010-workbench.ts:211 WORKBENCH_DOWN_SQL value TESTS-ONLY other=2 own_uses=0
+services/api/src/db/migrations/010-workbench.ts:220 WORKBENCH_TABLES value TESTS-ONLY other=2 own_uses=0
+services/api/src/db/migrations/010-workbench.ts:221 WORKBENCH_TRANSITIONS value TESTS-ONLY other=1 own_uses=0
+services/api/src/db/migrations/010-workbench.ts:222 WORKBENCH_MUTABLE value TESTS-ONLY other=1 own_uses=0
+services/api/src/db/migrations/011-roles.ts:36 ROLES_DOWN_SQL value TESTS-ONLY other=2 own_uses=0
+services/api/src/db/migrations/012-administration.ts:38 ADMINISTRATION_DOWN_SQL value TESTS-ONLY other=2 own_uses=0
+services/api/src/db/migrations/013-dependencies.ts:87 DEPENDENCIES_DOWN_SQL value TESTS-ONLY other=3 own_uses=0
+services/api/src/db/migrations/014-run-events.ts:20 RUN_EVENTS_DOWN_SQL value TESTS-ONLY other=3 own_uses=0
+services/api/src/db/migrations/015-scram.ts:74 SCRAM_DOWN_SQL value TESTS-ONLY other=3 own_uses=0
+services/api/src/db/migrations/016-chain-seals.ts:21 CHAIN_SEALS_DOWN_SQL value TESTS-ONLY other=3 own_uses=0
+services/api/src/db/migrations/017-usage-once.ts:8 USAGE_ONCE_DOWN_SQL value TESTS-ONLY other=3 own_uses=0
+services/api/src/db/migrations/018-session-credentials.ts:10 SESSION_CREDENTIALS_DOWN_SQL value TESTS-ONLY other=3 own_uses=0
+services/api/src/db/migrations/019-workbench-links.ts:48 WORKBENCH_LINKS_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/020-checker-attempts.ts:45 CHECKER_ATTEMPTS_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/021-checker-queued-digests.ts:13 CHECKER_QUEUED_DIGESTS_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/022-checker-no-truncate.ts:14 CHECKER_NO_TRUNCATE_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/023-run-attestation.ts:30 RUN_ATTESTATION_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/024-context-profile.ts:8 CONTEXT_PROFILE_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/025-dependency-provenance.ts:67 DEPENDENCY_PROVENANCE_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/026-default-workflow.ts:9 DEFAULT_WORKFLOW_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/027-work-lanes.ts:9 WORK_LANES_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/028-signing-policy.ts:9 SIGNING_POLICY_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/029-workflow-specs.ts:24 WORKFLOW_SPECS_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/030-control-room-v2.ts:27 CONTROL_ROOM_V2_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/migrations/031-event-subject-index.ts:9 EVENT_SUBJECT_INDEX_DOWN_SQL value TESTS-ONLY other=4 own_uses=0
+services/api/src/db/roles.ts:22 RoleSetupError value TESTS-ONLY other=1 own_uses=14
+services/api/src/decision-kinds.ts:20 loadMapping value TESTS-ONLY other=1 own_uses=1
+services/api/src/decision-kinds.ts:34 CURRENT_MAPPING_VERSION value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/decision-kinds.ts:38 readDecision value TESTS-ONLY other=1 own_uses=0
+services/api/src/disclosure.ts:38 admitsDecidingChecker value TESTS-ONLY other=1 own_uses=0
+services/api/src/events.ts:227 verifySemanticInvariants value TESTS-ONLY other=1 own_uses=0
+services/api/src/evidence.ts:11 MAPPING_VERSION value TESTS-ONLY other=1 own_uses=5
+services/api/src/evidence.ts:28 mapV1 value TESTS-ONLY other=1 own_uses=0
+services/api/src/evidence.ts:61 independenceOf value TESTS-ONLY other=1 own_uses=0
+services/api/src/evidence.ts:148 aggregate value TESTS-ONLY other=1 own_uses=0
+services/api/src/evidence.ts:161 combine value TESTS-ONLY other=1 own_uses=1
+services/api/src/evidence.ts:178 acceptWithFindingsBlockers value TESTS-ONLY other=1 own_uses=0
+services/api/src/host-guard.ts:157 DEV_ORIGIN value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/host-guard.ts:160 isDevServer value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/inbox.ts:22 LATE_AFTER_MS value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/inbox.ts:308 digestSince value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/markings.ts:315 derivedFrom value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/markings.ts:410 exportLane value TESTS-ONLY other=1 own_uses=0
+services/api/src/outfall.ts:174 recordVerdict value TESTS-ONLY other=1 own_uses=0
+services/api/src/outfall.ts:194 issueClearance value TESTS-ONLY other=1 own_uses=0
+services/api/src/outfall.ts:219 recordApplication value TESTS-ONLY other=1 own_uses=0
+services/api/src/person-verification.ts:32 mandatoryCriteria value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/pg-port.ts:19 LEGACY_PG_PORT value TESTS-ONLY other=1 own_uses=1
+services/api/src/pg-port.ts:30 derivedPgPort value TESTS-ONLY other=1 own_uses=2
+services/api/src/pr-receipt.ts:99 normalizeProvider value TESTS-ONLY other=1 own_uses=3
+services/api/src/pr-receipt.ts:148 formatPrReceipt value TESTS-ONLY other=1 own_uses=2
+services/api/src/pr-receipt.ts:338 extractBundleInspection value NO-OTHER-FILE other=0 own_uses=3
+services/api/src/pr-receipt.ts:565 parseReceiptBinding value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/pr-receipt.ts:745 prReceiptFromBundleText value TESTS-ONLY other=1 own_uses=1
+services/api/src/pr-watch.ts:12 WATCH_FRESH_MS value TESTS-ONLY other=1 own_uses=1
+services/api/src/pr-watch.ts:14 WATCH_RETRY_MS value TESTS-ONLY other=1 own_uses=3
+services/api/src/pr-watch.ts:16 WATCH_STALE_MS value TESTS-ONLY other=1 own_uses=1
+services/api/src/pr-watch.ts:18 WATCH_WAIT_MS value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/pr-watch.ts:24 watchFromFacts value TESTS-ONLY other=1 own_uses=1
+services/api/src/pr-watch.ts:51 PullRequestWatcher value TESTS-ONLY other=1 own_uses=1
+services/api/src/practice.ts:38 PRACTICE_PROJECT_NAME value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/practice.ts:41 sampleSource value NO-OTHER-FILE other=0 own_uses=3
+services/api/src/practice.ts:117 ensureSampleCopy value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/practice.ts:149 practiceCaptureText value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/preparation/grants.ts:37 issuePreparationGrant value TESTS-ONLY other=3 own_uses=0
+services/api/src/preparation/inputs.ts:14 matchingInputSources value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/preparation/lifecycle.ts:88 staleUnlessDatabaseFault value TESTS-ONLY other=1 own_uses=1
+services/api/src/preparation/lifecycle.ts:104 criterionResultsTemplate value TESTS-ONLY other=1 own_uses=1
+services/api/src/preparation/results.ts:320 blocksPass value TESTS-ONLY other=1 own_uses=2
+services/api/src/preparation/store.ts:43 preparationContent value TESTS-ONLY other=7 own_uses=3
+services/api/src/questions.ts:44 parseQuestion value TESTS-ONLY other=1 own_uses=1
+services/api/src/repo-folders.ts:150 namedRepoFolders value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/repo-folders.ts:182 checkRepoFolderEntry value TESTS-ONLY other=1 own_uses=2
+services/api/src/repo-folders.ts:229 clearRepoFolders value TESTS-ONLY other=3 own_uses=0
+services/api/src/repos.ts:37 CAPITAL_PROJECT_DIRS value TESTS-ONLY other=1 own_uses=1
+services/api/src/repos.ts:122 pathExistsAny value TESTS-ONLY other=1 own_uses=21
+services/api/src/repos.ts:422 gitConfigEnv value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/repos.ts:984 githubListError value TESTS-ONLY other=1 own_uses=1
+services/api/src/repos.ts:1018 isDangerousWorktreeRemovalPath value TESTS-ONLY other=2 own_uses=1
+services/api/src/repos.ts:1502 scaffoldCapitalProjectDirs value TESTS-ONLY other=1 own_uses=1
+services/api/src/repos.ts:1787 gitProblem value TESTS-ONLY other=1 own_uses=3
+services/api/src/repos.ts:1983 existingPullRequestListArgs value TESTS-ONLY other=1 own_uses=1
+services/api/src/run-attestation.ts:32 loadModelRegistry value TESTS-ONLY other=1 own_uses=2
+services/api/src/run-attestation.ts:41 setModelRegistryForTest value TESTS-ONLY other=1 own_uses=0
+services/api/src/run-attestation.ts:45 harnessName value TESTS-ONLY other=2 own_uses=4
+services/api/src/run-attestation.ts:120 signedPayload value TESTS-ONLY other=3 own_uses=2
+services/api/src/run-attestation.ts:170 resolvedModel value TESTS-ONLY other=1 own_uses=1
+services/api/src/run-attestation.ts:178 checkIdentity value TESTS-ONLY other=1 own_uses=1
+services/api/src/run-attestation.ts:194 judgeAttestation value TESTS-ONLY other=1 own_uses=1
+services/api/src/run-attestation.ts:308 datedSnapshot value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/run-attestation.ts:322 rememberNonce value TESTS-ONLY other=1 own_uses=1
+services/api/src/run-attestation.ts:407 unpinnedHarness value TESTS-ONLY other=1 own_uses=1
+services/api/src/runtimes.ts:40 fakeAllowed value TESTS-ONLY other=1 own_uses=1
+services/api/src/runtimes.ts:72 verifyO6CheckerQuorum value TESTS-ONLY other=1 own_uses=0
+services/api/src/sandbox.ts:23 DENIED_READ value TESTS-ONLY other=1 own_uses=1
+services/api/src/sandbox.ts:30 QUALIFIED_TOOLS value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/sandbox.ts:33 CLAIMS value TESTS-ONLY other=3 own_uses=4
+services/api/src/sandbox.ts:128 policyId value TESTS-ONLY other=1 own_uses=1
+services/api/src/schemas.ts:7 schemaDir value TESTS-ONLY other=1 own_uses=3
+services/api/src/scram.ts:55 activeScrams value NO-OTHER-FILE other=0 own_uses=5
+services/api/src/scram.ts:215 recordStoppedIfDone value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/seals.ts:106 sealedOrigin value TESTS-ONLY other=1 own_uses=1
+services/api/src/seals.ts:125 checkSealSignature value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/seals.ts:266 packageEvents value TESTS-ONLY other=1 own_uses=2
+services/api/src/seals.ts:403 windowEvents value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/seals.ts:421 windowProblem value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/setup.ts:23 DISPATCH_LOCK value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/setup.ts:25 CHECK_IN value NO-OTHER-FILE other=0 own_uses=3
+services/api/src/setup.ts:36 SEATABLE value NO-OTHER-FILE other=0 own_uses=7
+services/api/src/setup.ts:79 parseSetupRequest value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/sign-off-status.ts:12 SIGN_OFF_CONTEXT value NO-OTHER-FILE other=0 own_uses=7
+services/api/src/sign-off-status.ts:13 STATUS_TOKEN_FILE value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/sign-off-status.ts:19 useExistingPullRequestFinder value TESTS-ONLY other=1 own_uses=0
+services/api/src/sign-off-status.ts:48 githubTarget value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/sign-off-status.ts:63 signOffStatus value TESTS-ONLY other=1 own_uses=1
+services/api/src/sign-off-status.ts:87 statusUrl value TESTS-ONLY other=1 own_uses=1
+services/api/src/sign-off-status.ts:92 postSignOffStatus value TESTS-ONLY other=1 own_uses=1
+services/api/src/sign-off-status.ts:111 readStatusToken value TESTS-ONLY other=1 own_uses=1
+services/api/src/sign-off-status.ts:133 directPasskey value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/sign-off-status.ts:166 resolveSignOff value TESTS-ONLY other=1 own_uses=1
+services/api/src/signing-policy.ts:57 DEFAULT_PRESET value TESTS-ONLY other=1 own_uses=0
+services/api/src/signing-policy.ts:95 newPolicyId value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/skill-jobs.ts:58 loadSkillJobs value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/subscriptions.ts:30 CHECKER_TIERS value NO-OTHER-FILE other=0 own_uses=2
+services/api/src/subscriptions.ts:36 LOCAL_CHECKER_RULE value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/subscriptions.ts:197 subscriptionPins value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/tenancy.ts:88 credentialRecordIdFor value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/tenancy.ts:122 createOrganization value TESTS-ONLY other=6 own_uses=0
+services/api/src/tenancy.ts:275 enrollMachine value TESTS-ONLY other=1 own_uses=0
+services/api/src/tenancy.ts:292 recordOwner value TESTS-ONLY other=1 own_uses=0
+services/api/src/tenancy.ts:317 recordCreationMarking value TESTS-ONLY other=1 own_uses=0
+services/api/src/tenancy.ts:420 backfillCredentials value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/terminal-status.ts:48 parseGitStatus value TESTS-ONLY other=1 own_uses=1
+services/api/src/terminal-status.ts:69 gitStatus value TESTS-ONLY other=1 own_uses=1
+services/api/src/terminal-status.ts:96 cardAgent value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/terminal-status.ts:137 RESUME value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/terminal-status.ts:143 resumeActions value TESTS-ONLY other=1 own_uses=1
+services/api/src/terminal-status.ts:152 runActions value TESTS-ONLY other=1 own_uses=1
+services/api/src/update-notice.ts:14 updateCheckOff value TESTS-ONLY other=1 own_uses=2
+services/api/src/update-notice.ts:30 UPDATE_CHECK_DEADLINE_MS value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/verify-bundle.ts:69 verifyBundleText value TESTS-ONLY other=3 own_uses=1
+services/api/src/verify-bundle.ts:138 parseVerifyCliArgs value TESTS-ONLY other=1 own_uses=1
+services/api/src/work-lanes.ts:12 SLOTS value TESTS-ONLY other=1 own_uses=3
+services/api/src/work-lanes.ts:14 PRESET_IDS value NO-OTHER-FILE other=0 own_uses=3
+services/api/src/work-lanes.ts:58 defaultLaneSet value TESTS-ONLY other=1 own_uses=2
+services/api/src/work-lanes.ts:158 hasWholeWords value TESTS-ONLY other=1 own_uses=1
+services/api/src/work-lanes.ts:175 pathMatches value TESTS-ONLY other=1 own_uses=1
+services/api/src/work-lanes.ts:236 DISCIPLINE_MARKERS value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/work-lanes.ts:238 SOFTWARE_MARKERS value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/work.ts:552 fixScope value TESTS-ONLY other=1 own_uses=2
+services/api/src/work.ts:564 changedPaths value TESTS-ONLY other=1 own_uses=0
+services/api/src/work.ts:572 outsideScope value TESTS-ONLY other=1 own_uses=1
+services/api/src/work.ts:728 draftEtag value TESTS-ONLY other=1 own_uses=3
+services/api/src/work.ts:948 WAITING_FOR_INDEPENDENT_RUNTIME value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/work.ts:1007 normalizeRunModel value TESTS-ONLY other=1 own_uses=2
+services/api/src/work.ts:1132 findRoleIn value TESTS-ONLY other=1 own_uses=3
+services/api/src/work.ts:1160 packFiles value TESTS-ONLY other=1 own_uses=1
+services/api/src/work.ts:1187 preCheckRole value TESTS-ONLY other=1 own_uses=1
+services/api/src/work.ts:1192 jobIntakeGuides value TESTS-ONLY other=1 own_uses=1
+services/api/src/work.ts:1240 roleToolText value TESTS-ONLY other=1 own_uses=4
+services/api/src/work.ts:1252 preparedCheckerOutputPaths value TESTS-ONLY other=1 own_uses=2
+services/api/src/work.ts:1373 specStagesForRole value TESTS-ONLY other=1 own_uses=2
+services/api/src/work.ts:1750 SETUP_OFF value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/work.ts:1913 CLAIM_PROTOCOL value TESTS-ONLY other=2 own_uses=1
+services/api/src/work.ts:2404 withoutNul value NO-OTHER-FILE other=0 own_uses=7
+services/api/src/work.ts:2416 MAX_RUN_LOG_LINES value TESTS-ONLY other=1 own_uses=4
+services/api/src/work.ts:2418 LOG_TRIMMED value TESTS-ONLY other=1 own_uses=1
+services/api/src/work.ts:2633 reconcilePressPolicy value NO-OTHER-FILE other=0 own_uses=1
+services/api/src/work.ts:3069 policySameAgentCheck value TESTS-ONLY other=1 own_uses=2
+services/api/src/work.ts:3437 modelMismatch value TESTS-ONLY other=1 own_uses=1
+services/api/src/work.ts:4813 publishBranchOf value TESTS-ONLY other=1 own_uses=2
+services/api/src/work.ts:4829 prBody value TESTS-ONLY other=1 own_uses=1
+services/api/src/workbench.ts:16 WORKBENCH value TESTS-ONLY other=1 own_uses=4
+services/api/src/workflow-routes.ts:121 loadOrgCustomPacks value NO-OTHER-FILE other=0 own_uses=4
+services/api/src/workflow-spec.ts:182 sha256Hex value TESTS-ONLY other=1 own_uses=11
+services/api/src/workflow-spec.ts:217 normalizeAgentVendor value NO-OTHER-FILE other=0 own_uses=4
+services/api/src/workflow-spec.ts:1544 validateRepoUrl value NO-OTHER-FILE other=0 own_uses=3
+services/api/src/workspace-projects.ts:97 unreadablePrefsKey value TESTS-ONLY other=1 own_uses=1
+services/api/src/workspace-projects.ts:151 repoRootEntries value TESTS-ONLY other=1 own_uses=1
+TOTAL value exports with no production user in another file: 220
+  of which used nowhere else at all (not even tests): 74
+  of which used by tests only: 146
+  of which also never named again in their own file (own_uses=0): 52
+  of which in db/migrations (down-SQL and table lists used by tests): 27
+
+--- unused_exports.py ---
+import re, subprocess, sys, collections
+# Exported TypeScript symbols in services/api/src and how many OTHER tracked files name them.
+files = subprocess.check_output(["git","ls-files","*.ts","*.tsx","*.mjs","*.js"],text=True).split("\n")
+files = [f for f in files if f and not f.endswith(".d.ts") and "/generated/" not in f and not f.startswith("docs/")]
+tok = {}
+word = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+for f in files:
+    try: s = open(f, encoding="utf8").read()
+    except Exception: continue
+    tok[f] = collections.Counter(word.findall(s))
+decl = re.compile(r"^export\s+(?:async\s+)?(?:function\*?|const|let|class|enum)\s+([A-Za-z_$][A-Za-z0-9_$]*)", re.M)
+decl_t = re.compile(r"^export\s+(?:type|interface)\s+([A-Za-z_$][A-Za-z0-9_$]*)", re.M)
+def is_test(f): return "/test/" in f or f.endswith(".test.ts") or f.endswith(".test.tsx")
+rows = []
+for f in sorted(files):
+    if not f.startswith("services/api/src/") or is_test(f): continue
+    s = open(f, encoding="utf8").read()
+    for kind, rx in (("value", decl),):
+        for m in rx.finditer(s):
+            n = m.group(1)
+            line = s.count("\n", 0, m.start()) + 1
+            other = [g for g in files if g != f and tok[g].get(n)]
+            prod = [g for g in other if not is_test(g)]
+            own = tok[f][n] - 1
+            if not prod:
+                rows.append((f, line, n, kind, len(other), own))
+print("file:line symbol kind other_files_incl_tests own_file_uses")
+for f, line, n, kind, o, own in rows:
+    tag = "NO-OTHER-FILE" if o == 0 else "TESTS-ONLY"
+    print(f"{f}:{line} {n} {kind} {tag} other={o} own_uses={own}")
+print("TOTAL value exports with no production user in another file:", len(rows))
+print("  of which used nowhere else at all (not even tests):", sum(1 for r in rows if r[4]==0))
+print("  of which used by tests only:", sum(1 for r in rows if r[4]>0))
+print("  of which also never named again in their own file (own_uses=0):", sum(1 for r in rows if r[5]==0))
+print("  of which in db/migrations (down-SQL and table lists used by tests):", sum(1 for r in rows if "/db/migrations/" in r[0]))

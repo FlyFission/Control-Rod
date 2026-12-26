@@ -18,12 +18,10 @@ export default defineConfig({
   webServer: {
     command:
       "pnpm build && pnpm exec vite preview --host 127.0.0.1 --port 4173",
-    url: "http://127.0.0.1:4173/themes.html",
+    url: "http://127.0.0.1:4173/",
     reuseExistingServer: false,
     timeout: 120000,
     env: {
-      VITE_FLOOR_THEMES_ENABLED:
-        process.env.THEME_TEST_LEGACY === "true" ? "false" : "true",
       VITE_FLOOR_THEME_DRAFTS:
         process.env.THEME_TEST_RELEASE === "true" ||
         process.env.THEME_TEST_LEGACY === "true"

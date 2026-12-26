@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { api } from "../api/client.js";
@@ -34,7 +34,7 @@ export function Policies({ passkeys = browserPasskeys }: { passkeys?: Passkeys }
     <div className="place">
       <header className="place-head">
         <h1>Policies</h1>
-        <p className="muted">What is in force for this organization, who may change it, and the signed commands that change it.</p>
+        <p className="muted">The rules that always hold here, the settings in force, and what you may change.</p>
       </header>
       <Floors view={a} />
       <section className="panel" aria-labelledby="policy-title">
@@ -93,30 +93,40 @@ export function Policies({ passkeys = browserPasskeys }: { passkeys?: Passkeys }
           </dl>
         )}
       </section>
-      <MembersSection view={a} passkeys={passkeys} />
-      <QualificationsSection view={a} passkeys={passkeys} />
-      <DelegationsSection view={a} passkeys={passkeys} />
-      <ProjectsSection view={a} passkeys={passkeys} />
-      <PolicySection view={a} passkeys={passkeys} />
-      <BudgetsSection view={a} passkeys={passkeys} />
-      <Commands view={a} />
+      {/* Administration is occasional work: closed, unless a link (the palette, the Inbox) lands on part of it. */}
+      <details className="records-more" open={hash.length > 0 || undefined}>
+        <summary>Administration: members, qualifications, projects, budgets and commands</summary>
+        <MembersSection view={a} passkeys={passkeys} />
+        <QualificationsSection view={a} passkeys={passkeys} />
+        <DelegationsSection view={a} passkeys={passkeys} />
+        <ProjectsSection view={a} passkeys={passkeys} />
+        <PolicySection view={a} passkeys={passkeys} />
+        <BudgetsSection view={a} passkeys={passkeys} />
+        <Commands view={a} />
+      </details>
     </div>
   );
 }
 
 function Floors({ view }: { view: AdminView }) {
+  const [showChange, setShowChange] = useState(false);
   return (
     <section className="panel" aria-labelledby="floors-title">
-      <h2 id="floors-title">Floors</h2>
+      <h2 id="floors-title">Rules that always hold</h2>
       <p className="muted small">No person, decision or setting lifts these.</p>
       <ul className="floors">
         {view.floors.map((f) => (
           <li key={f.code}>
             <p>{f.sentence}</p>
-            <p className="muted small">{f.change}</p>
+            {showChange && <p className="muted small">{f.change}</p>}
           </li>
         ))}
       </ul>
+      {view.floors.length > 0 && (
+        <button type="button" className="btn ghost small" aria-pressed={showChange} onClick={() => setShowChange((v) => !v)}>
+          {showChange ? "Hide what to do" : "If one of these stops you, what to do"}
+        </button>
+      )}
     </section>
   );
 }

@@ -17,6 +17,11 @@ describe("daemonPresence", () => {
   it("says the daemon went silent when it stops reporting with a free slot", () => {
     expect(daemonPresence({ reported_at: at(SILENT_AFTER_MS + 1000), runtimes: ready }, 1, now).state).toBe("silent");
   });
+  it("does not call a daemon silent while it runs an agent update", () => {
+    const report = { reported_at: at(SILENT_AFTER_MS + 60_000), runtimes: ready, agent_update_request: { state: "running" } };
+    expect(daemonPresence(report, 0, now).state).toBe("ok");
+    expect(daemonPresence({ ...report, agent_update_request: { state: "done" } }, 0, now).state).toBe("silent");
+  });
   it("does not cry wolf while every slot is busy", () => {
     expect(daemonPresence({ reported_at: at(SILENT_AFTER_MS + 1000), runtimes: ready }, 3, now).state).toBe("ok");
   });
@@ -24,5 +29,22 @@ describe("daemonPresence", () => {
     const p = daemonPresence({ reported_at: at(1000), runtimes: [{ runtime: "claude", ready: false, reason: "not signed in", login_checked: true }] }, 0, now);
     expect(p).toEqual({ state: "no-agent", reasons: ["claude: not signed in"] });
     expect(daemonNoticeText(p)?.detail).toMatch(/Claude Code or Codex/);
+  });
+  it("says only the practice agents are ready, not that no agent can run (#443)", () => {
+    const practice = [{ runtime: "practice", ready: true, login_checked: true }, { runtime: "practice-check", ready: true, login_checked: true }];
+    const claude = { runtime: "claude", ready: false, reason: "not signed in", login_checked: true };
+    const p = daemonPresence({ reported_at: at(1000), runtimes: [claude, ...practice] }, 0, now);
+    expect(p).toEqual({ state: "practice-only" });
+    const text = daemonNoticeText(p);
+    expect(text?.title).toBe("Only the practice agents are ready.");
+    expect(text?.detail).toMatch(/open Setup/);
+    // A real agent that is ready wins: no notice at all.
+    expect(daemonPresence({ reported_at: at(1000), runtimes: [...ready, ...practice] }, 0, now).state).toBe("ok");
+  });
+  it("points native Windows at Ubuntu on WSL instead of asking for a sign-in", () => {
+    const reason = "the agent sandbox is qualified on WSL2, native Linux and macOS, not on windows; run the qualification here (spikes/runtime-confinement) before it is offered";
+    const text = daemonNoticeText({ state: "no-agent", reasons: [`claude: ${reason}`] });
+    expect(text?.title).toBe("On Windows, agents run inside Ubuntu (WSL).");
+    expect(text?.guide).toMatch(/install-windows/);
   });
 });

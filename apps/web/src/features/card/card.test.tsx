@@ -131,11 +131,11 @@ describe("tabs and revisions", () => {
   });
 });
 
-async function renderCard(v: PackageView, events: SeqEvent[] = [], path = "/packages/WP-0001") {
+async function renderCard(v: PackageView, events: SeqEvent[] = [], path = "/packages/WP-0001", actions: object[] = [{ command: "reject", label: "Reject", allowed: true, signature: "direct" }]) {
   Element.prototype.scrollIntoView = () => {};
   server.use(
     http.get("*/packages/WP-0001", () => HttpResponse.json(v)),
-    http.get("*/packages/WP-0001/actions", () => HttpResponse.json([{ command: "reject", label: "Reject", allowed: true, signature: "direct" }])),
+    http.get("*/packages/WP-0001/actions", () => HttpResponse.json(actions)),
     http.get("*/packages/WP-0001/person-verifications", () => HttpResponse.json([])),
     http.get("*/packages/WP-0001/preparation", () => HttpResponse.json({}, { status: 404 })),
     http.get("*/packages/WP-0001/runs/:runId/events", () => HttpResponse.json({ events })),
@@ -170,9 +170,9 @@ describe("card view", () => {
   it("shows an agent's open question at the top, so Open and answer from the Inbox lands on it", async () => {
     const v = { ...view({ runs: [run()] }, { status: "in-work", revision: 1 }), question: { package_id: "WP-0001", revision: 1, round: 1, run_id: "R-1", asked_at: "2026-11-02T10:00:00Z", question: "Metric or imperial?", options: [{ label: "Metric", consequence: "SI" }, { label: "Imperial", consequence: "US" }], recommended: 0 } } as PackageView;
     await renderCard(v, [], "/packages/WP-0001#question");
-    const section = await screen.findByRole("region", { name: "An agent asked you" });
-    expect(section.id).toBe("question");
-    expect(within(section).getByText("Metric or imperial?")).toBeTruthy();
+    const section = await screen.findByRole("region", { name: "What needs you" });
+    expect(section.querySelector("#question")).toBeTruthy();
+    expect(within(section).getByText("An agent asked you: Metric or imperial?")).toBeTruthy();
     expect(within(section).getByRole("button", { name: /Metric/ })).toBeTruthy();
   });
 
@@ -195,12 +195,31 @@ describe("card view", () => {
     expect(screen.getByText(/send it a note from the card on the board/)).toBeTruthy();
   });
 
-  it("lists lawful decisions as header buttons that open the Review tab", async () => {
-    await renderCard(view({ runs: [] }, { status: "in-verification", revision: 1 }));
-    const head = await screen.findByRole("group", { name: "Open now" });
-    await userEvent.click(within(head).getByRole("button", { name: "Close card" }));
-    expect(screen.getByRole("tab", { name: "Review", selected: true })).toBeTruthy();
-    expect(await screen.findByRole("heading", { name: "Your decision" })).toBeTruthy();
+  it.each([
+    ["none", false],
+    ["direct", true],
+  ])("leads with one set of choices, above the tabs, and opens what signing records only for a passkey (%s)", async (signature, open) => {
+    await renderCard(view({ runs: [] }, { status: "in-verification", revision: 1 }), [], undefined, [{ command: "reject", label: "Reject", allowed: true, signature }]);
+    const step = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>("#decide");
+      if (!el) throw new Error("not loaded");
+      return el;
+    });
+    await waitFor(() => expect(within(step).getByRole("button", { name: "Other choices" })).toBeTruthy());
+    await userEvent.click(within(step).getByRole("button", { name: "Other choices" }));
+    // One button for each choice on the whole page, not one in the head and one in a tab.
+    expect(screen.getAllByRole("button", { name: "Close card" })).toHaveLength(1);
+    expect(step.compareDocumentPosition(screen.getByRole("tablist")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(step).getByText("What a decision here records").closest("details")!.open).toBe(open);
+    expect(within(step).getByText("Signing readout")).toBeTruthy();
+  });
+
+  it("says in plain words that the project's tests failed, with sending it back as the step", async () => {
+    const failed = run({ status: "succeeded", tests: { outcome: "failed", command: ["pnpm", "test"] } } as never);
+    await renderCard(view({ runs: [failed] }, { status: "in-verification", revision: 1 }), [], undefined, ["return", "reject"].map((command) => ({ command, label: command, allowed: true, signature: "none" })));
+    const step = await screen.findByRole("region", { name: "What needs you" });
+    expect(within(step).getByText(/The project's tests failed on the agent's work/)).toBeTruthy();
+    expect(await within(step).findByRole("button", { name: "Send back with a note" })).toBeTruthy();
   });
 
   it("moves between tabs with the arrow keys", async () => {

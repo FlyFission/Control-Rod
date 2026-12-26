@@ -5,7 +5,7 @@ import { api } from "../../api/client.js";
 import type { PackageView, WorkPackage } from "../../api/types.js";
 import { CheckerHistory } from "../../components/CheckerHistory.js";
 import { DaemonNotice } from "../../components/DaemonNotice.js";
-import { DecisionBar } from "../../components/DecisionBar.js";
+import { Blocked, SigningReadout, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
 import { ScopeDriftNote } from "../../components/FindingDetail";
 import { TestsLine } from "../../components/TestsLine.js";
 import { OutputItem } from "../../components/OutputPreview.js";
@@ -15,10 +15,10 @@ import { RunCard } from "../../components/RunLog.js";
 import { CriterionCoverage } from "../../components/preparation/CriterionCoverage.js";
 import { needsIndependentCheck } from "../../lib/board.js";
 import { STATUS_LABEL } from "../../lib/format.js";
-import { useOfferedActions } from "../../lib/offered.js";
+import { decidedLine, isFinished, stageSentence } from "../../lib/cardOutcome.js";
+import { decisionLabel } from "../../lib/decide.js";
 import { projectDisplayName, useProjects } from "../../lib/projects.js";
-import { menuItems } from "../board/actions.js";
-import { AnswerQuestion } from "../board/BoardReviewDrawer.js";
+import { NextStep, stepFor, stepKey } from "../board/BoardReviewDrawer.js";
 import { Criteria, Decisions, Objective, PackagePage, PreCheck, Preparation } from "../../pages/PackagePage.js";
 import { Activity } from "./Activity.js";
 import "./card.css";
@@ -45,8 +45,8 @@ export const GRADE_LABEL: Record<string, string> = { safety: "Safety", material:
 
 /**
  * The card view (board redesign M5): `/packages/:id` opens one card full height, with its header
- * (back to the board, identifier, title, state, grade, independent check, and the decisions open now
- * as buttons) and four tabs. The package page's content moves under Plan and basis, Review and
+ * (back to the board, title, and the card's facts one click away), what happened with the one step to
+ * take, and four tabs. The package page's content moves under Plan and basis, Review and
  * Evidence unchanged; a link to one run (`#run-<id>`) still opens that run's focused view.
  */
 export function CardView({ id }: { id: string }) {
@@ -70,18 +70,16 @@ function CardBody({ id, hash }: { id: string; hash: string }) {
 
   if (q.isLoading) return <p className="muted">Loading</p>;
   if (q.isError || q.data === undefined) return <PackageLoadError id={id} error={q.error} retry={() => void q.refetch()} />;
-  const view = q.data;
+  return <LoadedCard key={id} view={q.data} tab={tab} onTab={setTab} />;
+}
+
+function LoadedCard({ view, tab, onTab }: { view: PackageView; tab: CardTab; onTab: (t: CardTab) => void }) {
+  const d = useDecisionSigner(view);
   return (
     <div className="package card-view">
-      <CardHeader view={view} onAct={(t) => setTab(t)} />
-      {view.question && (
-        <section id="question" className="card-question" aria-labelledby="card-question-h">
-          <h2 id="card-question-h">An agent asked you</h2>
-          <p>{view.question.question}</p>
-          <AnswerQuestion packageId={view.package.id} question={view.question} onDone={() => void q.refetch()} />
-        </section>
-      )}
-      <Tabs tab={tab} onChange={setTab} />
+      <CardHeader view={view} />
+      <CardStep view={view} d={d} onEdit={() => onTab("plan")} />
+      <Tabs tab={tab} onChange={onTab} />
       <div role="tabpanel" id={`card-panel-${tab}`} aria-labelledby={`card-tab-${tab}`} tabIndex={0} className="card-panel">
         {tab === "activity" && <Activity view={view} />}
         {tab === "plan" && <PlanTab view={view} />}
@@ -92,52 +90,76 @@ function CardBody({ id, hash }: { id: string; hash: string }) {
   );
 }
 
-function CardHeader({ view, onAct }: { view: PackageView; onAct: (tab: CardTab) => void }) {
+/**
+ * What the page leads with (owner, 2026-12-26: "i have no idea what [...] is going on, we need to
+ * simplify and communicate better"): what happened, in one sentence, why, and the one step to take.
+ * The same block as the side panel's. What a decision signs is folded under it, open when this person
+ * signs with a passkey, so it is still read before they do.
+ */
+function CardStep({ view, d, onEdit }: { view: PackageView; d: DecisionSigner; onEdit: () => void }) {
+  const pkg = view.package;
+  const step = stepFor(view, d);
+  if (isFinished(pkg)) {
+    return (
+      <section id="decide" className="panel card-step" aria-labelledby="card-step-title">
+        <h2 id="card-step-title">Where this stands</h2>
+        <p>{decidedLine(view) ?? stageSentence(view)}</p>
+      </section>
+    );
+  }
+  return (
+    <section id="decide" className="panel card-step" aria-labelledby="card-step-title">
+      <h2 id="card-step-title">{step.tone === "needs" ? "What needs you" : "Where this stands"}</h2>
+      <div id="question">
+        <NextStep key={stepKey(step)} view={view} step={step} d={d} onEdit={onEdit} onPage />
+      </div>
+      <details className="small" open={d.signsWithPasskey}>
+        <summary className="muted">What a decision here records</summary>
+        <SigningReadout view={view} />
+        {d.actions.isSuccess && d.refused.length > 0 && (
+          <>
+            <p className="muted">Not open to you now:</p>
+            <Blocked refused={d.refused} label={decisionLabel} />
+          </>
+        )}
+      </details>
+    </section>
+  );
+}
+
+function CardHeader({ view }: { view: PackageView }) {
   const projects = useProjects();
   const pkg = view.package;
-  const offered = useOfferedActions(pkg);
-  const runActive = view.runs.some((r) => r.package_revision === pkg.revision && (r.status === "queued" || r.status === "running") && !r.stop_requested_at);
-  // Only what is lawful now is a button; refused decisions and their reasons are on the Review tab.
-  const open = menuItems(offered.data ?? [], runActive).filter((i) => i.enabled);
   const grade = pkg.grade ?? "general-service";
   return (
     <header className="panel pkg-head card-head">
       <nav aria-label="Card navigation" className="small">
         <Link to="/">← Board</Link>
       </nav>
-      <p className="mono small muted">
-        {pkg.id} · rev {pkg.revision} · {projectDisplayName(pkg.project, projects)}
-      </p>
       <h1>{pkg.title}</h1>
       <PullRequestLine pr={view.pull_request} packageId={pkg.id} />
-      <div className="pkg-tags">
-        <span className="tag">{STATUS_LABEL[pkg.status] ?? pkg.status}</span>
-        <span className="tag">{GRADE_LABEL[grade] ?? grade} grade</span>
-        {needsIndependentCheck(pkg) && <span className="tag">Independent check</span>}
-        <span className="tag">{pkg.rigor_mode}</span>
-        <span className="tag" title="Data lane: the package's own lane, raised by anything it was derived from">
-          {view.effective_lane ?? pkg.data_lane} lane
-        </span>
-      </div>
-      {open.length > 0 && (
-        <div className="card-head-actions" role="group" aria-label="Open now">
-          {open.map((i) => (
-            <button
-              key={i.id}
-              type="button"
-              className={i.id === "release" || i.id === "accept" ? "btn primary small" : "btn small"}
-              onClick={() => {
-                const t: CardTab = i.id === "stop" ? "activity" : "review";
-                onAct(t);
-                // The decision is signed where its evidence is shown: the decision bar on Review.
-                requestAnimationFrame(() => document.getElementById(t === "review" ? "decide" : "act-run-title")?.scrollIntoView?.({ block: "start" }));
-              }}
-            >
-              {i.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <details className="case-about">
+        <summary className="small muted">About this card</summary>
+        <dl className="case-about-list small">
+          <dt>Card</dt>
+          <dd className="mono">{pkg.id}</dd>
+          <dt>Project</dt>
+          <dd>{projectDisplayName(pkg.project, projects)}</dd>
+          <dt>Version</dt>
+          <dd>{pkg.revision + 1}</dd>
+          <dt>Step</dt>
+          <dd>{STATUS_LABEL[pkg.status] ?? pkg.status}</dd>
+          <dt>Grade</dt>
+          <dd>
+            {GRADE_LABEL[grade] ?? grade}
+            {needsIndependentCheck(pkg) && ", with an independent check by a person"}
+          </dd>
+          <dt>Rigor</dt>
+          <dd>{pkg.rigor_mode}</dd>
+          <dt>Data lane</dt>
+          <dd>{view.effective_lane ?? pkg.data_lane}</dd>
+        </dl>
+      </details>
     </header>
   );
 }
@@ -225,7 +247,6 @@ function ReviewTab({ view }: { view: PackageView }) {
   return (
     <div className="pkg-grid">
       <div className="pkg-col">
-        <DecisionBar view={view} />
         <Decisions view={view} />
       </div>
       <div className="pkg-col">

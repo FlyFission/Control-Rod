@@ -37,7 +37,7 @@ import { wordsPlan } from "./WordsPlan.js";
 import { WorkflowSwitch } from "./WorkflowSwitch.js";
 import { projectWorkflowDefault } from "../../lib/workflow.js";
 import { ScopeDriftNote } from "../../components/FindingDetail";
-import { TestsLine } from "../../components/TestsLine.js";
+import { TestsLine, latestTests, testsSentence } from "../../components/TestsLine.js";
 import { WhereThisStands } from "./WhereThisStands.js";
 import { OutcomeBlock } from "./OutcomeBlock.js";
 import { AgentChoices } from "./AgentChoices.js";
@@ -47,7 +47,7 @@ import { PolicyAnswerNote } from "./PolicyAnswerNote.js";
 import { ReadBack } from "./ReadBack.js";
 import { FindingsList } from "./FindingsList.js";
 import { DecisionHelpList, InconclusiveNote, isInconclusive } from "./DecisionHelp.js";
-import { currentPre, isFinished } from "../../lib/cardOutcome.js";
+import { currentPre, isFinished, testsFailedLast } from "../../lib/cardOutcome.js";
 
 interface BoardReviewDrawerProps {
   packageId: string;
@@ -145,6 +145,17 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
     if (active.status === "running") return { tone: "wait", text: label ? `${who} is working on it: ${label}.` : `${who} is working on it.` };
     if (active.waiting_reason) return { tone: "wait", text: `${who} is waiting: ${active.waiting_reason}` };
     return { tone: "wait", text: `${who} is queued and starts when a runner is free.` };
+  }
+  // The project's tests failed and nothing else is queued: say so before anything about signing.
+  if (testsFailedLast(view)) {
+    const canReturn = allowed.includes("return");
+    const tests = latestTests(runs);
+    return {
+      tone: "needs",
+      text: `The project's tests failed on the agent's work.${canReturn ? " Send it back with a note, or close the card." : ""}`,
+      ...(tests ? { plain: { what: sentence(testsSentence(tests)) }, ...(tests.output_tail?.trim() ? { raw: tests.output_tail.trim() } : {}) } : {}),
+      ...(canReturn ? { action: { kind: "decide" as const, decision: "return" as const } } : {}),
+    };
   }
   // A check that found problems: sending it back is the usual step, accepting anyway the exception.
   if (view.pre_check?.outcome === "fail" && allowed.includes("return")) {
@@ -297,15 +308,7 @@ function CalmBody({
   onCommenting?: (v: DiffCommenting | null) => void;
 }) {
   const d = useDecisionSigner(view);
-  // Why the step that moves the work forward (Release, Accept) is closed, even when Send back or
-  // Reject are open: that reason is what the person needs to act on.
-  // A failed read of the person verifications is not a missing verification: say it could not be read.
-  const refusedReason = d.actions.verificationsFailed
-    ? "The person verifications could not be read, so Accept is not offered yet."
-    : d.actions.isSuccess
-      ? refusalReason(view.package.status, d.refused)
-      : undefined;
-  const step = drawerStep(view, d.allowed, refusedReason);
+  const step = stepFor(view, d);
   const pkg = view.package;
   return (
     <DiffCommentsProvider view={view} d={d} {...(onCommenting ? { onValue: onCommenting } : {})}>
@@ -335,8 +338,24 @@ function CalmBody({
   );
 }
 
-/** The sentence, the one primary step, and the quieter choices one click away. */
-function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerStep; d: DecisionSigner; onEdit: () => void }) {
+/** The step for a card and the person looking at it, from what they may do on it now. */
+export function stepFor(view: PackageView, d: DecisionSigner): DrawerStep {
+  // Why the step that moves the work forward (Release, Accept) is closed, even when Send back or
+  // Reject are open: that reason is what the person needs to act on.
+  // A failed read of the person verifications is not a missing verification: say it could not be read.
+  const refusedReason = d.actions.verificationsFailed
+    ? "The person verifications could not be read, so Accept is not offered yet."
+    : d.actions.isSuccess
+      ? refusalReason(view.package.status, d.refused)
+      : undefined;
+  return drawerStep(view, d.allowed, refusedReason);
+}
+
+/**
+ * The sentence, the one primary step, and the quieter choices one click away. The card's own page
+ * leads with it too (`onPage`), where the live run and notes to the agent have their own tab.
+ */
+export function NextStep({ view, step, d, onEdit, onPage = false }: { view: PackageView; step: DrawerStep; d: DecisionSigner; onEdit: () => void; onPage?: boolean }) {
   const pkg = view.package;
   const qc = useQueryClient();
   const scramLock = useActionLock(pkg.project);
@@ -370,8 +389,8 @@ function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerSt
         <span className="bd-step-dot" aria-hidden="true" />
         {step.text}
       </p>
-      {writing && <LiveChanges packageId={pkg.id} run={writing} />}
-      {listening && <TellAgent key={listening.id} packageId={pkg.id} run={listening} />}
+      {writing && !onPage && <LiveChanges packageId={pkg.id} run={writing} />}
+      {listening && !onPage && <TellAgent key={listening.id} packageId={pkg.id} run={listening} />}
       {step.plain && (
         <div className="bd-step-why">
           <p className="small">
@@ -407,7 +426,7 @@ function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerSt
         )}
         {step.action?.kind === "answer" && view.question && <AnswerQuestion packageId={pkg.id} question={view.question} onDone={refresh} />}
         {step.action?.kind === "open-case" && (
-          <Link to="/packages/$id" params={{ id: pkg.id }} {...(step.action.hash ? { hash: step.action.hash } : {})} className="btn primary">
+          <Link to="/packages/$id" params={{ id: pkg.id }} {...(step.action.hash ? { hash: step.action.hash } : onPage ? { hash: "runs" } : {})} className="btn primary">
             {step.action.label}
           </Link>
         )}
@@ -418,7 +437,7 @@ function NextStep({ view, step, d, onEdit }: { view: PackageView; step: DrawerSt
         )}
         {!step.action && active && (
           <button type="button" className="btn ghost" disabled={stop.isPending} onClick={() => stop.mutate(active.id)}>
-            {stop.isPending ? "Stopping…" : "Stop"}
+            {stop.isPending ? "Stopping…" : onPage ? "Stop run" : "Stop"}
           </button>
         )}
         {others.length > 0 && (

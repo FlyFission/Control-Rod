@@ -547,3 +547,69 @@ main.signin .signin-card h1 {
   cursor: pointer;
   padding: 0.5rem 0;
 }
+/* Inbox groups: items alike under one heading, with the actions for all of them (lib/inboxGroups.ts). */
+.inbox-group {
+  margin-top: 20px;
+}
+.inbox-group-head {
+  margin-bottom: 10px;
+}
+.inbox-group-head h2 {
+  font-size: var(--fs-ui);
+  margin: 0;
+}
+.inbox-group-head p {
+  margin: 2px 0 0;
+  max-width: 70ch;
+}
+.inbox-group-head .item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.inbox-list .office-item.inbox-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.inbox-item .inbox-item-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inbox-list .inbox-item .item-actions {
+  margin-top: 0;
+}
+.inbox-tick {
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+.inbox-tick input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+.inbox-ask,
+.inbox-result {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.inbox-ask p,
+.inbox-result p {
+  margin: 0;
+}
+.inbox-result {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.inbox-result ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}

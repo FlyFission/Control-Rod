@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import type { AttentionItem } from "../api/types.js";
+import { opensInPanel } from "../lib/inboxGroups.js";
+import { CardLink } from "./CardPanel.js";
 
 /** The link that opens what an item is about, worded by what it asks of the person. */
 export function attentionTargetLabel(item: AttentionItem): string {
@@ -13,6 +15,13 @@ export function attentionTargetLabel(item: AttentionItem): string {
 
 export function AttentionTarget({ item, className = "btn primary small", label }: { item: AttentionItem; className?: string; label?: string }) {
   const text = label ?? attentionTargetLabel(item);
+  // What the side panel can settle opens there, beside the page the person is on.
+  if (item.href.to === "/packages/$id" && item.href.id !== undefined && opensInPanel(item))
+    return (
+      <CardLink id={item.href.id} className={className} {...(item.href.hash ? { hash: item.href.hash } : {})}>
+        {text}
+      </CardLink>
+    );
   if (item.href.to === "/packages/$id" && item.href.id !== undefined)
     return (
       <Link to="/packages/$id" params={{ id: item.href.id }} {...(item.href.hash ? { hash: item.href.hash } : {})} className={className}>

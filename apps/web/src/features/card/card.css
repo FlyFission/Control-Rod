@@ -2,11 +2,14 @@
 .card-head nav {
   margin-bottom: 6px;
 }
-.card-head-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+.card-head .case-about {
+  margin-top: 8px;
+}
+.card-step {
+  margin-bottom: 14px;
+}
+.card-step > details {
+  margin-top: 12px;
 }
 .card-tabs {
   display: flex;

@@ -14,6 +14,9 @@ import (
 	"unicode/utf8"
 )
 
+// setupPollInterval is how often the room asks whether setup was confirmed, while it is not.
+const setupPollInterval = 2 * time.Second
+
 // DefaultRefreshInterval controls interactive telemetry polling.
 const DefaultRefreshInterval = 10 * time.Second
 
@@ -47,7 +50,14 @@ type Config struct {
 	// started in (repo.go). Empty means ask the app, except in the demo or with a Dispatcher of
 	// your own, where tasks go to DefaultRepo as given.
 	Repos func(ctx context.Context) ([]LocalRepo, error)
-	Now   func() time.Time
+	// Setup reports whether setup is confirmed in the app; until it is, the setup box holds the
+	// room (setup.go). SetupLink gives the address that opens the app signed in. Empty means ask
+	// the app, except in the demo or with a Dispatcher of your own, where nothing is held.
+	Setup     func(ctx context.Context) (bool, error)
+	SetupLink func(ctx context.Context) (string, error)
+	// OpenURL opens an address in the person's browser; empty means the system's own opener.
+	OpenURL func(url string) error
+	Now     func() time.Time
 	// VerifyRecord checks the flight record on this machine (v on the audit level);
 	// ExportAudit writes an audit bundle and returns what happened (e).
 	VerifyRecord func() AuditCheck
@@ -104,6 +114,25 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		hc := &http.Client{Timeout: DefaultClientTimeout}
 		listRepos = func(lctx context.Context) ([]LocalRepo, error) {
 			return ListLocalRepos(lctx, hc, apiURL, cfg.Token)
+		}
+	}
+
+	readSetup, setupLink := cfg.Setup, cfg.SetupLink
+	if cfg.Dispatcher == nil && !cfg.Demo {
+		apiURL := cfg.APIURL
+		if apiURL == "" {
+			apiURL = "http://localhost:7300"
+		}
+		hc := &http.Client{Timeout: DefaultClientTimeout}
+		if readSetup == nil {
+			readSetup = func(sctx context.Context) (bool, error) {
+				return FetchSetupConfirmed(sctx, hc, apiURL, cfg.Token)
+			}
+		}
+		if setupLink == nil {
+			setupLink = func(sctx context.Context) (string, error) {
+				return SignInLink(sctx, hc, apiURL, cfg.Token)
+			}
 		}
 	}
 
@@ -347,6 +376,37 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				case <-pollCtx.Done():
 					return
 				case <-time.After(refresh):
+				}
+			}
+		}()
+	}
+	// Whether setup is confirmed is asked the same way, and asked again while it is not: the box
+	// goes as soon as the person presses "Looks right" in the app. An app that cannot be asked
+	// holds nothing, so a failed read never locks anyone out of their own room.
+	setupCh := make(chan bool)
+	if readSetup != nil {
+		go func() {
+			told, last := false, false
+			for {
+				confirmed, err := readSetup(pollCtx)
+				if pollCtx.Err() != nil {
+					return
+				}
+				if err == nil && (!told || confirmed != last) {
+					select {
+					case setupCh <- confirmed:
+					case <-pollCtx.Done():
+						return
+					}
+					told, last = true, confirmed
+				}
+				if err == nil && confirmed {
+					return
+				}
+				select {
+				case <-pollCtx.Done():
+					return
+				case <-time.After(min(refresh, setupPollInterval)):
 				}
 			}
 		}()
@@ -652,6 +712,26 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			} else {
 				state.StatusToast = "Opened " + url
 			}
+		case ActionOpenSetup:
+			// Signed in from this terminal where the app gives a link; the link's code is never shown.
+			url, shown := "", strings.TrimRight(cfg.AppURL, "/")+"/setup"
+			if setupLink != nil {
+				lctx, cancel := context.WithTimeout(ctx, DefaultClientTimeout)
+				url, _ = setupLink(lctx)
+				cancel()
+			}
+			if url == "" {
+				url = shown
+			}
+			open := cfg.OpenURL
+			if open == nil {
+				open = openBrowser
+			}
+			if err := open(url); err != nil {
+				state.StatusToast = "Open " + shown + " in your browser"
+			} else {
+				state.StatusToast = "Opened Setup in your browser: press Looks right there and this box goes"
+			}
 		case ActionDecisionApprove, ActionDecisionReturn:
 			// Accepting or returning needs the person's signature, which the app takes: open the card
 			// there rather than say something happened here that did not.
@@ -809,6 +889,11 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				saveHistory(histPath, state.History)
 				startFetch()
 			}
+			if err := redraw(); err != nil {
+				return err
+			}
+		case confirmed := <-setupCh:
+			state = ApplySetup(state, confirmed)
 			if err := redraw(); err != nil {
 				return err
 			}

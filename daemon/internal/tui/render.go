@@ -145,6 +145,8 @@ func renderFrameParts(state AppState) (string, string) {
 		box = append(box, renderScramConfirm(state, w))
 	case state.QuitConfirm:
 		box = append(box, renderQuitConfirm(state, w))
+	case state.SetupHold:
+		box = append(box, renderSetupHold(state, w))
 	case state.Help:
 		box = append(box, renderHelp(state, w))
 	case state.Hist.Open:

@@ -52,6 +52,26 @@ describe("the command-line token", () => {
     }
   });
 
+  it("reads whether setup is confirmed, and cannot change setup", async () => {
+    const read = await h.app.inject({ method: "GET", url: "/setup", headers: cli });
+    expect(read.statusCode, read.body).toBe(200);
+    expect(read.json().confirmed).toBe(false);
+    for (const [method, url, payload] of [
+      ["PUT", "/setup", { seats: [{ runtime: "claude", seated: false }], check_in: "start" }],
+      ["PUT", "/setup/seats/claude", { seated: false }],
+    ] as const) {
+      const r = await h.app.inject({ method, url, headers: cli, payload });
+      expect([401, 403], `${method} ${url}: ${r.statusCode} ${r.body}`).toContain(r.statusCode);
+    }
+    // Nothing was written: setup is still unconfirmed and no agent was benched.
+    const after = (await h.app.inject({ method: "GET", url: "/setup", headers: cli })).json();
+    expect(after.confirmed).toBe(false);
+    expect(after.seats).toEqual([]);
+    for (const headers of [{ authorization: "Bearer nope" }, {}]) {
+      expect((await h.app.inject({ method: "GET", url: "/setup", headers })).statusCode).toBeOneOf([401, 403]);
+    }
+  });
+
   it("stops when the owner is suspended, and never acts as the next member in their place", async () => {
     await h.admin.query("insert into members (body, created_at) select body || '{\"id\": \"M-NEXT\", \"user_name\": \"next\", \"status\": \"active\"}'::jsonb, now() from members order by created_at limit 1");
     await h.admin.query("update members set body = jsonb_set(body, '{status}', '\"suspended\"') where user_name <> 'next' and created_at = (select min(created_at) from members)");

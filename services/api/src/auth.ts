@@ -647,6 +647,9 @@ export const CLI_ROUTES: ReadonlySet<string> = new Set([
   "GET /governance/oversight",
   "GET /repos/local",
   "POST /prompt",
+  // Whether first-run setup is confirmed, read only: the terminal room holds its task line until it
+  // is (daemon/internal/tui/setup.go). Setup is changed in the app alone; PUT /setup stays closed here.
+  "GET /setup",
   // The terminal room's own way into card shells (plan step 11): the person's terminals, opening a
   // card's shell, and the room's socket, which takes only this token and only for the person who set
   // Control Rod up (app.ts, requireTerminalOwner). The browser's socket stays browser-only.

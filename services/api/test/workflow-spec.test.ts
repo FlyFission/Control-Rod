@@ -973,5 +973,21 @@ describe("an agent given to a whole stage", () => {
 
     expect(() => parseWorkflowSpec({ ...round, stages: [{ ...round.stages[0]!, agent: 7 }] })).toThrow(/agent must be a string or null/);
   });
+
+  it("splits planning into one run per agent, in stage order", async () => {
+    const { specIntakeSteps } = await import("../src/work.js");
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(REPO_ROOT));
+    const [brainstorm, plan] = [spec.stages.find((s) => s.id === "brainstorm")!, spec.stages.find((s) => s.id === "plan")!];
+    const steps = (seat: string | null) => specIntakeSteps(spec, seat).map((s) => [s.agent, s.stages.map((x) => x.id)]);
+    expect(steps("claude")).toEqual([[null, ["brainstorm", "plan"]]]);
+    brainstorm.agent = "agy";
+    plan.agent = "claude";
+    expect(steps("claude")).toEqual([["agy", ["brainstorm"]], ["claude", ["plan"]]]);
+    expect(runAgentConflicts(spec)).toEqual([]);
+    // The project's pick is an agent too: it splits from another one, and joins its own name.
+    plan.agent = null;
+    expect(steps("claude")).toEqual([["agy", ["brainstorm"]], [null, ["plan"]]]);
+    expect(steps("agy")).toEqual([["agy", ["brainstorm", "plan"]]]);
+  });
 });
 

@@ -39,6 +39,7 @@ import {
   rollbackLane,
   setContextDepth,
   setLaneUpdatePolicy,
+  runAgentConflicts,
   validateWorkflowSpec,
   type ConflictChoice,
   type ContextDepth,
@@ -340,9 +341,13 @@ export function WorkflowEditor({
         return;
       }
       mutateSpec(() => next);
+      // A stage that shares its run with an earlier one takes that one's agent: say so here, not "now runs".
+      const unused = runAgentConflicts(next).find((i) => i.stageId === stageId);
       const hadClash = validation.errors.some((e) => e.code === "BLIND_CHECKER_SAME_AS_AUTHOR");
       if (clashes.length > 0 && !hadClash) {
         setStageNote({ stageId, text: `${name ?? "The project's pick"} now runs ${stage.label}. The checker comes from the same maker, so pick a checker from another maker.`, tone: "warn" });
+      } else if (agentId && unused) {
+        setStageNote({ stageId, text: unused.message, tone: "warn" });
       } else {
         setStageNote({ stageId, text: name ? `${name} now runs ${stage.label}.` : `${stage.label} now follows the project's pick.`, tone: "ok" });
       }

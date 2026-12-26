@@ -2,7 +2,7 @@
 
 This request runs under the Superpowers workflow. Read `inputs/workflow/superpowers/brainstorming/SKILL.md` and `inputs/workflow/superpowers/writing-plans/SKILL.md` in full before you draft anything, and follow them with the changes below.
 
-**Design first, by assumptions.** Brainstorming is a conversation, and nobody can answer you during this run. Do its work anyway: explore the request, the attachments and the code you can read, settle what you can, and write every question you would have asked as an `assumptions` entry with `requires_confirmation: true` and `owner: "owner"`. The owner answers them in guided preparation before anything is released. That is the design approval brainstorming asks for.
+**Design first, by assumptions.** Brainstorming is a conversation, and nobody can answer you during this run. Do its work anyway: explore the request, the attachments and the code you can read, settle what you can, and write every question you would have asked as an `assumptions` entry with `requires_confirmation: true` and `owner: "owner"`. The owner answers them in guided preparation before anything is released. That is the design approval brainstorming asks for. Its shortcuts for small work (show the whole change, or build a one-file tool right away) do not apply: this run drafts packages and builds nothing, so a small request becomes one small package.
 
 **Then the plan, as packages.** Write the plan the way writing-plans describes, for an engineer who has never seen this codebase, and draft **one package per plan task**:
 - `objective`: the task, in a sentence or two, naming the files it creates or changes.

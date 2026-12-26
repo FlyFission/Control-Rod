@@ -24,7 +24,7 @@
     },
     {
       "path": "packs/workflows/superpowers/stages/intake.md",
-      "sha256": "875e8f63135c0934c894f77bf435fecb959ebf917b45b20b465d32a210f8bdfb"
+      "sha256": "4f4039e0954e526b6b83eeff68b7a0c0a42817fa235563ee845404d7fce92d98"
     },
     {
       "path": "packs/workflows/superpowers/stages/pre-check.md",
@@ -32,7 +32,7 @@
     },
     {
       "path": "packs/workflows/superpowers/manifest.json",
-      "sha256": "218caa0dd95ae60f14060b3a5b0a0a06e7ddb8404038fcfbc64bef8c3b4cc60f"
+      "sha256": "02e9412649bb15604b2283cf7dc3cff921247b3f8d253150fd3299e81dacc7c9"
     },
     {
       "path": "packs/workflows/pocock/workflow.json",
@@ -52,7 +52,7 @@
     },
     {
       "path": "packs/workflows/pocock/manifest.json",
-      "sha256": "7636dc8f7448e872b5d0ffacbf2461babf6eb6a89610d030b46585e888ba3589"
+      "sha256": "08ad9f1b458114999d0612ee0a0256a12dd22d82630d9b9514b211a1b7657b6d"
     },
     {
       "path": "packs/workflows/pocock-superpowers/workflow.json",
@@ -71,70 +71,70 @@
       "sha256": "ec77a08ad603f45950ff3623b45eb89796e77bf49c84a010316ab6ab92c69421"
     }
   ],
-  "inputs_sha256": "d40af91e1be61bd5c672ed1d90245bd34ec6787f9e87a5cf087d5683aabd5601",
+  "inputs_sha256": "403b79765b41fb74d1b94627191ccc1d48fe4062df6968c27694208d3c2d6a59",
   "stages": [
     {
       "workflow": "superpowers",
       "stage": "intake",
-      "brief_tokens": 630,
+      "brief_tokens": 684,
       "input_files": 4,
-      "input_tokens": 12199
+      "input_tokens": 13201
     },
     {
       "workflow": "superpowers",
       "stage": "author",
-      "brief_tokens": 502,
-      "input_files": 18,
-      "input_tokens": 28396
+      "brief_tokens": 497,
+      "input_files": 19,
+      "input_tokens": 29070
     },
     {
       "workflow": "superpowers",
       "stage": "pre-check",
-      "brief_tokens": 440,
-      "input_files": 14,
-      "input_tokens": 18726
+      "brief_tokens": 435,
+      "input_files": 15,
+      "input_tokens": 19198
     },
     {
       "workflow": "pocock",
       "stage": "intake",
-      "brief_tokens": 704,
+      "brief_tokens": 705,
       "input_files": 7,
-      "input_tokens": 7149
+      "input_tokens": 7341
     },
     {
       "workflow": "pocock",
       "stage": "author",
-      "brief_tokens": 603,
+      "brief_tokens": 604,
       "input_files": 11,
-      "input_tokens": 13043
+      "input_tokens": 13406
     },
     {
       "workflow": "pocock",
       "stage": "pre-check",
-      "brief_tokens": 322,
+      "brief_tokens": 323,
       "input_files": 1,
-      "input_tokens": 2054
+      "input_tokens": 2038
     },
     {
       "workflow": "pocock-superpowers",
       "stage": "intake",
-      "brief_tokens": 703,
-      "input_files": 18,
-      "input_tokens": 24208
+      "brief_tokens": 699,
+      "input_files": 19,
+      "input_tokens": 24999
     },
     {
       "workflow": "pocock-superpowers",
       "stage": "author",
-      "brief_tokens": 595,
-      "input_files": 20,
-      "input_tokens": 24803
+      "brief_tokens": 591,
+      "input_files": 21,
+      "input_tokens": 25753
     },
     {
       "workflow": "pocock-superpowers",
       "stage": "pre-check",
-      "brief_tokens": 431,
-      "input_files": 13,
-      "input_tokens": 18062
+      "brief_tokens": 427,
+      "input_files": 14,
+      "input_tokens": 18656
     }
   ]
 }

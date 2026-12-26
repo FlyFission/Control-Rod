@@ -1,7 +1,7 @@
 {
   "superpowers": {
     "upstream": "https://github.com/obra/superpowers",
-    "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "commit": "522986dabe61efd8bee711a6ffe30df679cf6195",
     "license": "MIT",
     "sources": [
       "skills"
@@ -12,7 +12,7 @@
   },
   "pocock": {
     "upstream": "https://github.com/mattpocock/skills",
-    "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823",
+    "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
     "license": "MIT",
     "sources": [
       "skills/engineering",
@@ -24,7 +24,7 @@
   },
   "agent-skills": {
     "upstream": "https://github.com/addyosmani/agent-skills",
-    "commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+    "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
     "license": "MIT",
     "addon": true,
     "sources": [
@@ -37,6 +37,7 @@
     "commit": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
     "license": "MIT",
     "addon": true,
+    "hold": "Since 2026-11-27 the skill runs its audits through helper scripts (advise.cjs, plan-units.cjs, gate.cjs and others) that Control Rod does not ship, and its Markdown is three times the size. The pinned version's guidance mode works from its text alone.",
     "sources": [
       "skills"
     ],

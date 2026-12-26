@@ -8,6 +8,7 @@
   },
   "scripts": {
     "check:workflow-packs": "node scripts/generate-workflow-packs.mjs --check",
+    "update:workflow-packs": "node scripts/sync-workflow-packs.mjs --latest",
     "build": "turbo run build",
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",

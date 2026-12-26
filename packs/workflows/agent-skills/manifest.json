@@ -1,7 +1,7 @@
 {
   "workflow": "agent-skills",
   "upstream": "https://github.com/addyosmani/agent-skills",
-  "commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+  "commit": "702dac3bb2282d8c88c003acb15070e21331cd08",
   "license": "MIT",
   "generated_by": "scripts/generate-workflow-packs.mjs",
   "skills": {
@@ -20,6 +20,7 @@
     ],
     "code-review-and-quality": [
       "reference/code-review-and-quality/SKILL.md",
+      "reference/code-review-and-quality/references/shared/agent-first-clis.md",
       "reference/code-review-and-quality/references/shared/performance-checklist.md",
       "reference/code-review-and-quality/references/shared/security-checklist.md"
     ],
@@ -31,10 +32,12 @@
       "reference/constraint-driven-development/references/floor-guard.md"
     ],
     "context-engineering": [
-      "reference/context-engineering/SKILL.md"
+      "reference/context-engineering/SKILL.md",
+      "reference/context-engineering/references/shared/agent-first-clis.md"
     ],
     "debugging-and-error-recovery": [
-      "reference/debugging-and-error-recovery/SKILL.md"
+      "reference/debugging-and-error-recovery/SKILL.md",
+      "reference/debugging-and-error-recovery/references/shared/agent-first-clis.md"
     ],
     "deprecation-and-migration": [
       "reference/deprecation-and-migration/SKILL.md"
@@ -51,7 +54,8 @@
       "reference/frontend-ui-engineering/references/shared/accessibility-checklist.md"
     ],
     "git-workflow-and-versioning": [
-      "reference/git-workflow-and-versioning/SKILL.md"
+      "reference/git-workflow-and-versioning/SKILL.md",
+      "reference/git-workflow-and-versioning/references/shared/agent-first-clis.md"
     ],
     "idea-refine": [
       "reference/idea-refine/SKILL.md",
@@ -111,24 +115,28 @@
     "LICENSE": "sha256:6f202f8bd568cd730dbb2b0d1f8e243bc74c2fa1f64dbce9b2c7ea08bd5c9fd7",
     "reference/accessibility-engineering/SKILL.md": "sha256:75890ff5b6ec110606d023905a2905294b5fd87de60ae7b5f675099ee24dcebe",
     "reference/accessibility-engineering/references/shared/accessibility-checklist.md": "sha256:290870b5d6b00d4e359c28c0fb98ea5ac625cd651bde3cbe276d61a39e69d743",
-    "reference/api-and-interface-design/SKILL.md": "sha256:cc5e2166c484b2c297e8253f56e7525e5031f81d66101ca4e760ef378ea6bad0",
-    "reference/browser-testing-with-devtools/SKILL.md": "sha256:e28dd45416e6df93f0db6fffeb3aa2477a0e48a22f8e05fd5bb1892484115bb6",
-    "reference/ci-cd-and-automation/SKILL.md": "sha256:db0d56d0c442442cc63bf7bc746ec71229535537e1c836309dfe5ece7c273b36",
-    "reference/code-review-and-quality/SKILL.md": "sha256:bf8aed920c98c5636a6d3417a09ab23cc33b0e5fc05853fc9744e12f36183366",
+    "reference/api-and-interface-design/SKILL.md": "sha256:4c26e25ed6bdb60001aba81d5f106751fccc8e5830343c0989c7a0d04f4250db",
+    "reference/browser-testing-with-devtools/SKILL.md": "sha256:16375691721c2dd26b36037d2090509ea5c10628f336161a591900e25ca3fd00",
+    "reference/ci-cd-and-automation/SKILL.md": "sha256:4258e51435b3c3db19450a83930ae38dc5e868bcc145f8ed1fff6baa52980a6a",
+    "reference/code-review-and-quality/SKILL.md": "sha256:56a436f56ccc9863081f57ea779f7a8c5b043eab13c3031240d23582d849313d",
+    "reference/code-review-and-quality/references/shared/agent-first-clis.md": "sha256:3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60",
     "reference/code-review-and-quality/references/shared/performance-checklist.md": "sha256:ce946457d4a502846e781a2747cf6af50bcc79b1957a66dc024f50557e8982e1",
-    "reference/code-review-and-quality/references/shared/security-checklist.md": "sha256:594615c28ae13b90c53bf723aa5d43fd96dc2f0e707b3f56727dc91243a2815a",
+    "reference/code-review-and-quality/references/shared/security-checklist.md": "sha256:f3b3c226fad0c11df5c2e4f658c045064954ced9b5dca460ea92a0c33babf8d0",
     "reference/code-simplification/SKILL.md": "sha256:e13b433345e6bf425c3625442ac1b3507b371c18d7ea3e3db822da7a7f742a29",
-    "reference/constraint-driven-development/SKILL.md": "sha256:4b8934e4026745ae663dbe80150230f2bbcdbb3dec49a6fbcaef23e07f34b22a",
+    "reference/constraint-driven-development/SKILL.md": "sha256:d0828c321be248912c0475b596b2270b6cdbb5d6c06988e54f8639e3033f34cf",
     "reference/constraint-driven-development/references/floor-guard.md": "sha256:db4d4d84a272114bea5dde730119e7ad5f204c23a7610bd31042fa2202e9f2b8",
-    "reference/context-engineering/SKILL.md": "sha256:5ee2929d3aded01587aa24fc9907693c8820f87f807ea0c52a263af718b62d0b",
-    "reference/debugging-and-error-recovery/SKILL.md": "sha256:95e393819043b50b3ba6f4d89f0fea620d03e560eb52b592b3eb7a41836aaea1",
-    "reference/deprecation-and-migration/SKILL.md": "sha256:1896d7db836fc067e2856739664db9ff5bb642526fdff2126d08ec0d588da4b7",
-    "reference/documentation-and-adrs/SKILL.md": "sha256:a55e540b4544237c2d76873965869e2e6add1e7eee935324f194411eee11e096",
+    "reference/context-engineering/SKILL.md": "sha256:aaa46e0956c9c46a303772134fde44aab75db05a36b851b0b72526fb545650a7",
+    "reference/context-engineering/references/shared/agent-first-clis.md": "sha256:3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60",
+    "reference/debugging-and-error-recovery/SKILL.md": "sha256:1d3cf0730acb9d03f924689c9cde5f4f1afdc3d05cc6153a5e318299f8aa8db4",
+    "reference/debugging-and-error-recovery/references/shared/agent-first-clis.md": "sha256:3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60",
+    "reference/deprecation-and-migration/SKILL.md": "sha256:ba524b037560f03af732ee8ef3ea0bd803e9da68c6a1f22655c92bff41249f90",
+    "reference/documentation-and-adrs/SKILL.md": "sha256:e346deb22a9aa12f1983663a8c36b463f6a3ab4281d9005f3a03f86b99e5cad9",
     "reference/doubt-driven-development/SKILL.md": "sha256:f2f381941259630dde8163c7a1640b04b8a4675f0b25d3db3cf7e73abc4c64f8",
     "reference/doubt-driven-development/references/shared/orchestration-patterns.md": "sha256:61e543d86f19f86b83074f8c1c769455c7085a2c72dd47b1da21a8c63785be4a",
-    "reference/frontend-ui-engineering/SKILL.md": "sha256:f433fd2f53ed5310855e6c4135a0ba073818f2266e92f64b4ad561da046ff21a",
+    "reference/frontend-ui-engineering/SKILL.md": "sha256:10ba3c1d75c9decbdfa08279ba9fee6e0262750475411b0b8130e84e6f7d4736",
     "reference/frontend-ui-engineering/references/shared/accessibility-checklist.md": "sha256:290870b5d6b00d4e359c28c0fb98ea5ac625cd651bde3cbe276d61a39e69d743",
-    "reference/git-workflow-and-versioning/SKILL.md": "sha256:d77c955f57cfafde73efb7641ed9a478ffaa0f61c0f31bd9fe87317702f1b60d",
+    "reference/git-workflow-and-versioning/SKILL.md": "sha256:eda099c54b9fd33ae280b315dba346d6ef56f3cba93f5f1940b71888ef794dd1",
+    "reference/git-workflow-and-versioning/references/shared/agent-first-clis.md": "sha256:3ed1e7200a9abde33a251b9b3f3df5d0886145cf89858829c915f70c9203cb60",
     "reference/idea-refine/SKILL.md": "sha256:c226c1cd369bef2671073f5fd1f4108731691f725ef28f8c8c01d247c214d0c3",
     "reference/idea-refine/examples.md": "sha256:563204bfbf2f80a444151695205af4cb759e722b3d1e5460e08f278a69c89ba1",
     "reference/idea-refine/frameworks.md": "sha256:161ebc18fdf2d996bc62a87a2d747cf1bf53548354f8925de25c732c27f00309",
@@ -138,22 +146,22 @@
     "reference/interview-me/SKILL.md": "sha256:ace4b675999bb504593d572e0f73f3d7e803ad6fddf318445598c82c11939db2",
     "reference/observability-and-instrumentation/SKILL.md": "sha256:34a1c3889dfd2558692fcbf1ada020e71f41116722e30c1a7dbeb6268953d4cc",
     "reference/observability-and-instrumentation/references/shared/observability-checklist.md": "sha256:25fcd0e854596a5ab6f11b002050d245bf78f5ae0fcbd1df699b89451ae0e1e8",
-    "reference/performance-optimization/SKILL.md": "sha256:5f1e070d962230de8bab53768da2a72300a4ea2f11a7a81bbdf5b0e3c297d0e0",
-    "reference/performance-optimization/references/optimization-patterns.md": "sha256:2960077018e29187de159ba026ce4e7e74fd18d52fdef7046f352fc184f78b80",
+    "reference/performance-optimization/SKILL.md": "sha256:4faf8222e2f1adf55458501bb3ab16fee81b229041421a8b733feb545af26853",
+    "reference/performance-optimization/references/optimization-patterns.md": "sha256:49574da9a3bdc55b15779a124cb4bfbc9e61116f5253329b676c88fdaa443550",
     "reference/performance-optimization/references/shared/performance-checklist.md": "sha256:ce946457d4a502846e781a2747cf6af50bcc79b1957a66dc024f50557e8982e1",
     "reference/planning-and-task-breakdown/SKILL.md": "sha256:79a81f25f4e32ad94fb654e6fa85f63cc69455f1ff2edc8704647d4e0d6c23e1",
     "reference/planning-and-task-breakdown/references/shared/definition-of-done.md": "sha256:d1c75d2ae65d2c7a9cd01f93fa8de63e00e75f2fe5d08be224d576157054dcee",
     "reference/security-and-hardening/SKILL.md": "sha256:61eb8050566ffab5ab0f891c247cacae615f685b83f0d9e02283561761ea692b",
-    "reference/security-and-hardening/references/hardening-patterns.md": "sha256:873ee9a5a7471c09e828923975acb5f2acde3ccabbe53f6d68380e3f8c7508a5",
-    "reference/security-and-hardening/references/shared/security-checklist.md": "sha256:594615c28ae13b90c53bf723aa5d43fd96dc2f0e707b3f56727dc91243a2815a",
-    "reference/shipping-and-launch/SKILL.md": "sha256:1d16f1baf1a43401f65c8b97525770478d347fd66f4504e043b90d966eebfb1f",
+    "reference/security-and-hardening/references/hardening-patterns.md": "sha256:85cb48a714e73c6a27cf7f75c807cb9af95dc124bc8926e257f68175f529eaba",
+    "reference/security-and-hardening/references/shared/security-checklist.md": "sha256:f3b3c226fad0c11df5c2e4f658c045064954ced9b5dca460ea92a0c33babf8d0",
+    "reference/shipping-and-launch/SKILL.md": "sha256:ba569d7e9252c3c946794fd310dff3adc5361ba16e8062a03a8ae73a9fe84b08",
     "reference/shipping-and-launch/references/shared/accessibility-checklist.md": "sha256:290870b5d6b00d4e359c28c0fb98ea5ac625cd651bde3cbe276d61a39e69d743",
     "reference/shipping-and-launch/references/shared/definition-of-done.md": "sha256:d1c75d2ae65d2c7a9cd01f93fa8de63e00e75f2fe5d08be224d576157054dcee",
     "reference/shipping-and-launch/references/shared/performance-checklist.md": "sha256:ce946457d4a502846e781a2747cf6af50bcc79b1957a66dc024f50557e8982e1",
-    "reference/shipping-and-launch/references/shared/security-checklist.md": "sha256:594615c28ae13b90c53bf723aa5d43fd96dc2f0e707b3f56727dc91243a2815a",
-    "reference/source-driven-development/SKILL.md": "sha256:df38a852658679a67c7a9e4840160570c95094a13a63307e834045ddbf8aa287",
-    "reference/spec-driven-development/SKILL.md": "sha256:516eaa5fbe8b1dd2e3a675f0a4361443d3828c41aec04750ae4b3143bb4f82ed",
-    "reference/test-driven-development/SKILL.md": "sha256:e091e4569a448c03bce50e2eef565f10c04a24d58392b454ae625804132f2ac0",
+    "reference/shipping-and-launch/references/shared/security-checklist.md": "sha256:f3b3c226fad0c11df5c2e4f658c045064954ced9b5dca460ea92a0c33babf8d0",
+    "reference/source-driven-development/SKILL.md": "sha256:36d95022095067b424c533041132e03577be99d4eb8165d30d76f1bb719e04c8",
+    "reference/spec-driven-development/SKILL.md": "sha256:fe96f4a4bfe091f82572e8d89c218e02497a6cc0768aa2c1c178206e842ef054",
+    "reference/test-driven-development/SKILL.md": "sha256:7e33f760594ae7e3488d83e294439338726e8b4612467e6a8fd31d34e1702cfb",
     "reference/test-driven-development/references/shared/testing-patterns.md": "sha256:8607fda9150f639eae3097d322399e08c5978cce56fe3a3c6291553cb89edf88",
     "reference/using-agent-skills/SKILL.md": "sha256:64480af1093a735cc8844ffe6157295a7920c4d5e4160b7c1967098a4545c5f3",
     "reference/using-agent-skills/references/shared/definition-of-done.md": "sha256:d1c75d2ae65d2c7a9cd01f93fa8de63e00e75f2fe5d08be224d576157054dcee"

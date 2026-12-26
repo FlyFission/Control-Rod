@@ -254,3 +254,50 @@ test("an add-on pack ships skills with no stage map, and may not carry one", asy
     "extra: an add-on pack has no workflow.json or stage cards",
   ]);
 });
+
+test("--latest moves a pack to the author's newest commit, on request only", (t) => {
+  const { root, out, from, localPack, cli, args, pins, pinsPath, commit, skill, head } = setup(t);
+  // The pin names a GitHub address; Git serves the fixture repository in its place.
+  const config = join(root, "gitconfig");
+  put(config, `[url "${from}"]\n\tinsteadOf = ${pins[pack].upstream}\n`);
+  const saved = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = config;
+  t.after(() => {
+    if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = saved;
+  });
+  const stage = '{"card":"stages/card.md","skills":["pocock:keep"]}';
+  put(join(localPack, "workflow.json"), `{"stages":{"intake":${stage},"author":${stage},"pre-check":${stage}}}`);
+  put(join(localPack, "stages/card.md"), "Card\n");
+  // An add-on pack beside it has no stage map, which is not a problem.
+  pins["agent-skills"] = { ...pins[pack], addon: true, hold: "needs helper scripts" };
+  put(pinsPath, JSON.stringify(pins));
+  cli(generator, args);
+  cli(generator, ["--pack", "agent-skills", "--from", from]);
+  put(join(root, "THIRD_PARTY_NOTICES.md"), `fixture at ${head}\n`);
+  const read = (path) => readFileSync(path, "utf8");
+  assert.match(cli(synchronizer, ["--latest"]), /pocock: up to date/);
+
+  skill("keep", "after\n");
+  const next = commit();
+  const before = read(pinsPath);
+  const dry = cli(synchronizer, ["--latest", "--dry-run"]);
+  assert.match(dry, /pocock: would move/);
+  assert.match(dry, /`keep`[\s\S]*SKILL\.md/);
+  assert.equal(read(pinsPath), before);
+  assert.equal(read(join(localPack, "reference/keep/SKILL.md")), "before\ncommon\n");
+
+  assert.match(cli(synchronizer, ["--latest"]), /agent-skills: newer version .* held at .*: needs helper scripts/);
+  assert.equal(read(join(localPack, "reference/keep/SKILL.md")), "after\n");
+  const moved = JSON.parse(read(pinsPath));
+  assert.equal(moved[pack].commit, next);
+  assert.equal(moved["agent-skills"].commit, head);
+  // The held pack shares the fixture's commit here, so only the notice's own text is checked.
+  assert.equal(read(join(root, "THIRD_PARTY_NOTICES.md")), `fixture at ${next}\n`);
+  cli(generator, ["--check"]);
+
+  put(join(from, "LICENSE"), "Another licence\n");
+  commit();
+  assert.match(cli(synchronizer, ["--latest"], 1), /pocock: the author changed LICENSE/);
+  assert.equal(JSON.parse(read(pinsPath))[pack].commit, next);
+});

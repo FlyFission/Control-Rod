@@ -1,6 +1,6 @@
 # Ship: egress record for checker runs
 
-Release decision: **pending. The owner has not been asked and has not signed. Do not merge.**
+Release decision: **the owner signed off the three trust surfaces on 2026-12-25** (see Signature); merge on green CI.
 
 ## Signature
 
@@ -8,9 +8,9 @@ Under [sole-maintainer sign-off](../../../docs/collaboration.md#sole-maintainer-
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 |---|---|---|---|---|---|
-| approve merge: `daemon/internal/runner/` | pending | pending | pending | pending | pending |
-| approve merge: `spec/` | pending | pending | pending | pending | pending |
-| approve merge: `tests/redteam/` | pending | pending | pending | pending | pending |
+| approve merge: `daemon/internal/runner/` | The question below (The question to ask the owner), with the pull request's number and head filled in, asked as a form in the owner's omp session on 2026-12-25 at head `88b48955` | "Approve all three surfaces; record my yes and merge once CI is green", Ben Huffer | 2026-12-25 | Form in the owner's omp session | An agent (omp) working for the owner, from the owner's answer. The agent does not sign for the owner |
+| approve merge: `spec/` | The question below (The question to ask the owner), with the pull request's number and head filled in, asked as a form in the owner's omp session on 2026-12-25 at head `88b48955` | "Approve all three surfaces; record my yes and merge once CI is green", Ben Huffer | 2026-12-25 | Form in the owner's omp session | An agent (omp) working for the owner, from the owner's answer. The agent does not sign for the owner |
+| approve merge: `tests/redteam/` | The question below (The question to ask the owner), with the pull request's number and head filled in, asked as a form in the owner's omp session on 2026-12-25 at head `88b48955` | "Approve all three surfaces; record my yes and merge once CI is green", Ben Huffer | 2026-12-25 | Form in the owner's omp session | An agent (omp) working for the owner, from the owner's answer. The agent does not sign for the owner |
 
 ### Trust surfaces touched
 

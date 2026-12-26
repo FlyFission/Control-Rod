@@ -1375,7 +1375,10 @@ func TestFlightRecorderVerifyDuringAppends(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
+	joined := make(chan struct{})
+	defer func() { <-joined }()
 	go func() {
+		defer close(joined)
 		for i := 1; i < 200; i++ {
 			if _, err := fr.Append(FlightEvent{SessionID: "s", Actor: "a", Runtime: "claude", Kind: EventSessionStart, Detail: map[string]any{"n": i}}); err != nil {
 				done <- err
@@ -1390,7 +1393,7 @@ func TestFlightRecorderVerifyDuringAppends(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ver, err := VerifyChain(logPath); err != nil || !ver.Anchored {
+			if ver, err := VerifyChain(logPath); err != nil || !ver.Anchored || ver.EventCount != 200 {
 				t.Fatalf("final verify: %+v %v", ver, err)
 			}
 			return
@@ -1399,5 +1402,97 @@ func TestFlightRecorderVerifyDuringAppends(t *testing.T) {
 		if ver, err := VerifyChain(logPath); err != nil {
 			t.Fatalf("verify during appends reported %q", ver.FailureReason)
 		}
+	}
+}
+
+// Two independently opened recorder instances must not corrupt the chain by
+// appending from the same cached head.
+func TestFlightRecorderRejectsStaleWriter(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "flight.jsonl")
+	first, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := FlightEvent{SessionID: "s", Actor: "a", Kind: EventToolCall}
+	if _, err := first.Append(ev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stale.Append(ev); err == nil {
+		t.Fatal("stale recorder accepted an append")
+	}
+	ver, err := VerifyChain(logPath)
+	if err != nil || !ver.Valid || !ver.Anchored || ver.EventCount != 1 {
+		t.Fatalf("stale writer altered chain: %+v, %v", ver, err)
+	}
+	reopened, err := OpenFlightRecorder(FlightRecorderConfig{Path: logPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.Append(ev); err != nil {
+		t.Fatal(err)
+	}
+	ver, err = VerifyChain(logPath)
+	if err != nil || !ver.Valid || ver.EventCount != 2 {
+		t.Fatalf("reopen: %+v, %v", ver, err)
+	}
+}
+
+// The recorder must not silently overwrite a head file changed since its
+// last verified append.
+func TestFlightRecorderRejectsChangedAnchor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flight.jsonl")
+	fr, err := OpenFlightRecorder(FlightRecorderConfig{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := FlightEvent{SessionID: "s", Actor: "a", Kind: EventToolCall}
+	if _, err := fr.Append(ev); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(anchorPath(path), []byte("invalid-head"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fr.Append(ev); err == nil {
+		t.Fatal("append accepted a changed head file")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Fatal("refused append altered log")
+	}
+	raw, err := os.ReadFile(anchorPath(path))
+	if err != nil || string(raw) != "invalid-head" {
+		t.Fatalf("refused append altered head: %q %v", raw, err)
+	}
+}
+
+func TestFlightRecorderPurgeProtectsActiveRecorderFiles(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "vault", "flight.jsonl")
+	fr, err := OpenFlightRecorder(FlightRecorderConfig{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fr.Append(FlightEvent{SessionID: "s", Actor: "a", Kind: EventToolCall}); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{anchorPath(path), anchorPath(path) + ".tmp", filepath.Dir(path)} {
+		if _, err := validatePurgeTarget(target, []string{root}, path); err == nil {
+			t.Errorf("allowed purge target overlaps active recorder: %s", target)
+		}
+	}
+	ver, err := VerifyChain(path)
+	if err != nil || !ver.Valid || !ver.Anchored {
+		t.Fatalf("fixture chain: %+v %v", ver, err)
 	}
 }

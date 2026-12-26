@@ -1947,6 +1947,14 @@ class Report(Tmp):
         man = read_json(out_dir / "report-manifest.json")
         self.assertEqual(man["inputs"][0]["sha256"], sha256_file(jsonl_path))
 
+    def test_image_subcommand_returns_after_building(self):
+        # The image arm prints what the image holds and must return: it takes no --study,
+        # so falling through to the study commands would crash.
+        with mock.patch.object(container, "build_image", return_value={"image": "cr-bench-agent:1"}) as build, redirect_stdout(io.StringIO()) as buf:
+            bench_cli.main(["image"])
+        build.assert_called_once_with("cr-bench-agent:1")
+        self.assertEqual(json.loads(buf.getvalue()), {"image": "cr-bench-agent:1"})
+
     def test_error_handling_on_missing_or_empty_inputs(self):
         out_dir = self.d / "err-out"
         # Missing path

@@ -90,6 +90,7 @@ def main(argv=None) -> None:
     if a.cmd == "image":
         from crbench import container
         out(container.build_image(a.tag))
+        return
     if a.cmd == "report":
         out(report.generate_report(Path(a.input), Path(a.out)))
         return

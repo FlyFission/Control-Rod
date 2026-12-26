@@ -4,6 +4,7 @@
 - E-02: API vitest (bundled PostgreSQL, cloud container): after the review fixes, `question-timeout.test.ts` 8 tests, `signing-policy.test.ts` and `dependency-cycles.test.ts` (53 tests together) pass, and the two new or extended question-timeout tests fail against the earlier first pass. Before them: `test/question-timeout.test.ts` 7 tests (new) and the whole suite: 159 files, 1883 tests pass, 15 skipped. One file (`default-signing-policy.test.ts`) failed once while the harness build rewrote generated schemas under it, and passed alone on re-run (11 tests).
 - E-03: web vitest: 168 files, 2031 tests pass, including `policy-answer-note.test.tsx` (2, new).
 - E-04: `node tools/autonomy-harness/run.mjs --faults agent-asks-question` (real API, daemon and Claude Code CLI against the scripted provider, wait 45 s by `apiEnv`), after the review fixes: PASS against the expected stop: answered by policy after the wait, the second author run and the check passed, then stopped once at review (`package in-verification; took the agent's suggestion: One`, `decision.auto-skipped: policy-answer`), 1 round, 2 author runs and 1 check, no person decision, 189 s. Before the review fixes the card was accepted by policy and landed alone (67 s); before this change it waited on the person at the question.
+- E-05: restarts and sleep (2026-12-21, cloud container, bundled PostgreSQL): `question-timeout.test.ts` 12 tests pass (4 new), API typecheck clean. Unrelated `terminal-status.test.ts` fails one test the same way on main in this container.
 - Mutation: removing the `releasedByPerson` check fails the three-way test. Removing the explicit `highConsequence` check alone does not fail the high-consequence test, because `governingPolicy` refuses that work too (defence in depth, both kept).
 
 - Status: pass. E-01 to E-04 above.
@@ -16,6 +17,7 @@
 | E-01 | PR-01 | yes | tsc output in the lane session | Implementing agent | tsc | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-02 | PR-01 | yes | vitest output in the lane session | Implementing agent | vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-03 | PR-01 | yes | vitest output in the lane session | Implementing agent | vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
+| E-05 | PR-01 | yes | vitest output in the thread session | Implementing agent | vitest | Implementing agent | Implementing agent | Local toolchain | PR checks | Implementing agent | Self-check |
 | E-04 | PR-01 | yes | harness table in the lane session | Implementing agent | autonomy harness | Implementing agent | Implementing agent | Local toolchain | Lane session | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
@@ -23,6 +25,7 @@
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | typecheck only [Ship limits](ship.md) |
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | fake runtime only [Ship limits](ship.md) |
 | E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | components only [Ship limits](ship.md) |
+| E-05 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: local machine | self-check | fake runtime only [Ship limits](ship.md) |
 | E-04 | coupled: implementing agent | coupled: implementation session | separated: deterministic local harness | separated: owner retains merge decision | coupled: local machine | self-check | scripted provider, Linux only [Ship limits](ship.md) |
 
 ## Required links

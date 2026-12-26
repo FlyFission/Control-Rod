@@ -11,6 +11,8 @@
 | Idempotent; a racing person's answer wins once | `work.ts` answerQuestionTx (package lock) | "leaves a question a person answered first alone ..." |
 | Not accepted by policy after a policy answer; stops at review | `work.ts` autoDecide (`policy-answer`) | "waits the whole timeout ..." (check passes, no accept, auto-skipped) |
 | Unanswerable questions never crowd out an answerable one; refused ones take no lock | `question-timeout.ts` first pass and skip list | "is not crowded out ...", "never answers on high-consequence work" (row held) |
+| Time closed or asleep does not count; long breaks leave the question for the person | `question-timeout.ts` QuestionWatch, `app.ts` timer tick | "counts only time Control Rod was up ...", "does not count time the computer slept", "leaves questions from before a long break ..." |
+| No burst of answers in one pass | `question-timeout.ts` ANSWERS_PER_PASS | "answers a few questions a pass, never a burst" |
 | Card says it and offers another answer | `PolicyAnswerNote.tsx` | `policy-answer-note.test.tsx` |
 | Harness scenario answers by policy and stops once at review | `question-timeout.ts` | `tools/autonomy-harness` agent-asks-question (see verification) |
 

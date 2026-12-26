@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tx } from "../src/db/index.js";
 import { appendEvent } from "../src/events.js";
-import { DEFAULT_QUESTION_TIMEOUT_SECONDS, type RefusedQuestions, answerOverdueQuestions, questionTimeoutFrom } from "../src/question-timeout.js";
+import { ANSWERS_PER_PASS, DEFAULT_QUESTION_TIMEOUT_SECONDS, MAX_UNWATCHED_SECONDS, QuestionWatch, type RefusedQuestions, answerOverdueQuestions, questionTimeoutFrom } from "../src/question-timeout.js";
 import { loadValidator } from "../src/schemas.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
@@ -123,6 +123,39 @@ describe("the wait", () => {
     expect(questionTimeoutFrom({ CONTROLROD_QUESTION_TIMEOUT_SECONDS: "0" })).toBe(0);
     expect(questionTimeoutFrom({ CONTROLROD_QUESTION_TIMEOUT_SECONDS: "soon" })).toBe(600);
     expect(questionTimeoutFrom({ CONTROLROD_QUESTION_TIMEOUT_SECONDS: "-5" })).toBe(600);
+  });
+});
+
+describe("the watch", () => {
+  const MIN = 60_000;
+  it("counts only time Control Rod was up to see an answer come in", () => {
+    const start = 1_000_000_000;
+    const w = new QuestionWatch(start, 15_000);
+    // Asked while up, ten minutes watched.
+    expect(w.waitedFor(start + MIN, 10 * 60, start + 11 * MIN)).toBe(true);
+    expect(w.waitedFor(start + MIN, 10 * 60, start + 10 * MIN)).toBe(false);
+    // Asked two days before this start: left for the person however long it has been since.
+    expect(w.waitedFor(start - 2 * 24 * 60 * MIN, 10 * 60, start + 60 * MIN)).toBe(false);
+    // Asked a minute before a restart (an update): that minute does not count, and the rest does.
+    expect(w.unwatchedMs(start - MIN, start + 5 * MIN)).toBe(MIN);
+    expect(w.waitedFor(start - MIN, 10 * 60, start + 10 * MIN)).toBe(true);
+    expect(w.waitedFor(start - MIN, 10 * 60, start + 9 * MIN)).toBe(false);
+    // More than the limit unwatched before the start: left for the person.
+    expect(w.waitedFor(start - (MAX_UNWATCHED_SECONDS * 1000 + 1000), 10 * 60, start + 60 * MIN)).toBe(false);
+  });
+
+  it("does not count time the computer slept", () => {
+    const start = 1_000_000_000;
+    const w = new QuestionWatch(start, 15_000);
+    for (let t = start; t <= start + 2 * MIN; t += 15_000) w.tick(t);
+    const asked = start + MIN;
+    // Asleep for three hours, then the first tick on waking.
+    const woke = start + 2 * MIN + 3 * 60 * MIN;
+    w.tick(woke);
+    expect(w.waitedFor(asked, 10 * 60, woke + 20 * MIN)).toBe(false);
+    // A question asked after waking waits its ten minutes as usual.
+    for (let t = woke; t <= woke + 12 * MIN; t += 15_000) w.tick(t);
+    expect(w.waitedFor(woke + MIN, 10 * 60, woke + 12 * MIN)).toBe(true);
   });
 });
 
@@ -306,6 +339,35 @@ describe("answering by policy", () => {
     }
     const authors = (await view(raced)).runs.filter((x: Json) => x.role === "author" && x.id !== r.run.id);
     expect(authors).toHaveLength(1);
+  });
+});
+
+describe("after a restart", () => {
+  it("leaves questions from before a long break for the person, and takes ones from a short restart", async () => {
+    const old = await drafted("OLD");
+    await asks(old);
+    // Control Rod comes back two days later: the question waited, but nobody was there to answer it.
+    const back = Date.now() + 2 * 24 * 3600 * 1000;
+    expect(await answerOverdueQuestions(h.db, cfg(), T, back + (T + 60) * 1000, new Map(), new QuestionWatch(back))).toEqual([]);
+    expect(await answers(old)).toHaveLength(0);
+    expect((await view(old)).question).toBeDefined();
+    // An update's restart a minute after the question: that minute does not count toward the wait.
+    const restarted = Date.now() + 60_000;
+    expect(await answerOverdueQuestions(h.db, cfg(), T, restarted + (T - 30) * 1000, new Map(), new QuestionWatch(restarted))).toEqual([]);
+    expect(await answerOverdueQuestions(h.db, cfg(), T, restarted + (T + 1) * 1000, new Map(), new QuestionWatch(restarted))).toEqual([old]);
+  });
+
+  it("answers a few questions a pass, never a burst", async () => {
+    const ids: string[] = [];
+    for (const n of ["B1", "B2", "B3", "B4", "B5"]) {
+      const id = await drafted(n);
+      await asks(id);
+      ids.push(id);
+    }
+    const first = await answerOverdueQuestions(h.db, cfg(), T, later());
+    expect(first).toHaveLength(ANSWERS_PER_PASS);
+    const second = await answerOverdueQuestions(h.db, cfg(), T, later());
+    expect([...first, ...second].sort()).toEqual([...ids].sort());
   });
 });
 

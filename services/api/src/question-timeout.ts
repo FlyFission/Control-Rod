@@ -15,7 +15,11 @@
 //   restricted-lane work: governingPolicy covers routine work only;
 // - a card on a project with three-way communication on (release is a press, not automatic), or a
 //   card a person released by hand: that person asked to be asked;
-// - a card whose project has no signing policy that lets cards start on their own.
+// - a card whose project has no signing policy that lets cards start on their own;
+// - a question Control Rod did not watch for the whole wait: time it was closed or the computer was
+//   asleep does not count, and a question that went unwatched for more than five minutes is left for
+//   the person. A restart after days away never answers a pile of old questions at once (QuestionWatch).
+// And it answers at most three questions a pass, so one pass never starts a burst of author runs.
 import { scramHoldIndex } from "./scram.js";
 import { highConsequence, needsOf } from "./authority.js";
 import { command } from "./commands/executor.js";
@@ -36,8 +40,64 @@ export const DEFAULT_QUESTION_TIMEOUT_SECONDS = 600;
 /** Who answers by policy, on the record. */
 const POLICY_ACTOR: Actor = { kind: "system", id: "control-plane" };
 
-/** The most questions answered in one sweep; the rest wait for the next one. */
+/** The most questions tried in one sweep; the rest wait for the next one. */
 const PER_SWEEP = 25;
+
+/** The most questions answered in one pass: each answer starts an author run, so they go a few at a time. */
+export const ANSWERS_PER_PASS = 3;
+
+/**
+ * The longest a question may go unwatched (Control Rod closed, or the computer asleep) and still be
+ * answered by policy. Long enough for an update's restart; a question left over from a longer break
+ * waits for the person.
+ */
+export const MAX_UNWATCHED_SECONDS = 300;
+
+/** How much later than asked a timer tick may come before the time in between counts as unwatched. */
+const LATE_TICK_MS = 60_000;
+
+/**
+ * Which stretches of time this process was watching for answers. Everything before it started is
+ * unwatched, and so is any stretch between two timer ticks much longer than the timer asks for (the
+ * computer slept, or the process stalled). A question's wait counts only its watched time.
+ */
+export class QuestionWatch {
+  private readonly gaps: Array<[number, number]>;
+  private last: number;
+
+  constructor(
+    startedAt = Date.now(),
+    private readonly tickMs = 15_000,
+  ) {
+    this.gaps = [[Number.NEGATIVE_INFINITY, startedAt]];
+    this.last = startedAt;
+  }
+
+  /** Called on every timer tick, before the pass that answers questions. */
+  tick(now = Date.now()): void {
+    if (now - this.last > this.tickMs + LATE_TICK_MS) this.gaps.push([this.last, now]);
+    if (now > this.last) this.last = now;
+    // Keep the list short: merging the two oldest gaps only ever counts more time as unwatched.
+    if (this.gaps.length > 256) this.gaps.splice(1, 2, [this.gaps[1]![0], this.gaps[2]![1]]);
+  }
+
+  /** Milliseconds between `from` and `now` this process was not watching. */
+  unwatchedMs(from: number, now = Date.now()): number {
+    let total = 0;
+    for (const [a, b] of this.gaps) total += Math.max(0, Math.min(b, now) - Math.max(a, from));
+    return total;
+  }
+
+  /**
+   * Whether a question asked at `askedAt` has been watched for the whole wait: watched time at least
+   * the timeout, and no more than MAX_UNWATCHED_SECONDS of it unwatched.
+   */
+  waitedFor(askedAt: number, timeoutSeconds: number, now = Date.now()): boolean {
+    const unwatched = this.unwatchedMs(askedAt, now);
+    return unwatched <= MAX_UNWATCHED_SECONDS * 1000 && now - askedAt - unwatched >= timeoutSeconds * 1000;
+  }
+}
+const watchedByDefault = new QuestionWatch();
 
 /**
  * The wait from CONTROLROD_QUESTION_TIMEOUT_SECONDS: whole seconds, 0 turns policy answers off.
@@ -62,7 +122,14 @@ const refusedByDefault: RefusedQuestions = new Map();
  * where the rules above allow it. Returns the packages it answered. A question a person answered a
  * moment earlier, or one SCRAM holds, is left alone: the answer path refuses it under the package lock.
  */
-export async function answerOverdueQuestions(db: Db, cfg: WorkConfig, timeoutSeconds: number, now = Date.now(), refused: RefusedQuestions = refusedByDefault): Promise<string[]> {
+export async function answerOverdueQuestions(
+  db: Db,
+  cfg: WorkConfig,
+  timeoutSeconds: number,
+  now = Date.now(),
+  refused: RefusedQuestions = refusedByDefault,
+  watch: QuestionWatch = watchedByDefault,
+): Promise<string[]> {
   if (!(timeoutSeconds > 0)) return [];
   const cutoff = new Date(now - timeoutSeconds * 1000).toISOString();
   // A read-only first pass, driven from the cards in work (packages, then their questions by the
@@ -71,8 +138,8 @@ export async function answerOverdueQuestions(db: Db, cfg: WorkConfig, timeoutSec
   // or by a run a requeue replaced can never be answered, so it is not read at all. Questions the
   // rule refused under the same policy are skipped below; the limit makes room for them.
   const limit = PER_SWEEP + refused.size;
-  const page = (offset: number) => db.query<{ package_id: string; run_id: string; recommended: number; body: Record<string, unknown> }>(
-    `select p.id as package_id, q.body->'data'->>'run' as run_id, (q.body->'data'->>'recommended')::int as recommended, p.body
+  const page = (offset: number) => db.query<{ package_id: string; run_id: string; recommended: number; asked_at: string; body: Record<string, unknown> }>(
+    `select p.id as package_id, q.body->'data'->>'run' as run_id, (q.body->'data'->>'recommended')::int as recommended, q.body->>'at' as asked_at, p.body
        from packages p
        join events q on q.body->>'subject' = p.id and q.body->>'type' = 'package.question'
       where p.status = 'in-work'
@@ -95,11 +162,15 @@ export async function answerOverdueQuestions(db: Db, cfg: WorkConfig, timeoutSec
   const answered: string[] = [];
   let tried = 0;
   let whole = false;
-  for (let offset = 0; tried < PER_SWEEP; offset += limit) {
+  const full = () => tried >= PER_SWEEP || answered.length >= ANSWERS_PER_PASS;
+  for (let offset = 0; !full(); offset += limit) {
     const { rows } = await page(offset);
     for (const r of rows) seen.add(r.run_id);
     for (const row of rows) {
-      if (tried >= PER_SWEEP) break;
+      if (full()) break;
+      // Not watched for the whole wait (Control Rod was closed or asleep): left for the person, and
+      // read again next pass without taking a lock.
+      if (!watch.waitedFor(Date.parse(row.asked_at), timeoutSeconds, now)) continue;
       if (held({ kind: "package", id: row.package_id, ...(row.body.discipline ? { discipline: String(row.body.discipline) } : {}) })) continue;
       const current = await governingPolicy(db, { id: row.package_id, body: row.body });
       const key = current ? `${current.id}@${current.version}` : "none";
@@ -111,7 +182,7 @@ export async function answerOverdueQuestions(db: Db, cfg: WorkConfig, timeoutSec
           answerQuestionTx(c, cfg, POLICY_ACTOR, row.package_id, row.run_id, { choice: row.recommended }, async (pkg, open): Promise<PolicyRecord | null> => {
             if (open.recommended === undefined || open.recommended !== row.recommended) return null;
             const waited = Math.floor((now - Date.parse(open.asked_at)) / 1000);
-            if (!(waited >= timeoutSeconds)) return null;
+            if (!(waited >= timeoutSeconds) || !watch.waitedFor(Date.parse(open.asked_at), timeoutSeconds, now)) return null;
             const policy = await governingPolicy(c, { id: pkg.id, body: pkg.body });
             refusal.under = policy ? `${policy.id}@${policy.version}` : "none";
             if (highConsequence(needsOf(pkg.body))) return null;

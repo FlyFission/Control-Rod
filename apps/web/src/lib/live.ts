@@ -384,7 +384,10 @@ export function useLiveEvents(enabled: boolean): void {
     const onRunActivity = ephemeral((d) => frames.runActivity(d));
     const onRunLog = ephemeral((d) => frames.runLog(d));
     const onRuntimes = ephemeral(() => frames.runtimes());
+    // Only a heartbeat, seconds into a stream, shows that it holds; a stream that opens and drops
+    // again keeps its longer wait.
     const onHeartbeat = (msg: MessageEvent<string>) => {
+      tries = 0;
       alive(msg);
       try {
         if (msg.data) frames.heartbeat(JSON.parse(msg.data));
@@ -410,12 +413,6 @@ export function useLiveEvents(enabled: boolean): void {
       markUnknown();
       window.dispatchEvent(new Event(LIVE_GAP_EVENT));
       scheduleRedial();
-    };
-    // Only a heartbeat, seconds into a stream, shows that it holds; a stream that opens and drops
-    // again keeps its longer wait.
-    const onHeartbeat = (msg: MessageEvent<string>) => {
-      tries = 0;
-      alive(msg);
     };
     const onFrame = (msg: MessageEvent<string>) => alive(msg);
     const stream = openSharedStream({

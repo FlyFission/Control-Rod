@@ -4,6 +4,8 @@
 - R-02: settling a run without a signature. The settlement is the note sender's own request, in their name, limited to the run their note stopped, at the current revision, when it is still the newest author run and the card is in work.
 - R-03: notes steering a check. Checks and prepared runs refuse notes (`not-author`, `prepared-run`).
 - R-04: a loop of restarts. One next run per stopped run (`requeued_as` set once); SCRAM, a standing fail or a newer run keep the note waiting.
+- R-05 (added 2026-12-24, issue #510): a finished run's work reaching a check although the owner's note asked for something else. It lands stopped, never succeeded: its files go only to the next author run and no check is queued.
+- R-06 (added 2026-12-24, issue #510): the next run building on an unproven checkout. The final commit is taken only from a run the daemon reported as a success, after the trace and branch checks. If the author committed on the branch, the next run's patch starts at that commit, and publishing refuses the card as it does for any author commit.
 
 ## Selected mode
 

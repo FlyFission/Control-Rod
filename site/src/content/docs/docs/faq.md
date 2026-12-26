@@ -11,7 +11,7 @@ Yes. Control Rod is open source under the Apache 2.0 license. You use your own a
 
 Control Rod keeps its workspace data on your computer. What goes out:
 
-- Your agents talk to their own companies, as they always do.
+- Your agents use their own providers, which may receive the task, relevant code, diffs and test results. Check each provider’s data-handling terms before sending confidential work.
 - Update checks ask GitHub and the package registry whether there's something newer. `CONTROLROD_UPDATE_CHECK=0` turns them off.
 - If you turn on pull requests for accepted work, that work goes to GitHub.
 

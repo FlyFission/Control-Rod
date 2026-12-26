@@ -233,12 +233,16 @@ describe("signing policy on a project", () => {
           tool: { name: "fake", version: "test" }, inputs: [], outputs: [], started_at: new Date().toISOString(), finished_at: new Date().toISOString(),
           checkout: frozen, checkout_final: { branch: "topic", head: frozen.head },
         },
-        outputs: [{ name: "report.md", content_base64: b64("done") }, { name: "SUMMARY.txt", content_base64: b64("Search finds old cards. Closes #5") }],
+        outputs: [{ name: "report.md", content_base64: b64("done") }, { name: "SUMMARY.txt", content_base64: b64("Search finds old cards. Closes #5") }, { name: "CHOICES.json", content_base64: b64(JSON.stringify({ choices: [{ choice: "Kept the old index.", if_wrong: "Search is slower." }] })) }, { name: "RESPONSE.md", content_base64: b64("I fixed it.") }],
       });
       expect(done.statusCode, done.body).toBe(200);
       expect(done.json().status, done.body).toBe("succeeded");
       const check = await claimFor("pre-check", ["codex"], id);
       expect(check, JSON.stringify((await view(id)).runs.map((r: Json) => [r.role, r.status, r.waiting_reason, r.failure ?? r.error ?? r.refusal]))).toBeTruthy();
+      // The check is blind: it gets the work, never what the author wrote about it.
+      expect(check.inputs.map((x: Json) => x.name).filter((n: string) => n.startsWith("deliverables/"))).toEqual(["deliverables/report.md"]);
+      const checkInputs = check.inputs.map((x: Json) => Buffer.from(x.content_base64, "base64").toString()).join("\n");
+      for (const note of ["Search finds old cards", "Kept the old index", "I fixed it."]) expect(checkInputs).not.toContain(note);
       await asDaemon(`/runner/runs/${check.run.id}/complete`, { status: "succeeded", outputs: [], verification: { outcome: "pass", findings: [] } });
       expect((await view(id)).package.status).toBe("accepted");
       // The work goes out after the accept commits; "demo" is a local repository with no GitHub

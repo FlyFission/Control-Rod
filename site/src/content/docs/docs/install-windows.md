@@ -38,7 +38,7 @@ Install and sign in your coding agents in the same Ubuntu window, as on [Ubuntu]
 Open **Control Rod (Ubuntu-24.04)** from the Windows Start menu. You can also type `controlrod start` in the Ubuntu window.
 
 :::note[The Windows installer]
-The `.exe` on the download page opens the workspace on Windows itself, for browsing and planning. Agent runs happen in Ubuntu, so this guide is the way to get the whole app.
+The optional Windows workspace installer (`.exe`) is on the [GitHub releases page](https://github.com/FlyFission/Control-Rod/releases/latest). It is for browsing and planning. A pre-alpha installer may be unsigned, so Windows may warn before opening it. Agent runs happen in Ubuntu; follow this guide to get the whole app.
 :::
 
 Next: [run your first card](../first-card/).

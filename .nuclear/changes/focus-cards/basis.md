@@ -7,7 +7,7 @@
 
 ## Mission / need
 
-The owner, 2026-11-26, after #249: "Did you incorporate even to what our cards say? And to what is shown? I want this whole experience to be ADHD friendly." #249 covered agent prose, Today, the drawer and the Inbox fold. The board's cards still led with a kind chip, an id and owner and role initials before the next step, ran "Author running" and "Needs a second qualified person. Originators cannot verify their own work", and the Inbox tagged items with gate names ("Standard gate").
+The owner, 2026-11-26, after #249: "Did you incorporate even to what our cards say? And to what is shown?" #249 covered agent prose, Today, the drawer and the Inbox fold. The board's cards still led with a kind chip, an id and owner and role initials before the next step, ran "Author running" and "Needs a second qualified person. Originators cannot verify their own work", and the Inbox tagged items with gate names ("Standard gate").
 
 ## Proposal
 

@@ -27,7 +27,7 @@ type baseLab struct {
 
 func newBaseLab(t *testing.T, base, after TestRun, write bool) *baseLab {
 	t.Helper()
-	l := &baseLab{d: New(Config{Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})}
+	l := &baseLab{d: New(Config{API: egressOnlyAPI(t), Home: t.TempDir(), Runtimes: []string{"fake"}, Timeout: time.Hour, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})}
 	l.d.setup = func(context.Context, string, SetupStep) ([]byte, error) { return nil, nil }
 	l.d.baseTests = func(_ context.Context, ws *Workspace, _ *SandboxPolicy, limit time.Duration) TestRun {
 		l.baseCalls++
@@ -469,7 +469,7 @@ func TestCheckoutAtBaseLeavesInstalledPackagesOut(t *testing.T) {
 	if at, _ := checkoutAtBase(b.Path); at {
 		t.Fatal("a file the person left was not counted as a change")
 	}
-	if err := restoreBase(b.Path); err != nil {
+	if err := restoreBase(b); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(b.Path, "node_modules/.pnpm-workspace-state-v1.json")); err != nil {

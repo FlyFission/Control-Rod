@@ -697,6 +697,20 @@ describe("BoardView", () => {
     await waitFor(() => expect(screen.getByText("2 agents running or queued")).toBeTruthy());
   });
 
+  it("says a check waits for its checker's usage limit, until when, and offers Setup on the card (#400)", async () => {
+    const why = "Codex's usage limit is used up, so this check waits until it resets, at 13:43 UTC on 2026-12-10. To have it checked sooner, open Setup and get another agent ready.";
+    api({
+      packages: [pkg({ id: "WP-L", title: "Check behind a limit", status: "in-verification" })],
+      viewOver: { "WP-L": { runs: [{ id: "R-2", package_id: "WP-L", package_revision: 0, role: "pre-check", status: "queued", waiting_cause: "usage-limit", waiting_key: "usage-limit:codex", waiting_reason: why }] as never } },
+    });
+    await renderPage(<Page />);
+    const card = (await screen.findByText("Check behind a limit")).closest("article")!;
+    await waitFor(() => expect(within(card).getByText(why)).toBeTruthy());
+    expect(within(card).getByText("Needs you:")).toBeTruthy();
+    expect(within(card).getByRole("link", { name: "Open Setup" }).getAttribute("href")).toBe("/setup");
+    expect(screen.getByText("1 needs you")).toBeTruthy();
+  });
+
   it("says a viewer who originated the work needs a second qualified person", async () => {
     api({ packages: [pkg({ id: "WP-S", title: "Relief valve sizing", grade: "safety", status: "in-verification" })], originators: { "WP-S": ["ben"] } });
     server.use(http.get("*/office", () => HttpResponse.json([{ id: "o1", kind: "accept", package_id: "WP-S", package_revision: 0 }])));
@@ -1148,6 +1162,23 @@ describe("workflow", () => {
     await waitFor(() => expect(select.selectedOptions[0]?.textContent).toBe("Project default (Superpowers)"));
     expect(select.value).toBe("");
     expect(within(drawer).getByText(/The project default is Superpowers\./)).toBeTruthy();
+  });
+
+  it("says where the latest author run connected, in the Who and how fold", async () => {
+    const p = pkg({ id: "WP-E", title: "Egress work" });
+    api({ packages: [p] });
+    const author = { id: "R-E1", package_id: "WP-E", role: "author", status: "succeeded", round: 2, queued_at: "2026-12-07T10:00:00Z", runtime: { kind: "local", provider: "fake", model: "any" } };
+    server.use(
+      http.get("*/packages/:id", () => HttpResponse.json({ ...view({}, p), runs: [author] })),
+      http.get("*/packages/WP-E/runs/R-E1/egress", () => HttpResponse.json({ recorded: false })),
+    );
+    await renderPage(<Page />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Egress work" }));
+    const drawer = await screen.findByRole("complementary", { name: "Review WP-E" });
+    await user.click(await within(drawer).findByRole("button", { name: /Who and how/ }));
+    expect(await within(drawer).findByText("Not recorded for this run.")).toBeTruthy();
+    expect(within(drawer).getByText("Latest author run, round 2:")).toBeTruthy();
   });
 
   it("saves a change through the draft edit with If-Match, and is not locked by grade", async () => {

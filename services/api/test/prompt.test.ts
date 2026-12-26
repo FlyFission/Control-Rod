@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { clearRepoFolders } from "../src/repo-folders.js";
+import { FACTORY_SUBJECT, FACTORY_SUBJECT_CLI, factoryPolicy } from "../src/signing-policy.js";
 import { CLI_TOKEN, type Harness, ORIGIN, VirtualAuthenticator, signIn, startHarness } from "./harness.js";
 
 /** POST /prompt and GET /repos/local: pick a repo, type a task, it runs (the repo-first prompt, task 3). */
@@ -352,6 +353,24 @@ describe("POST /prompt", () => {
     const none = await h.app.inject({ method: "POST", url: "/prompt", headers: cli, payload: { repo_path: join(drive, "other"), text: "x" } });
     expect(none.statusCode, none.body).toBe(201);
     expect(none.json().project_created).toBe(true);
+    // Issue #401: the factory Light record says the command line made that project, and says a press
+    // only for a project the app's own request made.
+    gitRepo(join(drive, "pressed"));
+    const web = await prompt(join(drive, "pressed"), "y");
+    expect(web.statusCode, web.body).toBe(201);
+    const factorySubject = async (id: string) => {
+      const body = (await h.admin.query<{ body: Record<string, unknown> }>("select body from projects where id = $1", [id])).rows[0]!.body;
+      // The factory default only stands while passkeys are off; this file runs with them on.
+      const passkeys = process.env.CONTROLROD_PASSKEYS;
+      delete process.env.CONTROLROD_PASSKEYS;
+      try {
+        return (await factoryPolicy(h.admin, body))?.subject_digest;
+      } finally {
+        if (passkeys !== undefined) process.env.CONTROLROD_PASSKEYS = passkeys;
+      }
+    };
+    expect(await factorySubject(none.json().project_id)).toBe(FACTORY_SUBJECT_CLI);
+    expect(await factorySubject(web.json().project_id)).toBe(FACTORY_SUBJECT);
   });
 
   it("expected_to_start is false when the passkey that signed the project's policy is no longer valid", async () => {

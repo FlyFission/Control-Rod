@@ -3,11 +3,13 @@ title: Your first card
 description: Add a task, watch it move across the board, and accept it.
 ---
 
-A card is one task. It moves left to right across the board, and stops for you where your [check-in setting](../check-ins/) says.
+A card is one task. It moves across the board and stops for you where your [check-in setting](../check-ins/) says.
+
+Already have a change an agent wrote? [Check that branch with a second agent](https://github.com/FlyFission/Control-Rod/blob/main/docs/quickstart-check.md) using `controlrod check`. You do not have to start a card or set up the board's database for the standalone check.
 
 ## Try a practice run first
 
-On the board, press **Try a practice run**. It makes a tiny sample project and one card, then runs the whole loop in a few minutes with built-in scripts instead of real agents. It all stays on your Mac, in the sample project.
+On the board, press **Try a practice run**. It makes a tiny sample project and one card, then runs the whole loop in a few minutes with built-in scripts instead of real agents. It uses the sample project on your computer, with no provider sign-in needed for the practice run.
 
 ## Add a real card
 

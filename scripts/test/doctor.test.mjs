@@ -99,20 +99,32 @@ test("a native Claude Code is ok with its version", () => {
   assert.ok(rows.includes("ok    claude (Claude Code, your login): 2.1.0"));
 });
 
-test("Antigravity and Grok CLI found on Linux say they run on macOS only (RM-6)", () => {
+test("on Linux, Antigravity says it runs on macOS only, and Grok CLI counts (RM-6)", () => {
   const d = fake({ path: { ...linuxReady, agy: "1.0", grok: "0.5" } });
   const rows = agentCliRows(d);
   assert.ok(rows.includes("--    agy (Antigravity): found, but Control Rod runs it on macOS only (its sandbox is checked there alone)"));
-  assert.ok(rows.some((l) => l.startsWith("--    grok (Grok CLI): found, but")));
+  assert.ok(rows.includes("ok    grok (Grok CLI): 0.5"));
   // Found but not startable here, so they do not count as an agent that can run.
   const only = checkMachine(fake({ path: { ...tools, bwrap: "0.9", socat: "1.8", agy: "1.0" } }));
   assert.equal(only.agentsOk, false);
+  const grokOnly = checkMachine(fake({ path: { ...tools, bwrap: "0.9", socat: "1.8", grok: "0.5" } }));
+  assert.equal(grokOnly.agentsOk, true);
 });
 
 test("on macOS, Antigravity counts as an agent that can run", () => {
   const r = checkMachine(fake({ os: "darwin", path: { ...tools, "sandbox-exec": "", agy: "1.0" } }));
   assert.equal(r.agentsOk, true);
   assert.ok(r.agentLines.includes("ok    agy (Antigravity): 1.0"));
+});
+
+test("an installed app is not asked for the tools a checkout builds with", () => {
+  const none = fake({ path: { bwrap: "0.9", socat: "1.8", claude: "2.1.0" } });
+  const installed = checkMachine(none, { packaged: true });
+  assert.equal(installed.ok, true);
+  assert.deepEqual(installed.lines, ["ok    runtime: built in (node 22.24.0)"]);
+  const checkout = checkMachine(none);
+  assert.equal(checkout.ok, false, "a checkout still needs them");
+  assert.ok(checkout.lines.some((l) => l.startsWith("MISSING  pnpm")));
 });
 
 // Issue #446. The stand-in pnpm does what pnpm does: it answers as the version the current folder's

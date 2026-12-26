@@ -16,8 +16,8 @@
     "autonomy": "node tools/autonomy-harness/run.mjs"
   },
   "devDependencies": {
-    "turbo": "2.11.14",
-    "typescript": "5.9.3"
+    "turbo": "2.11.17",
+    "typescript": "6.0.3"
   },
   "dependencies": {
     "commander": "15.1.0",

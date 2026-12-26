@@ -336,3 +336,94 @@ func TestHistoryFileIsPrivate(t *testing.T) {
 		t.Fatalf("no temp files left: %v", left)
 	}
 }
+
+// A failed task saved behind a newer draft must not promise to resend on Enter;
+// Enter sends the newer draft and then restores the failed task.
+func TestDeferredFailureNamesWhatEnterDoes(t *testing.T) {
+	st := typeKeys(composeState(), runes("current draft")...)
+	st = ApplyDispatch(st, "previous task", DispatchResult{}, errors.New("offline"))
+	if line := st.Receipt.Line(); !strings.Contains(line, "saved behind your current draft") ||
+		strings.Contains(line, "Press Enter to try again") {
+		t.Fatalf("receipt must describe the queued task, not the current draft: %q", line)
+	}
+	if out := Render(st); !strings.Contains(out, "1 unsent task(s) saved") {
+		t.Fatalf("queued work must stay visible: %s", out)
+	}
+	st, act := Update(st, KeyEvent{Kind: KeyEnter})
+	if act.Kind != ActionDispatchPrompt || act.PromptText != "current draft" || st.PromptBuffer != "previous task" {
+		t.Fatalf("wrong task sent or restored: %+v, %q", act, st.PromptBuffer)
+	}
+}
+
+func TestSelectedWorkLineNamesNextStep(t *testing.T) {
+	st := composeState()
+	it := FleetItem{ID: "WP-TEST", Stage: "VERIFY", NeedsYou: true, Cause: "Checker asked about the change"}
+	for _, tc := range []struct {
+		prompt, filter bool
+		want           string
+	}{
+		{true, false, "Esc, then Enter review"},
+		{false, true, "Enter keep filter, then review"},
+		{false, false, "Enter review"},
+	} {
+		st.PromptMode, st.FilterMode = tc.prompt, tc.filter
+		line := StripANSI(selectedWorkLine(st, it, 78))
+		if !strings.Contains(line, tc.want) || !strings.Contains(line, "Checker asked about the change") {
+			t.Fatalf("missing actionable reason in %q", line)
+		}
+	}
+	st.Snapshot.Stale = true
+	if line := selectedWorkLine(st, it, 78); !strings.Contains(line, "Last known: Needs you") {
+		t.Fatalf("stale reading must not look current: %q", line)
+	}
+	st.Snapshot.Stale = false
+	it.FirewallHeld = true
+	if line := selectedWorkLine(st, it, 78); !strings.Contains(line, "held at the firewall") {
+		t.Fatalf("a block must remain visible: %q", line)
+	}
+}
+
+func TestOpenAndRecoverFromPrompt(t *testing.T) {
+	st := typeKeys(composeState(), runes("/open")...)
+	_, act := Update(st, KeyEvent{Kind: KeyEnter})
+	if act.Kind != ActionOpenApp {
+		t.Fatalf("open must go to the app: %+v", act)
+	}
+	st = composeState()
+	st.Unsent = []string{"/shell is broken", "another task"}
+	st = typeKeys(st, runes("/retry")...)
+	st, act = Update(st, KeyEvent{Kind: KeyEnter})
+	if act.Kind != ActionNone || st.PromptBuffer != "//shell is broken" || len(st.Unsent) != 1 {
+		t.Fatalf("restore must not execute a command or send a task: %+v %q %v", act, st.PromptBuffer, st.Unsent)
+	}
+}
+
+func TestQuitWarnsAboutSessionDrafts(t *testing.T) {
+	st := typeKeys(composeState(), runes("current draft")...)
+	st.Unsent = []string{"previous draft"}
+	if got := quitSummary(st); !strings.Contains(got, "discards 2 unsent draft(s)") {
+		t.Fatalf("quit should warn about unsent work: %q", got)
+	}
+}
+
+func TestFleetStatusUsesPlainLanguageWithoutGuessing(t *testing.T) {
+	tests := []struct {
+		item FleetItem
+		want string
+	}{
+		{FleetItem{Stage: "CONTROL ROOM", GateStage: "release", NeedsYou: true, State: "needs"}, "Review plan"},
+		{FleetItem{Stage: "CONTROL ROOM", GateStage: "accept", State: "needs"}, "Review change"},
+		{FleetItem{Stage: "VERIFICATION", State: "working"}, "Checking"},
+		{FleetItem{Stage: "WORK BAY 1", State: "working"}, "Working"},
+		{FleetItem{Stage: "STAGING YARD", State: "waiting", NotStarted: true}, "Queued"},
+		{FleetItem{Stage: "STAGING YARD", State: "waiting"}, "Waiting"},
+		{FleetItem{Stage: "QUARANTINE", State: "stuck"}, "Blocked"},
+		{FleetItem{Stage: "WORK BAY 1", State: "changed"}, "Input changed"},
+		{FleetItem{Stage: "VERIFICATION"}, "Unknown"},
+	}
+	for _, tt := range tests {
+		if got := fleetStatus(tt.item); got != tt.want {
+			t.Errorf("fleetStatus(%+v) = %q, want %q", tt.item, got, tt.want)
+		}
+	}
+}

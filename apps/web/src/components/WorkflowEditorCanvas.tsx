@@ -300,7 +300,7 @@ function StageBlockNode({ data }: NodeProps<EditorStageNode>) {
           takesSkills ? <div className="wfe-stage-empty">Drop skills here from the skill library</div> : null
         ) : (
           stage.skills.map((block, idx) => {
-            const violations = validation.blockViolations[block.id] ?? [];
+            const violations = (validation.blockViolations[block.id] ?? []).filter((v) => v.code !== "SKILL_NEED_UNMET");
             const hasViolation = violations.length > 0;
             const effectiveAgent = block.agent ?? null;
             const isModified = forkedLaneIds.has(block.packId);
@@ -498,7 +498,7 @@ export function WorkflowEditorCanvas({
     let maxH = 340;
 
     spec.stages.forEach((stage, index) => {
-      const hasViolations = stage.skills.some((b) => (validation.blockViolations[b.id]?.length ?? 0) > 0);
+      const hasViolations = stage.skills.some((b) => validation.blockViolations[b.id]?.some((v) => v.code !== "SKILL_NEED_UNMET"));
       const h = Math.max(measuredHeights[stage.id] ?? 0, estimateStageHeight(stage, hasViolations));
       const pos = direction === "LR" ? { x: cursorX, y: 16 } : { x: 12, y: cursorY };
       builtNodes.push({

@@ -338,7 +338,14 @@ export function ControlRoom() {
   const onDown = (id: string) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 || dragPointer.current !== null) return;
     dragPointer.current = e.pointerId;
-    grid.current?.setPointerCapture?.(e.pointerId);
+    // Capture is belt and braces: the grid still receives the moves by bubbling. A test
+    // environment that never tracked the pointer (jsdom 31.3 and up) refuses the capture
+    // instead of ignoring it, so ask for it without letting a refusal stop the drag.
+    try {
+      grid.current?.setPointerCapture?.(e.pointerId);
+    } catch {
+      // drag without capture
+    }
     setDragging(id);
   };
   const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {

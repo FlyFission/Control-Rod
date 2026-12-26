@@ -61,13 +61,15 @@ test("asks which project when there is more than one and none was named", async 
   assert.equal(calls.some((c) => c.method === "POST"), false);
 });
 
+// #470: a capture not planned yet was listed under its own C-<id>, then came back under its package
+// id, so reading the list twice showed two different cards. It now says its id is to come.
 test("lists new captures and cards by column", async () => {
   const { call } = app({
     "GET /workspace/projects": [200, projects],
     "GET /packages": [200, [{ id: "P-1", title: "README hello", status: "in-verification", project: "PRJ-1" }, { id: "P-3", title: "Odd", status: "something-new-and-long", project: "PRJ-1" }, { id: "P-2", title: "Other", status: "accepted", project: "PRJ-2" }]],
     "GET /captures": [200, [{ id: "C-9", disposition: "pending", text: "[mode:software] [project-id:PRJ-1]\n\nFix it" }]],
   });
-  assert.deepEqual(await listCards(call, { project: "Sandbox" }), ["New              C-9  Fix it", "Being checked    P-1  README hello", "something-new-and-long  P-3  Odd"]);
+  assert.deepEqual(await listCards(call, { project: "Sandbox" }), ["New              (gets its id once planned)  Fix it", "Being checked    P-1  README hello", "something-new-and-long  P-3  Odd"]);
 });
 
 // #444: a card whose pre-check passed is ready to accept on the board, but the command line said
@@ -225,8 +227,8 @@ test("a card whose run ended reads Did not finish, with why; a held one says wha
   });
   const lines = await listCards(call);
   assert.deepEqual(lines.slice(0, 7), [
-    "New              C-1  Waiting task (No agent is ready, so intake can't start.)",
-    "New              C-2  Being planned",
+    "New              (gets its id once planned)  Waiting task (No agent is ready, so intake can't start.)",
+    "New              (gets its id once planned)  Being planned",
     "Did not finish   P-1  Card P-1 (Run failed: timeout)",
     "Did not finish   P-2  Card P-2 (Author run lost: the daemon stopped answering.)",
     "Agent working    P-3  Card P-3",

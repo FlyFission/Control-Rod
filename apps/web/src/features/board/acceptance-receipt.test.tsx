@@ -171,6 +171,8 @@ describe("the acceptance receipt action", () => {
         throw new Error("print failed");
       });
       expect(frames()).toBe(0);
+      // jsdom 31 schedules its own redraw timer (about 17 ms). Let it run, so only a leftover fallback timer counts.
+      vi.advanceTimersByTime(100);
       expect(vi.getTimerCount()).toBe(0);
       expect(() => vi.advanceTimersByTime(10 * 60 * 1000)).not.toThrow();
       expect(frames()).toBe(0);

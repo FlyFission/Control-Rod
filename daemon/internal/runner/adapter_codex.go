@@ -454,7 +454,7 @@ func pathsAsCommitted(ctx context.Context, start, head string, paths []string) (
 		}
 		return cmd.Output()
 	}
-	out, err := run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching")
+	out, err := run("status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=dirty")
 	if err != nil {
 		return 0, err
 	}
@@ -472,7 +472,7 @@ func pathsAsCommitted(ctx context.Context, start, head string, paths []string) (
 		}
 	}
 	if head != "" {
-		if out, err = run("diff", "--name-only", "-z", "--no-renames", head); err != nil {
+		if out, err = run("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=dirty", head); err != nil {
 			return 0, err
 		}
 		if len(out) > 0 {

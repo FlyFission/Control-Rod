@@ -3450,6 +3450,11 @@ select {
   gap: 8px;
 }
 
+/* Hosts in the egress note can be long and unbroken. */
+.egress-note {
+  overflow-wrap: anywhere;
+}
+
 /* The desktop app on Linux and Windows draws no native frame (apps/desktop/src/main/window-chrome.ts).
    Screens outside the shell (sign-in, first run, "not reachable") get a strip along the top to drag
    the window by; the window buttons sit over its right end. The shell's own top bar does this inside it. */

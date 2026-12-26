@@ -1,6 +1,6 @@
 # Ship: The terminal room waits for setup, and reads whether it is confirmed
 
-Release decision: **hold until the owner's yes is recorded below, then ship once CI is green**. Trust surface: `services/api/src/auth.ts` (one route added to `CLI_ROUTES`).
+Release decision: **the owner signed off the trust-surface change on 2026-12-25** (see Signature); merge on green CI. Trust surface: `services/api/src/auth.ts` (one route added to `CLI_ROUTES`).
 
 - Rollback: revert the merge. No data or migration. A room from this change against an app without it reads a refusal and holds nothing.
 - Monitoring after merge: on a fresh installation, run `controlrod` before confirming setup and see the box; press Enter, confirm in the app, and see the box lift.
@@ -12,13 +12,13 @@ Recorded by the authoring agent, not signed for the owner.
 
 | Field | Entry |
 |---|---|
-| Decision | Not yet given. The question is asked once the pull request exists, naming it and `services/api/src/auth.ts`. |
-| Question | Pending |
-| Answer | Pending |
-| Given | Pending |
-| Head when asked | Pending |
-| Later changes | None |
-| Limit | Not to be merged before the answer is recorded here |
+| Decision | Merge PR 562 to main once CI is green: `services/api/src/auth.ts` (one route added to `CLI_ROUTES`) |
+| Question | "#562 'Hold the terminal's task line until setup is confirmed' — your sign-off?" (form in the omp session). The form said the PR is green, and that it touches the trust surface `services/api/src/auth.ts` with one route added to `CLI_ROUTES`, with the ship.md signature pending. The options were "Approve: record my yes and merge once CI is green (it is green now)" and "Hold, I want to review it myself first". |
+| Answer | Ben Huffer chose "Approve: record my yes and merge once CI is green (it is green now)" |
+| Given | 2026-12-25, in the omp session, as the form's answer. Recorded by the agent |
+| Head when asked | `9c8d619b332b276341726b02afed4f1d340de2cd` |
+| Later changes | This record only (`.nuclear/` is not a trust surface) |
+| Limit | Covers PR 562 as it stood when asked; merged only on green CI |
 
 ## Required links
 

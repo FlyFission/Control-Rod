@@ -122,9 +122,9 @@ These mirror the CI jobs in [`.github/workflows/ci.yml`](../.github/workflows/ci
 | Web app, no third-party requests | Built files: `pnpm --filter @control-rod/web run check:dist` (builds, then scans the built files; runs in the CI `typescript` job, and the source-mode check runs in the `gates` job). Browser: `pnpm -C apps/web exec playwright test e2e/no-third-party.spec.ts --project=chromium --reporter=list`, Chromium only, mocked API. By hand, not in CI |
 | Licences | `node tools/license-gate.mjs` |
 | Lifecycle model | `bash models/generate.sh` when you change `models/` or the kernel's lifecycle; see [`models/README.md`](../models/README.md). The trace replays run in the Rust and TypeScript suites above |
-| Change records (owner decisions) | `python3 tools/check_owner_decisions.py`; see [collaboration.md](collaboration.md#recording-owner-decisions). Not yet in CI |
+| Change records (owner decisions) | `python3 tools/check_owner_decisions.py`; see [collaboration.md](collaboration.md#recording-owner-decisions). Runs in the CI `gates` job |
 | Instruction checks | `python3 tools/instruction_checks/run.py --list`, then a case with `--out <dir>` when you change `AGENTS.md` or a daemon prompt. Runs the real CLI on your login, so never in CI |
-| Agent guide | `python3 tools/check_agents_map.py` when you change `AGENTS.md` or `CLAUDE.md`. Not yet in CI. If the guide must grow, re-record its budget with `--record` in the same change |
+| Agent guide | `python3 tools/check_agents_map.py` when you change `AGENTS.md` or `CLAUDE.md` (runs in the CI `gates` job). If the guide must grow, re-record its budget with `--record` in the same change |
 | Change records | `uv run --with pyyaml python tools/check_redteam.py`, and validate your record with `tools/ng.py` from the pinned [nuclear-grade-context-engineering](https://github.com/FlyFission/nuclear-grade-context-engineering) checkout (CI shows the exact command) |
 
 The API tests use a real PostgreSQL 17 and nothing is mocked; [test-database.md](test-database.md) explains how the harness finds or builds one. Run them through `pnpm --filter @control-rod/api test`, not by calling `vitest` directly.

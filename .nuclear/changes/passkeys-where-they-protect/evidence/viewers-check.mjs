@@ -1,5 +1,9 @@
-import { chromium } from "/Users/benhuffer/dev/worktrees/cr-passkey/apps/web/node_modules/@playwright/test/index.mjs";
 import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const playwrightUrl = process.env.PLAYWRIGHT_PATH
+  ? pathToFileURL(process.env.PLAYWRIGHT_PATH).href
+  : new URL("../../../../apps/web/node_modules/@playwright/test/index.mjs", import.meta.url).href;
+const { chromium } = await import(playwrightUrl);
 const [base, codeFile, outDir, fixDir] = process.argv.slice(2);
 const code = readFileSync(codeFile, "utf8").trim();
 const browser = await chromium.launch({ channel: "chrome" });

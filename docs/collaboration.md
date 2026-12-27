@@ -115,7 +115,7 @@ Seed the backlog from [status.md](status.md) (the stubbed and planned list) and 
 Settings, then Branches, then a rule for `main`. Recommended:
 
 - Require a pull request, with at least 1 approving review and review from Code Owners.
-- Require the ten CI checks to pass: `typescript`, `rust`, `go`, `kernel-wasm`, `product`, `gates`, `python`, `licenses`, `change-records` and `sbom`. The owner adds the three new ones (`kernel-wasm`, `product`, `gates`) to the rule by hand once they have passed on `main`.
+- Require the twelve CI checks to pass: `typescript`, `api`, `web-e2e`, `rust`, `go`, `kernel-wasm`, `product`, `gates`, `python`, `licenses`, `change-records` and `sbom`.
 - Require conversation resolution before merging.
 - Require branches to be up to date before merging.
 - Do not allow bypassing the above, including for administrators.
@@ -129,15 +129,14 @@ When the readme-shots workflow pushes new pictures to a pull request, that commi
 
 Dependabot opens version bumps weekly. Routine patch and minor bumps whose CI is green and which touch no trust surface can be squash merged. Do not merge a bump just because it is green; check whether it needs a coordinated change.
 
-Bumps held on purpose as of 2026-11-06:
+Intentional pins and holds (updated 2026-12-27; earlier 2026-11-06 holds on `jdx/mise-action` and `jsdom` have since moved forward to `v5.6.2` and `31.3.0`, and TypeScript moved from `5.9` to `6.0.3`):
 
-| PR | Bump | Why it waits |
-| --- | --- | --- |
-| #43 | `wasm-bindgen` 0.2.104 to 0.2.130 | `kernel/bindings/wasm/Cargo.toml` pins `=0.2.104`, and `scripts/build-kernel-wasm.sh` needs the matching CLI. The crate, the CLI and the generated artifacts must move together. It lives under `kernel/`, which CODEOWNERS covers, so get a second maintainer's review. |
-| #44 | `jdx/mise-action` 5.2.2 to 5.2.6 | Edits `.github/workflows/ci.yml`, a trust surface. The action is pinned by SHA; a reviewer should check the new SHA. |
-| #50 | `@types/node` 22 to 26 | The runtime is Node 22 (`mise.toml`). Types for a newer Node than the one we run hide real errors. The earlier 26 bump (#9) was closed on purpose. |
-| #48 | `jsdom` 26 to 30 | The `typescript` CI job fails. Needs a code change in the web tests. |
-| #10 | `typescript` 5.9 to 7.0 | The `typescript` CI job fails. A migration task, not a bump. |
+| Dependency | Why it is held |
+| --- | --- |
+| `wasm-bindgen` (`=0.2.104`) | `kernel/bindings/wasm/Cargo.toml` pins `=0.2.104`, and `.github/workflows/ci.yml` / `scripts/build-kernel-wasm.sh` need the matching CLI. The crate, the CLI and the generated artifacts must move together, and they live under CODEOWNERS trust surfaces. |
+| `@types/node` (22.x) | The runtime is Node 22 (`mise.toml`). Types for a newer Node major than the one we run hide real errors. |
+| `typescript` (7.0 major) | Major upgrade from 6.0.3 is a migration task, not a routine bump. |
+| GitHub Actions under `.github/workflows/` | Workflows are a trust surface pinned by SHA; verify the new commit SHA before approving. |
 
 When you decide a bump will never be wanted, close it and comment `@dependabot ignore this major version` (or minor, or dependency) so it stops coming back.
 

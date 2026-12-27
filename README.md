@@ -149,7 +149,7 @@ controlrod check \
   --output markdown
 ```
 
-The command comes with the app. To build only this command, run `go -C daemon build -o ~/.local/bin/controlrod ./cmd/controlrod` from the repo (Go 1.24+). Exit codes, Actions YAML and offline receipt checks: [docs/quickstart-check.md](docs/quickstart-check.md). Inside Claude Code or Codex, the preview [plugin](plugins/controlrod/README.md) adds the check as a skill.
+The command comes with the app. To build only this command, run `go -C daemon build -o ~/.local/bin/controlrod ./cmd/controlrod` from the repo (Go 1.24+). Exit codes, Actions YAML and offline receipt checks: [docs/quickstart-check.md](docs/quickstart-check.md). Inside Claude Code, Codex, or Cursor, the preview [plugin and rule](plugins/controlrod/README.md) adds the check directly to your agent session.
 
 ---
 

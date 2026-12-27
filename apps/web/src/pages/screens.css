@@ -427,11 +427,16 @@ main.signin .signin-card h1 {
   text-decoration: underline;
   cursor: pointer;
 }
-.signin-handoff .btn {
+.signin-handoff .btn,
+.signin-command .btn {
   margin-top: 6px;
 }
-.signin-handoff [role="status"] {
+.signin-handoff [role="status"],
+.signin-command [role="status"] {
   margin: 10px 0 0;
+}
+.signin-command [role="status"]:empty {
+  margin: 0;
 }
 
 /* ---- Roster: the organization's remaining budget, once, above the seats ---- */

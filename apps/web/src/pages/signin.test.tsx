@@ -492,11 +492,56 @@ describe("sign-in when nobody holds a passkey", () => {
     expect(screen.getByText(/Open Control Rod from the desktop app, or run/).textContent).toBe(
       "Open Control Rod from the desktop app, or run controlrod open in a terminal. Either one signs you in.");
     expect(screen.getByText("controlrod open").tagName).toBe("CODE");
+    expect(screen.getByRole("button", { name: "Copy controlrod open" })).toBeTruthy();
+  });
+
+  it("copies controlrod open to the clipboard and shows feedback", async () => {
+    const user = userEvent.setup();
+    await renderPage(<SignIn session={{ registered: true, signed_in: false, passkeys: "off", has_passkey: false } as never} passkeys={passkeys} />);
+    await user.click(screen.getByRole("button", { name: "Copy controlrod open" }));
+    expect(await navigator.clipboard.readText()).toBe("controlrod open");
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Copied. Paste it in a terminal to sign in.");
+  });
+
+  it("falls back cleanly when the clipboard is unavailable", async () => {
+    const user = userEvent.setup();
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    try {
+      await renderPage(<SignIn session={{ registered: true, signed_in: false, passkeys: "off", has_passkey: false } as never} passkeys={passkeys} />);
+      await user.click(screen.getByRole("button", { name: "Copy controlrod open" }));
+      expect(screen.getByRole("button", { name: "Copy controlrod open" })).toBeTruthy();
+      expect((await screen.findByRole("status")).textContent).toBe("Couldn't copy here. Select the command above and copy it by hand.");
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as unknown as Record<string, unknown>).clipboard;
+    }
+  });
+
+  it("falls back cleanly when writing to the clipboard is rejected", async () => {
+    const user = userEvent.setup();
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      await renderPage(<SignIn session={{ registered: true, signed_in: false, passkeys: "off", has_passkey: false } as never} passkeys={passkeys} />);
+      await user.click(screen.getByRole("button", { name: "Copy controlrod open" }));
+      expect(writeText).toHaveBeenCalledWith("controlrod open");
+      await waitFor(() =>
+        expect(screen.getByRole("status").textContent).toBe("Couldn't copy here. Select the command above and copy it by hand."),
+      );
+      expect(screen.getByRole("button", { name: "Copy controlrod open" })).toBeTruthy();
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as unknown as Record<string, unknown>).clipboard;
+    }
   });
 
   it("says to add a passkey when passkeys are on and none exists", async () => {
     await renderPage(<SignIn session={{ registered: true, signed_in: false, passkeys: "on", has_passkey: false } as never} passkeys={passkeys} />);
     expect(screen.queryByRole("button", { name: "Sign in with passkey" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy controlrod open" })).toBeNull();
     expect(screen.getByText("controlrod passkey add").tagName).toBe("CODE");
   });
 

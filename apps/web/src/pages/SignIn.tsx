@@ -21,6 +21,7 @@ import "./screens.css";
  * The page reloads the session and redraws itself instead of showing a refusal meant for other cases.
  */
 const STALE_SESSION = new Set(["own-account-only", "forbidden", "step-up-required", "not-registered", "already-set-up"]);
+const OPEN_COMMAND = "controlrod open";
 
 export function SignIn({ session, passkeys = browserPasskeys }: { session: Session; passkeys?: Passkeys }) {
   const qc = useQueryClient();
@@ -45,6 +46,7 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [waitingInBrowser, setWaitingInBrowser] = useState(false);
+  const [copyState, setCopyState] = useState<"" | "copied" | "failed">("");
   const nameRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
   const bridge = desktopBridge();
@@ -52,6 +54,22 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
   // With passkeys off nothing needs the browser: the person types a name and is in, in this window too.
   const passkeysOff = session.passkeys === "off";
   const handOff = !session.registered && invitation === undefined && !passkeysOff ? bridge?.openSetupInBrowser : undefined;
+
+  const copyOpenCommand = () => {
+    try {
+      const done = navigator.clipboard?.writeText(OPEN_COMMAND);
+      if (!done) {
+        setCopyState("failed");
+        return;
+      }
+      void done.then(
+        () => setCopyState("copied"),
+        () => setCopyState("failed"),
+      );
+    } catch {
+      setCopyState("failed");
+    }
+  };
 
   // Focus goes to the first empty field: the name, or the code when the name came with the link.
   useEffect(() => {
@@ -192,17 +210,27 @@ export function SignIn({ session, passkeys = browserPasskeys }: { session: Sessi
           <>
             <h1>Sign in</h1>
             {session.has_passkey === false ? (
-              <p className="muted">
-                {passkeysOff ? (
-                  <>
-                    Open Control Rod from the desktop app, or run <code>controlrod open</code> in a terminal. Either one signs you in.
-                  </>
-                ) : (
-                  <>
-                    Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this {words.device} to add one.
-                  </>
-                )}
-              </p>
+              passkeysOff ? (
+                <div className="signin-command">
+                  <p className="muted">
+                    Open Control Rod from the desktop app, or run <code>{OPEN_COMMAND}</code> in a terminal. Either one signs you in.
+                  </p>
+                  <button type="button" className="btn primary" onClick={copyOpenCommand}>
+                    {copyState === "copied" ? "Copied" : `Copy ${OPEN_COMMAND}`}
+                  </button>
+                  <p role="status" className={`small ${copyState === "failed" ? "error" : "muted"}`}>
+                    {copyState === "copied"
+                      ? "Copied. Paste it in a terminal to sign in."
+                      : copyState === "failed"
+                        ? "Couldn't copy here. Select the command above and copy it by hand."
+                        : ""}
+                  </p>
+                </div>
+              ) : (
+                <p className="muted">
+                  Passkeys are on, and none is added yet. Run <code>controlrod passkey add</code> in a terminal on this {words.device} to add one.
+                </p>
+              )
             ) : (
               <>
                 <p className="muted">{passkeyHint()}</p>

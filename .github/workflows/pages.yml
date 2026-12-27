@@ -13,7 +13,9 @@ on:
     paths:
       - "site/**"
       - "scripts/build-site.mjs"
+      - "scripts/install.sh"
       - "docs/assets/readme/app/**"
+      - "apps/web/public/favicon.svg"
       - "apps/web/public/fonts/**"
       - "apps/web/public/agent-marks/**"
       - "apps/web/public/plant/**"

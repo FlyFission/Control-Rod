@@ -1,16 +1,25 @@
-## Change record
+## Summary
 
-`.nuclear/changes/<slug>/`, or "none: not an approval or trust change (AGENTS.md rule 1)"
+What changed and why.
 
-## What changed and why
+## Linked issue
 
-## Trust surfaces touched
+Closes #
 
-- [ ] None
-- [ ] A path in `.github/CODEOWNERS`: `policies/`, `tests/redteam/`, anything under `.github/`, `spec/` major version, the kernel or its WebAssembly build, `docs/adr/`, `daemon/internal/runner/`, `scripts/`, the check action or `services/api/src/auth.ts` (needs a maintainer who did not author this change, or the sole maintainer's recorded yes: see `docs/collaboration.md`)
+## Trust surface & change record
 
-## Evidence
+- [ ] No — does not touch a trust surface (`.github/CODEOWNERS`) or approval/signing policy (`AGENTS.md` rule 1).
+- [ ] Yes — touches a trust surface or approval/signing policy.
+  - Change record: `.nuclear/changes/<slug>/`
+  - Maintainer sign-off: requires a non-author maintainer review or the sole maintainer's recorded yes (`docs/collaboration.md#sole-maintainer-sign-off`).
 
-Tests, red-team cases and requirement IDs this change adds or relies on.
+## Agent disclosure
 
-Not tested: what this change could affect that no test, run or review above covered.
+- [ ] Written by a human.
+- [ ] Written or assisted by an AI agent (name the agent/tool; see `docs/collaboration.md#working-with-ai-agents`).
+
+## Verification / Evidence
+
+Commands run, test/check outputs, and requirement or red-team IDs this change adds or relies on.
+
+Not tested: what this change could affect that no test, run, or review above covered.

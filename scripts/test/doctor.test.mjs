@@ -201,8 +201,25 @@ test("project rows skip unsafe repo names, expand ~, and still show when the def
   assert.match((await projectRepoWarningRows(call, { isDir: () => false, env, home: "/home/me" }))[1], /\/srv\/code\/svc/);
 });
 
-test("OpenCode is listed with the other agents when it is on PATH", () => {
+test("OpenCode is ok and startable on Linux when on PATH", () => {
   const rows = agentCliRows(fake({ path: { ...linuxReady, opencode: "1.19.6" } }));
   assert.ok(rows.includes("ok    opencode (OpenCode, open models): 1.19.6"));
   assert.ok(!agentCliRows(fake({ path: linuxReady })).some((l) => l.includes("opencode")));
+  const only = checkMachine(fake({ os: "linux", path: { ...tools, bwrap: "0.9", socat: "1.8", opencode: "1.19.6" } }));
+  assert.equal(only.agentsOk, true);
+  assert.ok(only.agentLines.includes("ok    opencode (OpenCode, open models): 1.19.6"));
+});
+
+test("on macOS, OpenCode warns about issue #505 and does not count as startable", () => {
+  const r = checkMachine(fake({ os: "darwin", path: { ...tools, "sandbox-exec": "", opencode: "1.19.6" } }));
+  assert.equal(r.agentsOk, false);
+  const row = r.agentLines.find((l) => l.includes("opencode"));
+  assert.match(row, /^-- {4}opencode \(OpenCode, open models\):.*#505/);
+});
+
+test("on Windows, OpenCode reports non-ok and does not count as startable", () => {
+  const r = checkMachine(fake({ os: "win32", uid: undefined, path: { ...tools, opencode: "1.19.6" } }));
+  assert.equal(r.agentsOk, false);
+  const row = r.agentLines.find((l) => l.includes("opencode"));
+  assert.match(row, /^-- {4}opencode \(OpenCode, open models\):.*Linux only.*#505/);
 });

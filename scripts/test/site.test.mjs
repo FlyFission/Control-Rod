@@ -72,7 +72,21 @@ function walk(dir, out = []) {
   return out;
 }
 
-const PAGES = ["index.html", "method/index.html", "docs/install/index.html", "docs/first-card/index.html", "docs/council/index.html", "docs/check-ins/index.html"];
+const PAGES = [
+  "index.html",
+  "download/index.html",
+  "method/index.html",
+  "docs/install/index.html",
+  "docs/install-ubuntu/index.html",
+  "docs/install-windows/index.html",
+  "docs/first-card/index.html",
+  "docs/council/index.html",
+  "docs/check-ins/index.html",
+  "docs/deeper/index.html",
+  "docs/faq/index.html",
+  "docs/scram/index.html",
+  "docs/updating/index.html",
+];
 
 function visibleText(html) {
   return html
@@ -85,7 +99,6 @@ function visibleText(html) {
 test("the build writes every page and the app's own art, fonts and agent marks", () => {
   for (const rel of [
     ...PAGES,
-    "docs/faq/index.html",
     "og.jpg",
     "shared/favicon.svg",
     "shared/agent-marks/LICENSE",
@@ -124,7 +137,7 @@ test("every link and image inside the site resolves to a built file", () => {
 });
 
 test("site wording and the quickstart doc pass Control Rod's public-claims rules", () => {
-  for (const page of [...PAGES, "docs/faq/index.html", "docs/scram/index.html", "docs/updating/index.html"]) {
+  for (const page of PAGES) {
     const text = visibleText(readFileSync(resolve(dist, page), "utf8"));
     assert.deepEqual(unqualifiedClaims(text), [], `Unqualified public claim in site/dist/${page}`);
   }

@@ -47,16 +47,12 @@ test.describe("@functional card lifecycle", () => {
     await waitForText(page, /Pre-check[\s\S]*pass/i);
     await journal.step("precheck-passed");
 
-    // The "Accept" in the card's head only takes the person to the signing bar on the Review tab, where the evidence is
-    // (cd7bb994, "Open now" group); the decision is signed there, in "Your decision".
-    const headAccept = page.getByRole("group", { name: "Open now" }).getByRole("button", { name: "Accept", exact: true });
-    await expect(headAccept).toBeVisible({ timeout: 30000 });
-    await headAccept.click();
-    const accept = page.getByRole("region", { name: "Your decision" }).getByRole("button", { name: "Accept", exact: true });
-    await expect(accept).toBeVisible();
+    // The card's page leads with the one step to take, above the tabs; the decision is signed there.
+    const accept = page.locator("#decide").getByRole("button", { name: "Accept", exact: true });
+    await expect(accept).toBeVisible({ timeout: 30000 });
     await accept.click();
     await expect.poll(async () => (await decisionsOf(page, stack, survey)).map((d) => d.kind)).toEqual(["release", "accept"]);
-    await expect(page.getByText(/Accept rev 0 by/)).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText(/Accept, version 1, by/)).toBeVisible({ timeout: 30000 });
     await journal.step("accepted-case");
 
     await page.goto(stack.url + "/");

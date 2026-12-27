@@ -375,15 +375,16 @@ describe("inbox", () => {
     );
     await renderPage(<Inbox />);
     await screen.findByText("Accept WP-1");
-    const mine = screen.getByRole("list", { name: "2 waiting on you" });
-    expect([...mine.querySelectorAll(".office-title")].map((n) => n.textContent)).toEqual(["Lost WP-9", "Accept WP-1"]);
+    const mine = document.querySelector<HTMLElement>(".inbox-main")!;
+    expect([...mine.querySelectorAll(".inbox-list .office-title")].map((n) => n.textContent)).toEqual(["Lost WP-9", "Accept WP-1"]);
     expect(mine.textContent).toContain("Not sure the run stopped");
     expect(screen.getByText(/Signing binds revision 1 of WP-1/)).toBeTruthy();
     // The choices live in the drawer, not as a sentence on the row.
     expect(screen.queryByText(/You may/)).toBeNull();
     expect(screen.getByRole("link", { name: "Open the runs" }).getAttribute("href")).toBe("/packages/WP-9#runs");
     // Work only someone else may sign is listed apart, with who and why, and not counted as yours.
-    expect(mine.textContent).not.toContain("Material WP-7");
+    expect([...mine.querySelectorAll(".inbox-list")].map((l) => l.textContent).join()).not.toContain("Material WP-7");
+    expect(screen.getByText("2 things wait on you. Most urgent first.")).toBeTruthy();
     expect(screen.getByText(/Waiting on someone else/)).toBeTruthy();
     expect(screen.getByText(/Waiting on someone who is an approver/)).toBeTruthy();
   });
@@ -404,7 +405,7 @@ describe("inbox", () => {
     );
     await renderPage(<Inbox />);
     await screen.findByText("Accept WP-1");
-    const rows = screen.getByRole("list", { name: "2 waiting on you" }).querySelectorAll(":scope > li");
+    const rows = document.querySelectorAll(".inbox-list > li");
     expect(rows[0]!.querySelector(".risk-band")!.getAttribute("data-level")).toBe("4");
     expect(rows[0]!.querySelector(".risk-band")!.getAttribute("data-tone")).toBe("trip");
     expect(rows[1]!.querySelector(".risk-band")!.getAttribute("data-level")).toBe("1");

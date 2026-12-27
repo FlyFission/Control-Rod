@@ -5,6 +5,7 @@ import { baseName } from "./format.js";
 import { NOTE_FALLBACK } from "./decide.js";
 import { MODE_COPY, type EngineeringMode } from "./mode.js";
 import { runtimeName } from "./runtimeName.js";
+import { stalledRun } from "./next.js";
 
 /**
  * Plain-words helpers for the review drawer: where a card stands, what was decided, what the
@@ -173,7 +174,7 @@ export function acceptedDuringCheck(view: Pick<PackageView, "package" | "pre_che
 }
 
 /** One sentence under the stages: what is happening and what, if anything, the person must do. */
-export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | "runs" | "checker_attempts">): string {
+export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | "runs" | "checker_attempts"> & { question?: unknown }): string {
   const pkg = view.package;
   const runs = view.runs ?? [];
   const live = (role: string) => runs.some((r) => r.role === role && r.package_revision === pkg.revision && (r.status === "running" || r.status === "queued"));
@@ -182,6 +183,8 @@ export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | 
       return "This card is ready. Release it to hand it to an agent.";
     case "released":
     case "in-work":
+      if (!live("author") && view.question) return "The agent stopped to ask you something.";
+      if (stalledRun(runs, pkg.revision)) return "The agent stopped before it finished. It is waiting for you.";
       return live("author") ? "An agent is working on it. There is nothing for you to do yet." : "Waiting for an agent to take this card.";
     case "in-verification": {
       if (live("pre-check")) return "The checker is looking at the agent's work. There is nothing for you to do yet.";
@@ -193,6 +196,8 @@ export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | 
         if (n === 0) return "The checker could not confirm this work. It is waiting for you.";
         return `${n === 1 ? "Checked once" : `Checked ${n} times`} without a clear result. It is waiting for you.`;
       }
+      if (stalledRun(runs, pkg.revision)) return "The check stopped before it finished. It is waiting for you.";
+      if (testsFailedLast(view)) return "The project's tests failed on the agent's work. It is waiting for you.";
       return "Waiting for the check to start.";
     }
     case "accepted":
@@ -200,6 +205,18 @@ export function stageSentence(view: Pick<PackageView, "package" | "pre_check" | 
     case "closed":
       return "This card is closed.";
   }
+}
+
+/**
+ * The project's own tests failed on the newest author work and no check ran after it: no new round
+ * starts by itself then, so the card waits for the person.
+ */
+export function testsFailedLast(view: Pick<PackageView, "package" | "pre_check" | "runs">): boolean {
+  if (view.package.status !== "in-verification" || currentPre(view)) return false;
+  const runs = (view.runs ?? []).filter((r) => r.package_revision === undefined || r.package_revision === view.package.revision);
+  if (runs.some((r) => r.status === "running" || r.status === "queued")) return false;
+  const newest = [...runs].sort((a, b) => (Date.parse(b.queued_at) || 0) - (Date.parse(a.queued_at) || 0))[0];
+  return newest?.role === "author" && newest.status === "succeeded" && newest.tests?.outcome === "failed";
 }
 
 /* ---------- decision ---------- */

@@ -9,6 +9,7 @@ import type { AttentionItem, InboxView } from "../api/types.js";
 import { Inbox, plainItem } from "./Inbox.js";
 import { readNotifyChoice } from "../lib/attention.js";
 import { lastSeenKey } from "../lib/storage.js";
+import { canClose, canRunAgain, groupItems, opensInPanel } from "../lib/inboxGroups.js";
 
 function attentionItem(over: Partial<AttentionItem> & { package_id: string }): AttentionItem {
   return {
@@ -49,7 +50,7 @@ describe("Inbox", () => {
     mockInboxApi(() => items);
     await renderPage(<Inbox />);
     const user = userEvent.setup();
-    const list = await screen.findByRole("list", { name: "7 waiting on you" });
+    const list = await screen.findByRole("list", { name: "Ready to accept: 7 waiting on you" });
     expect(within(list).getAllByText(/^Item \d$/).map((e) => e.textContent)).toEqual(["Item 0", "Item 1", "Item 2", "Item 3", "Item 4"]);
     const more = screen.getByText("Show 2 more");
     expect((more.closest("details") as HTMLDetailsElement).open).toBe(false);
@@ -74,7 +75,7 @@ describe("Inbox", () => {
     expect(container.querySelector(".inbox-has-drawer")).toBeNull();
 
     // Inspect and sign opens the drawer for that item; its signing record is one click away under Details.
-    await user.click(screen.getAllByRole("button", { name: "Open" })[0]!);
+    await user.click(screen.getAllByRole("button", { name: /^Open / })[0]!);
     expect(await screen.findByRole("complementary", { name: "Review WP-0001" })).toBeTruthy();
     expect(container.querySelector(".inbox-has-drawer")).toBeTruthy();
     expect(await screen.findByRole("button", { name: /Signing record/ })).toBeTruthy();
@@ -86,10 +87,10 @@ describe("Inbox", () => {
     });
     expect(container.querySelector(".inbox-has-drawer")).toBeNull();
     // Focus returns to the button that opened the drawer, not the page body.
-    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole("button", { name: "Open" })[0]));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getAllByRole("button", { name: /^Open / })[0]));
 
     // Clicking Inspect and sign reopens the drawer for that item
-    const inspectButtons = screen.getAllByRole("button", { name: "Open" });
+    const inspectButtons = screen.getAllByRole("button", { name: /^Open / });
     await user.click(inspectButtons[1]!);
     expect(await screen.findByRole("complementary", { name: "Review WP-0002" })).toBeTruthy();
     expect(container.querySelector(".inbox-has-drawer")).toBeTruthy();
@@ -102,9 +103,9 @@ describe("Inbox", () => {
     expect(container.querySelector(".inbox-has-drawer")).toBeNull();
   });
 
-  it("closes the drawer when a selected package disappears on refresh and stays closed if dismissed", async () => {
+  it("closes the drawer when the last package of its kind disappears on refresh and stays closed if dismissed", async () => {
     let items = [
-      attentionItem({ package_id: "WP-0001", title: "First item" }),
+      attentionItem({ package_id: "WP-0001", title: "First item", kind: "dispute" }),
       attentionItem({ package_id: "WP-0002", title: "Second item" }),
     ];
     mockInboxApi(() => items);
@@ -114,11 +115,11 @@ describe("Inbox", () => {
 
     await screen.findByText("Second item");
     // Explicitly select WP-0002
-    await user.click(screen.getAllByRole("button", { name: "Open" })[1]!);
+    await user.click(screen.getAllByRole("button", { name: /^Open / })[1]!);
     expect(await screen.findByRole("complementary", { name: "Review WP-0002" })).toBeTruthy();
 
     // WP-0002 is completed and no longer in inbox on refresh
-    items = [attentionItem({ package_id: "WP-0001", title: "First item" })];
+    items = [attentionItem({ package_id: "WP-0001", title: "First item", kind: "dispute" })];
     await qc.invalidateQueries({ queryKey: ["inbox"] });
 
     await waitFor(() => {
@@ -128,7 +129,7 @@ describe("Inbox", () => {
     expect(container.querySelector(".inbox-has-drawer")).toBeNull();
 
     // If explicitly dismissed, refreshing inbox with new items keeps the drawer closed
-    await user.click(screen.getByRole("button", { name: "Open" }));
+    await user.click(screen.getByRole("button", { name: /^Open / }));
     expect(await screen.findByRole("complementary", { name: "Review WP-0001" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Close review drawer" }));
     await waitFor(() => expect(screen.queryByRole("complementary", { name: /Review / })).toBeNull());
@@ -141,6 +142,139 @@ describe("Inbox", () => {
     await screen.findByText("Third item");
     expect(screen.queryByRole("complementary", { name: /Review / })).toBeNull();
     expect(container.querySelector(".inbox-has-drawer")).toBeNull();
+  });
+});
+
+/** Cards that stopped, as the server lists them, and what the page sends about each. */
+function mockStopped(ids: string[], over: { signature?: string; running?: string; revision?: Record<string, number> } = {}) {
+  let left = ids;
+  const sent: { closed: string[]; ran: string[]; reasons: string[] } = { closed: [], ran: [], reasons: [] };
+  mockInboxApi(() =>
+    left.map((id) =>
+      attentionItem({
+        package_id: id,
+        title: `Card ${id}`,
+        kind: "unfinished",
+        detail: `Run failed: usage limit reached for account 12${id.length}. The same reason stopped 2 other cards, so one fix clears them all.`,
+        risk: { rank: 30, label: "Did not finish" },
+        href: { to: "/packages/$id", id, hash: "decide" },
+      }),
+    ),
+  );
+  server.use(
+    http.get("*/packages/:id", ({ params }) => {
+      const id = String(params["id"]);
+      const runs = [{ id: `R-${id}`, package_id: id, package_revision: 0, role: "author", round: 1, queued_at: "2026-12-20T00:00:00Z", status: id === over.running ? "running" : "failed" }];
+      return HttpResponse.json(view({ runs } as never, { id, title: `Card ${id}`, status: "in-work", revision: over.revision?.[id] ?? 0 }));
+    }),
+    http.get("*/packages/:id/actions", () => HttpResponse.json([{ command: "reject", label: "Reject", allowed: true, signature: over.signature ?? "none" }])),
+    http.post("*/packages/:id/decisions", async ({ params, request }) => {
+      const id = String(params["id"]);
+      const body = (await request.json()) as { kind: string; reason: string };
+      sent.closed.push(`${body.kind}:${id}`);
+      sent.reasons.push(body.reason);
+      left = left.filter((x) => x !== id);
+      return HttpResponse.json({ id: "D-1", kind: body.kind });
+    }),
+    http.post("*/packages/:id/runs/:run/requeue", ({ params }) => {
+      const id = String(params["id"]);
+      sent.ran.push(String(params["run"]));
+      left = left.filter((x) => x !== id);
+      return HttpResponse.json({ id: "R-new", status: "queued" });
+    }),
+  );
+  return sent;
+}
+
+describe("Inbox groups", () => {
+  it("closes every ticked card like it in two presses, and keeps the one unticked", async () => {
+    const sent = mockStopped(["WP-1", "WP-2", "WP-3"]);
+    await renderPage(<Inbox />);
+    const user = userEvent.setup();
+    expect(await screen.findByRole("heading", { name: "Did not finish (3)" })).toBeTruthy();
+    // The shared reason is said once, for the group.
+    expect(screen.getAllByText(/hit its usage limit/)).toHaveLength(1);
+    await user.click(screen.getByRole("checkbox", { name: "Include Card WP-2" }));
+    await user.click(screen.getByRole("button", { name: "Close 2 cards" }));
+    expect(sent.closed).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Yes, close 2 cards" }));
+    expect(await screen.findByText("2 cards closed.")).toBeTruthy();
+    expect(sent.closed).toEqual(["reject:WP-1", "reject:WP-3"]);
+    expect(sent.reasons[0]).toBe("Closed from the Inbox with 1 more like it.");
+    await waitFor(() => expect(screen.queryByText("Card WP-1")).toBeNull());
+    expect(screen.getByText("Card WP-2")).toBeTruthy();
+  });
+
+  it("runs every stopped card like it again", async () => {
+    const sent = mockStopped(["WP-1", "WP-2"]);
+    await renderPage(<Inbox />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Run 2 again" }));
+    await user.click(screen.getByRole("button", { name: "Yes, run 2 again" }));
+    expect(await screen.findByText("2 cards queued again.")).toBeTruthy();
+    expect(sent.ran).toEqual(["R-WP-1", "R-WP-2"]);
+    expect(sent.closed).toEqual([]);
+  });
+
+  it("leaves a card that moved on, or that an agent is working on, and says why", async () => {
+    const sent = mockStopped(["WP-1", "WP-2", "WP-3"], { running: "WP-1", revision: { "WP-2": 1 } });
+    await renderPage(<Inbox />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Close 3 cards" }));
+    await user.click(screen.getByRole("button", { name: "Yes, close 3 cards" }));
+    expect(await screen.findByText("1 card closed.")).toBeTruthy();
+    expect(screen.getByText("An agent is working on it now.")).toBeTruthy();
+    expect(screen.getByText("It changed since this list was drawn.")).toBeTruthy();
+    expect(sent.closed).toEqual(["reject:WP-3"]);
+  });
+
+  it("closes nothing that needs a passkey, and says to open it", async () => {
+    const sent = mockStopped(["WP-1", "WP-2"], { signature: "direct" });
+    await renderPage(<Inbox />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Close 2 cards" }));
+    await user.click(screen.getByRole("button", { name: "Yes, close 2 cards" }));
+    expect(await screen.findByText("2 cards were left as they were:")).toBeTruthy();
+    expect(screen.getAllByText(/needs your signature/)).toHaveLength(2);
+    expect(sent.closed).toEqual([]);
+  });
+
+  it("opens the next one like it when the open card is settled, and ignores a stray second click", async () => {
+    let items = ["WP-1", "WP-2", "WP-3"].map((id) => attentionItem({ package_id: id, title: `Card ${id}` }));
+    mockInboxApi(() => items);
+    const { qc } = await renderPage(<Inbox />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Review one by one" }));
+    expect(await screen.findByRole("complementary", { name: "Review WP-1" })).toBeTruthy();
+    items = items.slice(1);
+    await qc.invalidateQueries({ queryKey: ["inbox"] });
+    expect(await screen.findByRole("complementary", { name: "Review WP-2" })).toBeTruthy();
+    expect(screen.getByText("Next: Card WP-2. 2 left like it.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Close review drawer" }));
+    expect(screen.getByRole("complementary", { name: "Review WP-2" })).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 1050));
+    await user.click(screen.getByRole("button", { name: "Close review drawer" }));
+    await waitFor(() => expect(screen.queryByRole("complementary", { name: /Review / })).toBeNull());
+  });
+
+  it("never offers a shared action for a SCRAM or a run that may still be going", () => {
+    const scram: AttentionItem = { kind: "scram", scram_id: "scr_1", title: "SCRAM", detail: "x", since: "2026-12-20T00:00:00Z", risk: { rank: 0, label: "Security hold" }, href: { to: "/policies" } };
+    const lost = attentionItem({ package_id: "WP-1", kind: "lost", detail: "lost", risk: { rank: 20, label: "Outcome unknown" } });
+    for (const i of [scram, lost]) {
+      expect(canClose(i)).toBe(false);
+      expect(canRunAgain(i)).toBe(false);
+      expect(opensInPanel(i)).toBe(false);
+    }
+  });
+
+  it("groups by reason, keeps the server's order and drops nothing", () => {
+    const items = [
+      attentionItem({ package_id: "A", kind: "unfinished", detail: "Run failed: usage limit reached" }),
+      attentionItem({ package_id: "B", kind: "accept" }),
+      attentionItem({ package_id: "C", kind: "unfinished", detail: "Run failed: codex is not signed in" }),
+      attentionItem({ package_id: "D", kind: "unfinished", detail: "Run failed: usage limit reached" }),
+    ];
+    expect(groupItems(items).map((g) => g.items.map((i) => i.package_id))).toEqual([["A", "D"], ["B"], ["C"]]);
   });
 });
 

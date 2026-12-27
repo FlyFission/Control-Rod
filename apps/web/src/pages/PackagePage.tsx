@@ -383,9 +383,8 @@ export function Decisions({ view }: { view: PackageView }) {
         <ul className="decisions">
           {view.decisions.map((d) => (
             <li key={d.id}>
-              <strong>{DECISION_LABEL[d.kind]}</strong> rev {d.package_revision} by {d.actor.id}{" "}
-              <span className="muted small">{time(d.decided_at)}</span>
-              <span className="mono small muted"> {shortDigest(d.subject_digest)}</span>
+              <strong>{DECISION_LABEL[d.kind]}</strong>, version {d.package_revision + 1}, by {d.actor.id.startsWith("policy:") ? "your signing settings" : d.actor.id}{" "}
+              <span className="muted small" title={`Signed over ${shortDigest(d.subject_digest)}`}>{time(d.decided_at)}</span>
               {d.reason !== undefined && <p className="small">{d.reason}</p>}
             </li>
           ))}

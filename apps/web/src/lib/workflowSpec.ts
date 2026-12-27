@@ -1368,7 +1368,8 @@ const RUN_NAMES = { intake: "Intake", author: "Author", "pre-check": "Check" } a
 /**
  * The skills whose chosen agent will not be used, because an earlier skill in the same run chose
  * another one. Runs group stages as the dispatcher does: custom stages join intake or author by where
- * they sit, and blind-checker stages join the check.
+ * they sit, and blind-checker stages join the check. Planning stages with different agents run one after
+ * another, each handing its notes on, so there only the skills inside one stage can clash.
  */
 export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): WorkflowValidationIssue[] {
   const runOf = (st: WorkflowStageSpec): keyof typeof RUN_NAMES | null => {
@@ -1382,6 +1383,7 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
     let chosen: string | null = null;
     for (const st of spec.stages) {
       if (runOf(st) !== run) continue;
+      if (run === "intake") chosen = null;
       stageAgentChoices(st).forEach((agent, i) => {
         if (!agent) return;
         const blk = st.skills[i];
@@ -1393,7 +1395,7 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
             severity: "warning",
             stageId: st.id,
             ...(blk ? { blockId: blk.id } : {}),
-            message: `"${blk ? blk.label ?? blk.skill : st.label}" asks for ${displayNameForAgent(agent)}, but the ${RUN_NAMES[run]} run is one agent and an earlier choice was ${displayNameForAgent(chosen)}. Give both the same agent, or this runs on ${displayNameForAgent(chosen)}.`,
+            message: `"${blk ? blk.label ?? blk.skill : st.label}" asks for ${displayNameForAgent(agent)}, but the ${run === "intake" ? st.label : RUN_NAMES[run]} run is one agent and an earlier choice was ${displayNameForAgent(chosen)}. Give both the same agent, or this runs on ${displayNameForAgent(chosen)}.`,
           });
         }
       });

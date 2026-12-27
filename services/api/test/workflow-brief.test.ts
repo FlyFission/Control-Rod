@@ -470,6 +470,70 @@ describe("a workflow picked for one card", () => {
     }
   });
 
+  it("runs Brainstorm and Plan on the agents they were given, one after the other, and only the last drafts the card", async () => {
+    const probe = await releasedPackage("RELAY0");
+    const org = await orgOf("package", probe);
+    await finish(await claimFor(probe));
+    const spec = { ...buildPresetSpec("superpowers", "light", buildCatalog(root)), name: "Two planners" };
+    spec.stages.find((s) => s.id === "brainstorm")!.agent = "codex";
+    spec.stages.find((s) => s.id === "plan")!.agent = "fake";
+    await h.admin.query(
+      `insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)
+       on conflict (org_id, scope_kind, scope_id) do update set body = excluded.body`,
+      [org, spec.schema_version, spec],
+    );
+    const provider = async (id: string) => (await h.db.query<{ p: string }>("select body->'runtime'->>'provider' as p from runs where id = $1", [id])).rows[0]!.p;
+    try {
+      const cap = await asOwner("POST", "/captures", { lane: "internal", text: "Plan this with two agents" });
+      expect(cap.statusCode, cap.body).toBe(201);
+      const id = (cap.json() as { id: string }).id;
+
+      const first = await claimFor(id, ["codex", "fake"]);
+      expect(await provider(first.run.id)).toBe("codex");
+      const early = input(first, "BRIEF.md")!;
+      expect(early).toContain("step 1 of 2");
+      expect(early).not.toContain("## Work package drafts");
+      expect(names(first).some((n) => n.includes("/brainstorming/"))).toBe(true);
+      expect(names(first).some((n) => n.includes("/writing-plans/"))).toBe(false);
+      // A card drafted by an early step is only a note for the next one.
+      const one = await asDaemon(`/runner/runs/${first.run.id}/complete`, {
+        status: "succeeded",
+        outputs: [
+          { name: "notes.md", content_base64: b64("NOTE-FROM-BRAINSTORM") },
+          { name: "package.json", content_base64: b64(JSON.stringify(draft("EARLY1"))) },
+        ],
+      });
+      expect(one.statusCode, one.body).toBeLessThan(300);
+      const mine = ((await asOwner("GET", "/captures")).json() as { id: string; disposition: string; intake?: { status: string } }[]).find((x) => x.id === id)!;
+      expect(mine).toMatchObject({ disposition: "pending", intake: { status: "queued" } });
+
+      const second = await claimFor(id, ["codex", "fake"]);
+      expect(await provider(second.run.id)).toBe("fake");
+      expect(second.run.round).toBe(2);
+      expect(input(second, "earlier/1/notes.md")).toBe("NOTE-FROM-BRAINSTORM");
+      expect(input(second, "BRIEF.md")).toContain("inputs/earlier/1/notes.md");
+      expect(input(second, "BRIEF.md")).toContain("## Work package drafts");
+      expect(names(second).some((n) => n.includes("/writing-plans/"))).toBe(true);
+      const two = await asDaemon(`/runner/runs/${second.run.id}/complete`, {
+        status: "succeeded",
+        outputs: [{ name: "packages/a.json", content_base64: b64(JSON.stringify(draft("RELAY1"))) }],
+      });
+      expect(two.statusCode, two.body).toBeLessThan(300);
+      const cards = (await h.db.query<{ id: string }>("select id from packages where capture_id = $1", [id])).rows.map((r) => r.id);
+      expect(cards).toEqual([expect.stringMatching(/-RELAY1$/)]);
+
+      // A step that hands nothing on fails where the person can see it, and starts nothing after it.
+      const empty = (await asOwner("POST", "/captures", { lane: "internal", text: "Nothing to hand on" })).json() as { id: string };
+      const silent = await claimFor(empty.id, ["codex", "fake"]);
+      await asDaemon(`/runner/runs/${silent.run.id}/complete`, { status: "succeeded", outputs: [] });
+      const runs = (await h.db.query<{ status: string; body: { error?: string } }>("select status, body from runs where package_id = $1", [empty.id])).rows;
+      expect(runs.map((r) => r.status)).toEqual(["failed"]);
+      expect(runs[0]!.body.error).toContain("Brainstorm wrote nothing to hand on");
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  });
+
   it("ships an add-on pack's skill files, checked against its manifest, when a saved workflow places one", async () => {
     const id = await releasedPackage("ADDON1");
     const org = await orgOf("package", id);

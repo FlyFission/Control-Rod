@@ -876,6 +876,11 @@ export function stageAgentChoices(stage: Pick<WorkflowStageSpec, "agent" | "skil
   return stage.skills.map((b) => clean(b.agent) ?? own);
 }
 
+/** The one agent a stage's run uses: the first it asks for, or null for the seat the project picked. */
+export function stageRunAgent(stage: Pick<WorkflowStageSpec, "agent" | "skills">): string | null {
+  return stageAgentChoices(stage).find((a) => a !== null) ?? null;
+}
+
 function parseStage(raw: unknown, idx: number): WorkflowStageSpec {
   const path = `stages[${idx}]`;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(`Invalid workflow spec: ${path} must be an object`);
@@ -1128,7 +1133,9 @@ export function diffLaneFromUpstream(lane: WorkflowLaneSpec): LaneDiff {
 
 /**
  * The skills whose chosen agent will not be used, because an earlier skill in the same run (intake,
- * author or pre-check, grouped as the dispatcher groups stages) chose another one. Mirrors
+ * author or pre-check, grouped as the dispatcher groups stages) chose another one. Planning stages with
+ * different agents run one after another (work.ts specIntakeSteps), so there only the skills inside one
+ * stage can clash. Mirrors
  * apps/web/src/lib/workflowSpec.ts runAgentConflicts.
  */
 export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): WorkflowRuleViolation[] {
@@ -1144,6 +1151,7 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
     let chosen: string | null = null;
     for (const st of spec.stages) {
       if (runOf(st) !== run) continue;
+      if (run === "intake") chosen = null;
       const choices = stageAgentChoices(st);
       choices.forEach((agent, i) => {
         if (!agent) return;
@@ -1155,7 +1163,7 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
             severity: "warning",
             stageId: st.id,
             ...(block ? { blockId: block.id } : {}),
-            message: `${block ? `Skill "${block.skill}"` : `Stage "${st.label}"`} asks for "${agent}", but the ${names[run]} run is one agent and an earlier choice was "${chosen}"; it runs on "${chosen}".`,
+            message: `${block ? `Skill "${block.skill}"` : `Stage "${st.label}"`} asks for "${agent}", but the ${run === "intake" ? st.label : names[run]} run is one agent and an earlier choice was "${chosen}"; it runs on "${chosen}".`,
           });
         }
       });
@@ -1172,7 +1180,7 @@ export function runAgentConflicts(spec: Pick<WorkflowSpecV1, "stages">): Workflo
  * - WARNING: Nuclear lane is forked or modified from its native upstream skills.
  * - ERROR: two different skills do the same job in one workflow (packs/workflows/skill-jobs.json).
  * - WARNING: a skill expects something a run does not give it (sub-agents, a person mid-run, pushing).
- * - WARNING: skills in one run ask for different agents (a run is one agent).
+ * - WARNING: skills in one run ask for different agents (a run is one agent; each planning stage can have its own).
  */
 export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeats): WorkflowValidationResult {
   const errors: WorkflowRuleViolation[] = [];
@@ -1236,7 +1244,7 @@ export function validateWorkflowSpec(spec: WorkflowSpecV1, council?: CouncilSeat
   }
 
   // 2b. One agent per run: the dispatcher takes the first skill's agent for the whole run (work.ts
-  // specStageAgent), so a later skill in the same run that names another agent is not honoured.
+  // specStageAgent, or specIntakeSteps for planning), so a later skill in the same run that names another agent is not honoured.
   warnings.push(...runAgentConflicts(spec));
 
   // 3. Nuclear pack guarantees

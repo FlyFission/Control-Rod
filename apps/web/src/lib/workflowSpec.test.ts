@@ -347,11 +347,12 @@ describe("skill conflicts", () => {
     author[1]!.agent = "claude";
     intake[0]!.agent = "grok";
     intake[intake.length - 1]!.agent = "codex";
+    // Planning stages each run on their own agent, so only the author run clashes.
     const issues = runAgentConflicts(spec);
-    expect(issues.map((i) => i.blockId)).toEqual([intake[intake.length - 1]!.id, author[1]!.id]);
-    expect(issues[1]!.message).toMatch(/asks for Claude Code, but the Author run is one agent and an earlier choice was Codex/);
+    expect(issues.map((i) => i.blockId)).toEqual([author[1]!.id]);
+    expect(issues[0]!.message).toMatch(/asks for Claude Code, but the Author run is one agent and an earlier choice was Codex/);
     const result = validateWorkflowSpec(spec, council);
-    expect(result.warnings.filter((w) => w.code === "RUN_AGENT_CONFLICT")).toHaveLength(2);
+    expect(result.warnings.filter((w) => w.code === "RUN_AGENT_CONFLICT")).toHaveLength(1);
     expect(result.blockViolations[author[1]!.id]?.some((i) => i.code === "RUN_AGENT_CONFLICT")).toBe(true);
   });
 });
@@ -389,6 +390,19 @@ describe("agents given to a whole stage", () => {
     const polish = spec.stages[spec.stages.length - 1]!;
     spec = assignAgentToStage(spec, polish.id, "claude");
     expect(runAgentConflicts(spec).some((i) => i.stageId === polish.id)).toBe(true);
+  });
+
+  it("lets Brainstorm and Plan run on different agents", () => {
+    let spec = buildPresetSpec("playbook", "light");
+    spec = assignAgentToStage(spec, "brainstorm", "agy");
+    spec = assignAgentToStage(spec, "plan", "claude");
+    expect(runAgentConflicts(spec)).toEqual([]);
+    // Two skills of one planning stage still share its one run.
+    let packed = buildPresetSpec("pocock-superpowers", "light");
+    const stage = packed.stages.find((s) => s.role === "intake" && s.skills.length >= 2)!;
+    packed = assignAgentToSkill(packed, stage.skills[0]!.id, "agy");
+    packed = assignAgentToSkill(packed, stage.skills[1]!.id, "claude");
+    expect(runAgentConflicts(packed).map((i) => i.message)).toEqual([expect.stringContaining(`but the ${stage.label} run is one agent`)]);
   });
 
   it("says in one line why review and ship take no agent", () => {

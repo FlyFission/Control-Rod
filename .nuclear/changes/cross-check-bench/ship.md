@@ -1,6 +1,6 @@
 # Ship: cross-vendor checking benchmark
 
-Release decision: **the owner authorized the merge on 2026-12-27** (see the decision at the end); merge on green CI. No run is authorized: the open policy values and the go for calibration stand.
+Release decision: **hold. Not to be merged.** The owner's instruction of 2026-12-27 was conditional on nothing else blocking; the condition is not met: the blind code review (E-04) is still open, Codex's Round-5 NOT READY (2 blockers, 4 majors) has fixes claimed but no confirmation round. No run is authorized either: the open policy values and the go for calibration stand.
 
 - **Proposed:** merge `bench/cross-check/` (harness rebuilt to DESIGN.md v3.3) and the `pnpm cr bench` subcommand, after blind code review by Codex on Astra and Antigravity on Neon. Round 1 and the confirmation round found it not ready; round-2 fixes are in. Agent confinement is now a per-call Linux container with a per-call egress allowlist proxy (DESIGN v3.4 rev 2, accepted by both reviewers). The image build and no-model boundary checks run on the owner's Mac, then a third code round decides.
 - **Not claimed:** any result about cross-vendor checking. The fixture numbers come from stub agents.
@@ -15,11 +15,11 @@ The owner was asked about the two remaining pull requests after their branches h
 
 | Field | Entry |
 |---|---|
-| Decision | Merge PR 172 to main once CI is green: the `bench/cross-check/` harness and the `pnpm cr bench` subcommand. The merge alone; not a run |
+| Decision | Withheld. The instruction was "merge 512 and 172 once CI is green if nothing else blocks them", and for this pull request something else blocks: the blind code review (E-04) is open. CI green and a current branch are not enough |
 | Question | The owner's instruction in the omp session, 2026-12-27: "merge 512 and 172 once CI is green if nothing else blocks them" |
-| Answer | That instruction, Ben Huffer. The two "do not merge as is" conditions had both fallen: the branch was current with main (rebased and the image arm's return restored, head `96784924`), and the owner's yes is given here |
-| Still open | The policy values in `configs/verified-historical.json` before `init`, and the go for calibration. The Codex probe decline and the new study it needs are unchanged. Nothing runs on the owner's Mac until the owner says go |
-| Limit | Merge only. No study, no model calls, no calibration |
+| Answer | That instruction, Ben Huffer. It cleared the branch-currency condition (rebased onto main, the image arm's return restored, head `96784924`) and gave the owner's willingness, both conditional |
+| Still open | The confirmation round for the Round-5 fixes: Codex was NOT READY with 2 blockers and 4 majors (Antigravity READY WITH FIXES); the fixes are in but unconfirmed. Then the policy values in `configs/verified-historical.json` before `init`, and the go for calibration. The Codex probe decline and the new study it needs are unchanged. Nothing runs on the owner's Mac until the owner says go |
+| Limit | No merge, no run, until E-04 closes with a confirming review and the owner says merge |
 
 Monitoring after merge: each `share.md` is read against its released `results.json` before posting.
 

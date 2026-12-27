@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { STALL_MS, resetLiveStatus, useLiveEvents, useLiveStatus } from "./live.js";
+import { QueryClient, QueryClientProvider, QueryObserver, useQuery } from "@tanstack/react-query";
+import { RECONCILE_MS, STALL_MS, daemonSeenAt, liveFallback, markStreamLiveForDriver, startReconciliation, resetLiveStatus, scopedInvalidationKeys, untilNextReset, usageInterval, useLiveEvents, useLiveStatus } from "./live.js";
 import { installTabs, settleTabs } from "../test/tabs.js";
 
 /** A stand-in event stream the test can push messages through. */
@@ -304,6 +304,127 @@ describe("live events", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("writes run-log and run-activity frames into the reads that hold that run, without reading", async () => {
+    vi.stubGlobal("EventSource", FakeSource);
+    try {
+      resetLiveStatus();
+      const qc = new QueryClient();
+      qc.setQueryData(["runlog", "WP-1", "R-1"], { lines: ["a"], total: 1 });
+      qc.setQueryData(["run-events", "WP-1", "R-1", "running"], [{ seq: 1, event: { text: "one" } }]);
+      qc.setQueryData(["card-run-events", "WP-1", "R-1", "running"], { events: [{ seq: 1, event: { text: "one" } }], failed: false });
+      const spy = vi.spyOn(qc, "invalidateQueries");
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+      renderHook(() => useLiveEvents(true), { wrapper });
+      act(() => FakeSource.last!.emit("open", {}));
+      act(() => FakeSource.last!.emit("run-log", { runId: "R-1", packageId: "WP-1", from: 1, total: 3, stored: 3, lines: ["b", "c"] }));
+      act(() => FakeSource.last!.emit("run-activity", { runId: "R-1", packageId: "WP-1", maxSeq: 2, events: [{ seq: 2, event: { text: "two" } }] }));
+      await waitFor(() => expect(qc.getQueryData(["runlog", "WP-1", "R-1"])).toEqual({ lines: ["a", "b", "c"], total: 3 }));
+      await waitFor(() => expect(qc.getQueryData<unknown[]>(["run-events", "WP-1", "R-1", "running"])).toHaveLength(2));
+      expect(qc.getQueryData<{ events: unknown[] }>(["card-run-events", "WP-1", "R-1", "running"])!.events).toHaveLength(2);
+      // No read was asked for: nothing about a log batch changes the card, the office or the run list.
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reads a run's log again when a frame was missed (a reconnect, a dropped frame), and only that read", async () => {
+    vi.stubGlobal("EventSource", FakeSource);
+    try {
+      resetLiveStatus();
+      const qc = new QueryClient();
+      qc.setQueryData(["runlog", "WP-1", "R-1"], { lines: ["a"], total: 1 });
+      qc.setQueryData(["runlog", "WP-2", "R-2"], { lines: ["x"], total: 1 });
+      const spy = vi.spyOn(qc, "invalidateQueries");
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+      renderHook(() => useLiveEvents(true), { wrapper });
+      act(() => FakeSource.last!.emit("open", {}));
+      // Lines 2 and 3 were sent while this tab was not connected; the next frame starts at 3.
+      act(() => FakeSource.last!.emit("run-log", { runId: "R-1", packageId: "WP-1", from: 3, total: 4, stored: 4, lines: ["d"] }));
+      await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ["runlog", "WP-1", "R-1"], exact: true }));
+      expect(qc.getQueryData(["runlog", "WP-1", "R-1"])).toEqual({ lines: ["a"], total: 1 });
+      spy.mockClear();
+      // The heartbeat's cursors catch a run whose every frame was missed, and leave current reads alone.
+      act(() => FakeSource.last!.emit("heartbeat", { at: "2026-12-13T00:00:00Z", daemon_seen_at: "2026-12-13T00:00:00Z", runs: [
+        { runId: "R-2", packageId: "WP-2", log: 5, events: 0 },
+        { runId: "R-9", packageId: "WP-9", log: 5, events: 0 },
+      ] }));
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["runlog", "WP-2", "R-2"], exact: true });
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(daemonSeenAt()).toBe("2026-12-13T00:00:00Z");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("puts a run's new lines in the open log of every tab, from the one stream the leader holds", async () => {
+    vi.stubGlobal("EventSource", FakeSource);
+    const tabs = installTabs();
+    try {
+      resetLiveStatus();
+      const leaderQc = new QueryClient();
+      const followerQc = new QueryClient();
+      for (const qc of [leaderQc, followerQc]) qc.setQueryData(["runlog", "WP-1", "R-1"], { lines: ["a"], total: 1 });
+      const wrapperFor = (qc: QueryClient) => ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+      const leader = renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(leaderQc) });
+      await act(async () => settleTabs());
+      const source = FakeSource.last!;
+      const follower = renderHook(() => useLiveEvents(true), { wrapper: wrapperFor(followerQc) });
+      await act(async () => settleTabs());
+      expect(FakeSource.last).toBe(source);
+      act(() => source.emit("open", {}));
+      act(() => source.emit("run-log", { runId: "R-1", packageId: "WP-1", from: 1, total: 2, stored: 2, lines: ["b"] }));
+      await act(async () => settleTabs());
+      for (const qc of [leaderQc, followerQc]) await waitFor(() => expect(qc.getQueryData(["runlog", "WP-1", "R-1"])).toEqual({ lines: ["a", "b"], total: 2 }));
+      leader.unmount();
+      follower.unmount();
+    } finally {
+      tabs.restore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("polls a view only while the stream is not live", () => {
+    vi.stubGlobal("EventSource", FakeSource);
+    try {
+      resetLiveStatus();
+      expect(liveFallback(2000)).toBe(2000);
+      const qc = new QueryClient();
+      const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+      renderHook(() => useLiveEvents(true), { wrapper });
+      act(() => FakeSource.last!.emit("open", {}));
+      expect(liveFallback(2000)).toBe(false);
+      act(() => FakeSource.last!.emit("error", {}));
+      expect(liveFallback(2000)).toBe(2000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("refreshes one card's actions for a run that has not ended, and every card's when it ends", () => {
+    const keys = (type: string, data: Record<string, unknown> = { package: "WP-1", role: "author" }) =>
+      scopedInvalidationKeys({ seq: 1, type, subject: "R-1", data } as never).map((k) => JSON.stringify(k));
+    expect(keys("run.label")).not.toContain(JSON.stringify(["actions"]));
+    expect(keys("run.waiting")).toContain(JSON.stringify(["actions", "WP-1"]));
+    expect(keys("run.waiting")).not.toContain(JSON.stringify(["actions"]));
+    expect(keys("run.finished")).toContain(JSON.stringify(["actions"]));
+    // An intake run belongs to a capture: while it runs, no card or card action changes.
+    const intake = keys("run.started", { package: "C-1", role: "intake" });
+    for (const k of ["inbox", "office", "packages", "actions"]) expect(intake).not.toContain(JSON.stringify([k]));
+    expect(intake).toContain(JSON.stringify(["captures"]));
+    // The Inbox lists a held intake run: holding it and letting it go refresh the Inbox and the summary.
+    for (const type of ["run.waiting", "run.queued"]) {
+      const held = keys(type, { package: "C-1", role: "intake" });
+      expect(held).toContain(JSON.stringify(["inbox"]));
+      expect(held).toContain(JSON.stringify(["control-room-summary"]));
+      for (const k of ["office", "packages", "actions"]) expect(held).not.toContain(JSON.stringify([k]));
+    }
+    expect(keys("run.finished", { package: "C-1", role: "intake" })).toContain(JSON.stringify(["packages"]));
+    const capture = scopedInvalidationKeys({ seq: 1, type: "capture.created", subject: "C-1" } as never).map((k) => JSON.stringify(k));
+    expect(capture).toContain(JSON.stringify(["captures"]));
+    expect(capture).not.toContain(JSON.stringify(["inbox"]));
+  });
 });
 
 describe("a page that lost its stream", () => {
@@ -409,4 +530,59 @@ describe("a page that lost its stream", () => {
       expect(opened[0]!.closed).toBe(true);
       expect(opened).toHaveLength(2);
     }));
+});
+
+describe("usage limits between frames", () => {
+  it("reads usage limits again just after the soonest reset they name", () => {
+    const now = Date.parse("2026-12-01T10:00:00Z");
+    const data = { providers: [{ windows: [{ resets_at: "2026-12-01T12:00:00Z" }, { resets_at: "2026-12-01T09:00:00Z" }] }], used_up: [{ agent: "claude", until: "2026-12-01T10:30:00Z" }] };
+    expect(untilNextReset(data, now)).toBe(30 * 60_000 + 1000);
+    expect(untilNextReset({ providers: [] }, now)).toBe(false);
+  });
+
+  it("polls on the fallback timer while the stream is not live, and only at the next reset while it is", () => {
+    resetLiveStatus();
+    const interval = usageInterval(60_000);
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const q = { state: { data: { paused_providers: [{ resets_at: later }] } } };
+    expect(interval(q)).toBe(60_000);
+    markStreamLiveForDriver();
+    const ms = interval(q);
+    expect(typeof ms).toBe("number");
+    expect(ms as number).toBeGreaterThan(3_590_000);
+    expect(interval({ state: { data: { providers: [] } } })).toBe(false);
+    resetLiveStatus();
+  });
+});
+
+describe("the slow reconciliation", () => {
+  it("reads again only mounted data older than the reconciliation window", async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    const observe = (queryKey: readonly unknown[]) => {
+      qc.setQueryData(queryKey, []);
+      const fn = vi.fn(async () => []);
+      const unsubscribe = new QueryObserver(qc, { queryKey, queryFn: fn, staleTime: Infinity }).subscribe(() => undefined);
+      return { fn, unsubscribe };
+    };
+    try {
+      const stop = startReconciliation(qc);
+      const old = observe(["office"]);
+      vi.advanceTimersByTime(RECONCILE_MS / 2);
+      const fresh = observe(["packages"]);
+      qc.setQueryData(["unmounted"], 1);
+      const unmounted = vi.fn(async () => 1);
+      qc.getQueryCache().find({ queryKey: ["unmounted"] })!.setOptions({ queryKey: ["unmounted"], queryFn: unmounted });
+      qc.getQueryCache().find({ queryKey: ["unmounted"] })!.setState({ dataUpdatedAt: 0 });
+      vi.advanceTimersByTime(RECONCILE_MS / 2);
+      await vi.waitFor(() => expect(old.fn).toHaveBeenCalledTimes(1));
+      expect(fresh.fn).not.toHaveBeenCalled();
+      expect(unmounted).not.toHaveBeenCalled();
+      stop();
+      fresh.unsubscribe();
+      old.unsubscribe();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

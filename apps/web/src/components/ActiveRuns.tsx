@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../api/client.js";
-import { useLiveStatus } from "../lib/live.js";
+import { useLiveStatus, liveFallback } from "../lib/live.js";
 import { usePopover } from "../lib/popover.js";
 import { recentRuns } from "../lib/runPreferences.js";
 import { CardLink } from "./CardPanel.js";
@@ -41,7 +41,7 @@ export function ActiveRunList({ enabled = true, onSelect, showRecent = false }: 
     queryKey: ["active-runs"],
     queryFn: api.activeRuns,
     enabled,
-    refetchInterval: enabled ? 5000 : false,
+    refetchInterval: () => (enabled ? liveFallback(5000) : false),
   });
   const lastKnown = live.status === "unknown" || runs.isError ||
     (live.droppedAt !== undefined && runs.dataUpdatedAt <= live.droppedAt);

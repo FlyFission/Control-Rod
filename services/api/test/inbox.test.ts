@@ -430,3 +430,19 @@ describe("requirements confirmation", () => {
     // It starts its own database with preparation enabled.
   }, 120_000);
 });
+
+describe("one Inbox answer for reads that arrive together", () => {
+  it("gives the Inbox and the control-room summary the same count, for each person separately", async () => {
+    await draft("WP-IN-SHARED-1");
+    const theirs = await aliceCookie();
+    const [a, b, summary, other] = await Promise.all([get("/inbox"), get("/inbox"), get("/control-room/summary"), get("/inbox", theirs)]);
+    expect(a.items.length).toBeGreaterThan(0);
+    expect(b).toEqual(a);
+    expect(summary.waiting_on_you).toBe(a.items.length);
+    // Another person's Inbox is worked out for them, never shared with the first.
+    expect(other.items.length).toBeLessThan(a.items.length);
+    // A change after the answer is given is read afresh.
+    await draft("WP-IN-SHARED-2");
+    expect((await get("/inbox")).items.length).toBe(a.items.length + 1);
+  });
+});

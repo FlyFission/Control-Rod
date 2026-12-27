@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ApiError, type CardTerminalAction, type CardTerminalView, api, explain } from "../api/client.js";
 import { markOf } from "../lib/agentMarks.js";
-import { isVisible } from "../lib/live.js";
+import { isVisible, liveFallback, usageInterval } from "../lib/live.js";
 import { AgentMark } from "./AgentMark.js";
 import { RunPane, Switch, readDetail, writeDetail, type RunDetail } from "./CardTerminalRun.js";
 import { isLive, pickRun } from "./run-tail.js";
@@ -126,7 +126,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
     queryKey: ["package", packageId],
     queryFn: () => api.packageView(packageId),
     enabled: repo === undefined,
-    refetchInterval: (q) => (q.state.data?.runs.some(isLive) && isVisible() ? 5000 : false),
+    refetchInterval: (q) => (q.state.data?.runs.some(isLive) && isVisible() ? liveFallback(5000) : false),
   });
   const run = pkg.data ? pickRun(pkg.data.runs) : undefined;
   const settled = pkg.isSuccess || pkg.isError;
@@ -168,7 +168,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
     enabled: live,
     refetchInterval: 5000,
   });
-  const usage = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.usageLimits(), enabled: live, refetchInterval: 60_000 });
+  const usage = useQuery({ queryKey: ["usage-limits"], queryFn: () => api.usageLimits(), enabled: live, refetchInterval: usageInterval(60_000) });
 
   // The status bar drops its lower-priority pieces as it narrows (see barPieces).
   useEffect(() => {

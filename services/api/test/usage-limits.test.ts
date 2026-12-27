@@ -1,5 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Harness, VirtualAuthenticator, daemonHeaders, signIn, startHarness } from "./harness.js";
+import { bus } from "../src/events.js";
+import { RUNTIMES_EVENT } from "../src/live-frames.js";
+import { recordUsageLimits } from "../src/usage-limits.js";
 
 /** Control room usage limits: only contract fields are kept, and never a token. */
 let h: Harness;
@@ -375,6 +378,32 @@ describe("usage limits", () => {
     await claim({ runtimes: [], usage_limits: { read_at: new Date().toISOString(), providers: [] } });
     const rowsAfter = (await h.admin.query<{ n: number }>("select count(*)::int as n from provider_pauses where provider_id = 'codex'")).rows[0]!.n;
     expect(rowsAfter).toBe(0);
+  });
+
+  it("tells open views when a provider is paused, unpaused, or resumes at its reset", async () => {
+    const sent: unknown[] = [];
+    const on = (p: unknown) => sent.push(p);
+    bus.on(RUNTIMES_EVENT, on);
+    try {
+      const pause = (resets_at: string) => h.app.inject({
+        method: "POST", url: "/usage/limits/providers/claude/pause",
+        headers: { cookie, origin: "http://localhost:7300" }, payload: { auto_resume_at_reset: true, resets_at },
+      });
+      expect((await pause(new Date(Date.now() + 3_600_000).toISOString())).statusCode).toBe(200);
+      expect(sent).toHaveLength(1);
+      const un = await h.app.inject({ method: "DELETE", url: "/usage/limits/providers/claude/pause", headers: { cookie, origin: "http://localhost:7300" } });
+      expect(un.statusCode).toBe(200);
+      expect(sent).toHaveLength(2);
+      // A reading with no pause past its reset sends nothing; one that ends a pause sends a frame.
+      await recordUsageLimits(h.db, { read_at: new Date().toISOString(), providers: [] });
+      expect(sent).toHaveLength(2);
+      expect((await pause(new Date(Date.now() - 60_000).toISOString())).statusCode).toBe(200);
+      expect(sent).toHaveLength(3);
+      await recordUsageLimits(h.db, { read_at: new Date().toISOString(), providers: [] });
+      expect(sent).toHaveLength(4);
+    } finally {
+      bus.off(RUNTIMES_EVENT, on);
+    }
   });
 
   it("returns /control-room/summary with scram, counts, lowest_reserve, providers, and local_inference", async () => {

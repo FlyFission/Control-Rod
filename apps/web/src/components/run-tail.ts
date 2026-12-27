@@ -13,7 +13,7 @@ import { isVisible, useLiveStatus } from "../lib/live.js";
 /** Distance from bottom (px) within which live-tail auto-scroll stays pinned. */
 export const BOTTOM_PIN_THRESHOLD_PX = 96;
 
-/** Slow safety-net poll when SSE is live; 2s fallback when degraded or disabled. */
+/** No longer polled while the stream is live (kept for callers that name it); 2 s fallback when degraded or disabled. */
 export const LIVE_SAFETY_POLL_MS = 15_000;
 export const FALLBACK_POLL_MS = 2_000;
 
@@ -38,9 +38,13 @@ export function pickRun(runs: readonly Run[], runId?: string): Run | undefined {
   return newest.find(isLive) ?? newest[0];
 }
 
-/** How often to ask again while a run is live: slowly when the event stream is up, else quickly. */
-export function usePollMs(): number {
-  return useLiveStatus().status === "live" ? LIVE_SAFETY_POLL_MS : FALLBACK_POLL_MS;
+/**
+ * How often to ask again while a run is live: never on its own while the event stream is up (its
+ * frames carry the run's new events, and its heartbeat reports any that a view missed), quickly when
+ * it is not.
+ */
+export function usePollMs(): number | false {
+  return useLiveStatus().status === "live" ? false : FALLBACK_POLL_MS;
 }
 
 /**

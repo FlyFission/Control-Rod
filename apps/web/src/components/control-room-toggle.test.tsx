@@ -18,6 +18,7 @@ function serve(providers: UsageProvider[], over: Record<string, unknown> = {}, p
   const summary = { read_at: at(0), scram: { active: false, drill: false }, waiting_on_you: 0, active_runs: 0, held_cards: 0, providers, ...over };
   server.use(
     http.get("*/control-room/summary", () => HttpResponse.json(summary)),
+    http.get("*/runs/active", () => HttpResponse.json(Array.from({ length: Number(summary.active_runs) }, (_, i) => ({ id: `R-${i}`, package_id: "WP-1", package_revision: 1, role: "author", status: "running" })))),
     http.get("*/usage/limits", () =>
       HttpResponse.json({
         reported: true,
@@ -78,8 +79,8 @@ describe("top-bar Control room chip", () => {
   });
 
   it("keeps SCRAM ahead of the seat count", async () => {
-    serve(readyProviders, { scram: { active: true, drill: false } });
-    await renderPage(<ControlRoomToggle active={false} keysOn={false} onToggle={() => {}} />);
+    serve(readyProviders);
+    await renderPage(<ControlRoomToggle active={false} keysOn={false} onToggle={() => {}} scrams={[{ scram: { drill: false } }]} />);
     await waitFor(() => expect(screen.getByText("SCRAM")).toBeTruthy());
     expect(screen.queryByText("2 out")).toBeNull();
     expect(button().getAttribute("aria-label")).toBeNull();
@@ -94,6 +95,18 @@ describe("top-bar Control room chip", () => {
     const out = (await import("../lib/seats.js")).deriveSeats({ providers: readyProviders, now: Date.now() }).filter((s) => s.state === "out");
     for (const s of out) acknowledgeOutage(s.outageKey!);
     await waitFor(() => expect(pip().className).not.toContain("is-new"));
+  });
+
+  it("reads the Inbox count it is given, not the control-room summary", async () => {
+    let summaryReads = 0;
+    serve([seat("codex", 10)]);
+    server.use(http.get("*/control-room/summary", () => {
+      summaryReads++;
+      return HttpResponse.json({});
+    }));
+    await renderPage(<ControlRoomToggle active={false} keysOn={false} onToggle={() => {}} waiting={2} />);
+    await waitFor(() => expect(button().className).toContain("tone-needs"));
+    expect(summaryReads).toBe(0);
   });
 
   it("still toggles", async () => {

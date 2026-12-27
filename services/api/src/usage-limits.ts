@@ -1,6 +1,8 @@
 import type { Db, Tx } from "./db/index.js";
 import { command } from "./commands/executor.js";
 import { Refusal } from "./refusal.js";
+import { afterCommit } from "./events.js";
+import { notifyRuntimes } from "./live-frames.js";
 
 /**
  * Control room > Usage limits. The daemon reports how much of each agent subscription's limit
@@ -327,9 +329,11 @@ export async function recordUsageLimits(db: Db, raw: unknown): Promise<void> {
     }
 
     await c.query("delete from usage_limit_snapshots where recorded_at < now() - interval '30 days'");
-    await c.query(
+    const resumed = await c.query(
       "delete from provider_pauses where auto_resume_at_reset = true and resets_at is not null and resets_at <= now()",
     );
+    // A pause that ended at its reset: open views read the limits again (the runtimes frame covers usage-limits).
+    if (resumed.rowCount) afterCommit(c, notifyRuntimes);
   });
 }
 
@@ -484,6 +488,8 @@ export async function pauseUsageProvider(
 
   return command(db, "usage.pause-provider", async (c) => {
     await authorize(c);
+    // Every open view of the limits (other tabs, other admins) reads them again once this commits.
+    afterCommit(c, notifyRuntimes);
     const row = (
       await c.query<{
         provider_id: string;
@@ -522,6 +528,7 @@ export async function unpauseUsageProvider(
 
   await command(db, "usage.unpause-provider", async (c) => {
     await authorize(c);
+    afterCommit(c, notifyRuntimes);
     await c.query("delete from provider_pauses where provider_id = $1", [provider]);
   });
   return { provider_id: provider, paused: false };

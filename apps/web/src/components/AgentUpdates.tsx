@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { liveFallback } from "../lib/live.js";
 import { useMutation } from "@tanstack/react-query";
 import { CloseX } from "./CloseX.js";
 import { newer, strictVersion } from "../lib/semver.js";
@@ -95,7 +96,7 @@ export function AgentUpdates() {
     queryFn: api.runtimes,
     refetchOnWindowFocus: "always",
     refetchOnMount: "always",
-    refetchInterval: (query) => (open(query.state.data?.agent_update_request) ? 2000 : false),
+    refetchInterval: (query) => (open(query.state.data?.agent_update_request) ? liveFallback(2000) : false),
   });
   const [dismissed, setDismissed] = useState<string[]>(readDismissed);
   const [seenResult, setSeenResult] = useState<string | null>(() => readKey(SEEN_RESULT));

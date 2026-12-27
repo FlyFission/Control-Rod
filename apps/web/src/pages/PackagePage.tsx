@@ -19,7 +19,7 @@ import { projectDisplayName, useProjects } from "../lib/projects.js";
 import { sessionGeneration, sessionIdentity } from "../lib/session.js";
 import { PackageLoadError } from "../components/PackageLoadError.js";
 import { recentRuns, rememberRun } from "../lib/runPreferences.js";
-import { isVisible } from "../lib/live.js";
+import { isVisible, liveFallback } from "../lib/live.js";
 import { DaemonNotice } from "../components/DaemonNotice.js";
 import { FindingDetail, ScopeDriftNote } from "../components/FindingDetail";
 
@@ -39,7 +39,7 @@ export function PackagePage({ id }: { id: string }) {
     retry: (count, err) => !(err instanceof ApiError && err.status === 404) && count < 2,
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      return isVisible() && (status === "running" || status === "queued") ? 5000 : false;
+      return isVisible() && (status === "running" || status === "queued") ? liveFallback(5000) : false;
     },
   });
   const session = useQuery({ queryKey: ["session"], queryFn: api.session, enabled: false });

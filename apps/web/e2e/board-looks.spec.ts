@@ -41,8 +41,8 @@ async function mockBoardApi(page: Page, look: string) {
         (window as unknown as { __stream: OpenSource }).__stream = this;
         queueMicrotask(() => setTimeout(() => this.emit("open"), 0));
       }
-      emit(type: string) {
-        (this.listeners.get(type) ?? []).forEach((fn) => fn(new Event(type)));
+      emit(type: string, data?: string) {
+        (this.listeners.get(type) ?? []).forEach((fn) => fn(data === undefined ? new Event(type) : new MessageEvent(type, { data })));
       }
       addEventListener(type: string, fn: (e: Event) => void) {
         this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
@@ -282,7 +282,8 @@ test("switches directly between active attempts and keeps finished history addre
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Board" })).toBeVisible();
-  expect(runReads).toBe(0);
+  // The top bar's Control Room chip counts active runs from this one shared read; no timer re-reads it while the stream is live.
+  await expect.poll(() => runReads).toBe(1);
   const readsBeforeOpening = packageReads;
   const trigger = page.locator(".active-runs summary");
   await trigger.press("Enter");
@@ -316,6 +317,8 @@ test("switches directly between active attempts and keeps finished history addre
   await expect(page.getByText("Outputs appear after a successful run.")).toBeVisible();
   expect(outputLists).toBe(0);
   running = [second];
+  // The run's ending reaches the page as a stream event, as the API appends it; nothing polls while the stream is live.
+  await page.evaluate(() => (window as unknown as { __stream: { emit(t: string, d?: string): void } }).__stream.emit("event", JSON.stringify({ type: "run.finished", subject: "R-first", data: { package: "WP-3", role: "author" } })));
   await expect(page.getByRole("combobox", { name: "File", exact: true })).toBeVisible({ timeout: 11000 });
   expect(outputLists).toBe(1);
   expect(outputPreviews).toBe(0);
@@ -355,6 +358,8 @@ test("switches directly between active attempts and keeps finished history addre
   await expect(list.getByRole("link", { name: /R-second/ })).toBeVisible();
   await expect(list.getByText("Codex CLI", { exact: true })).toBeVisible();
   failRefresh = true;
+  // A run's step changes; the stream says so and the list reads again, which now fails.
+  await page.evaluate(() => (window as unknown as { __stream: { emit(t: string, d?: string): void } }).__stream.emit("event", JSON.stringify({ type: "run.label", subject: "R-second", data: { package: "WP-3" } })));
   await expect(list.getByText("Last known")).toBeVisible({ timeout: 12000 });
   await list.getByRole("button", { name: "Retry" }).focus();
   await page.keyboard.press("Escape");

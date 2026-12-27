@@ -40,20 +40,22 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
         </div>
         <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Check an existing branch</a></p>
       </div>
-      <article class="review" aria-label="Example of an independent review">
-        <header>Example review <span>Checkout</span></header>
-        <h2>Give shoppers free shipping on orders of $50 or more.</h2>
+      <article class="review" aria-label="A review from Control Rod’s own repository">
+        <header><a href={`${facts.repo}/pull/21`}>Control Rod · PR #21 ↗</a> <span>Resolved</span></header>
+        <h2>Can a revoked passkey still get you in?</h2>
         <div class="entry">
-          <strong>Builder</strong>
-          <p>Added free shipping. Tests pass for $49 and $51.</p>
+          <strong>Original code</strong>
+          <p>The server checked the passkey at sign-in. When it created the session, it checked only team membership.</p>
         </div>
         <div class="entry finding">
-          <strong>Reviewer</strong>
-          <p>At exactly $50, shoppers still pay for shipping.</p>
+          <strong>Codex review</strong>
+          <p>Yes. Revoke the passkey between those checks and the server still grants access.</p>
           <details>
-            <summary>See the fix</summary>
-            <code><del>− subtotal &gt; 50</del><ins>+ subtotal &gt;= 50</ins></code>
-            <p>At $50, shipping is now free.</p>
+            <summary>See the fix and tests</summary>
+            <div class="resolution">
+              <p>The server now rechecks the passkey under the same lock it uses to create the session. Revoking a passkey also ends sessions it opened.</p>
+              <a class="link" href={`${facts.repo}/pull/56`}>3 tests went from failing to passing · PR #56 ↗</a>
+            </div>
           </details>
         </div>
         <details class="limits">
@@ -158,9 +160,10 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
 .entry p { margin: .4rem 0 0; color: var(--text-2); font-size: 1rem; }
 .finding strong { color: var(--needs); }
 .finding summary, .limits summary { cursor: pointer; color: var(--accent); padding-block: .75rem; }
-.finding code { display: block; background: var(--ground); padding: .7rem; }
-.finding del, .finding ins { display: block; text-decoration: none; }
-.finding ins { color: var(--done); }
+.review header { gap: .5rem; flex-wrap: wrap; }
+.review header span { color: var(--done); }
+.resolution { padding: .2rem 1rem 1rem; background: var(--ground); border-radius: .7rem; }
+.resolution a { display: inline-block; margin-top: .75rem; white-space: normal; }
 .tour { padding-block: 3rem; scroll-margin-top: 4rem; border-block: 1px solid var(--rule); }
 .tour fieldset {
   margin: 1.6rem 0; padding: 0; border: 0; min-width: 0;
@@ -192,9 +195,9 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
 .closing { padding-block: clamp(3rem, 6vw, 6rem); }
 @media (prefers-reduced-motion: no-preference) {
   .capture img { animation: focus-view .42s ease-out; }
-  .finding details[open] ins { animation: reveal-fix .45s ease-out; }
+  .finding details[open] .resolution { animation: reveal-fix .45s ease-out; }
   @keyframes focus-view { from { opacity: .25; transform: scale(1.04); } }
-  @keyframes reveal-fix { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  @keyframes reveal-fix { from { opacity: 0; transform: translateY(4px); } }
 }
 @media (max-width: 760px) {
   .tour figure { grid-template-columns: 1fr; gap: 1.25rem; padding-top: 1.5rem; }

@@ -7,7 +7,7 @@ description: Short answers to what people ask first.
 
 Yes. Control Rod is open source under the Apache 2.0 license. You use your own agent subscriptions, at their normal price.
 
-## Does my code leave my Mac?
+## Does my code leave my machine?
 
 Control Rod keeps its workspace data on your computer. What goes out:
 

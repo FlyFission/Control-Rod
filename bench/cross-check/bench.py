@@ -81,10 +81,16 @@ def main(argv=None) -> None:
     p.add_argument("--confirm-redistribution", action="store_true",
                    help="you checked the task repositories' licences allow redistributing their code")
     cmd("status", help="ledger summary")
+    p = sub.add_parser("image", help="build the pinned agent image and print what it holds (no study needed)")
+    p.add_argument("--tag", default="cr-bench-agent:1")
     p = sub.add_parser("report", help="deterministic summary.md, chart.svg and SHA-256 manifest.json")
     p.add_argument("--input", required=True, help="results.json, JSONL records file, or run/study directory")
     p.add_argument("--out", required=True, help="output directory for summary.md, chart.svg and manifest.json")
     a = ap.parse_args(argv)
+    if a.cmd == "image":
+        from crbench import container
+        out(container.build_image(a.tag))
+        return
     if a.cmd == "report":
         out(report.generate_report(Path(a.input), Path(a.out)))
         return

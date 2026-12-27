@@ -17,6 +17,7 @@ import { watchDatabase } from "./pg-watch.js";
 import { checkAtStart, updateNoticeFor } from "./update-notice.js";
 import { questionTimeoutFrom } from "./question-timeout.js";
 import { loadStackSecrets, stackSecret } from "./stack-secrets.js";
+import { createShutdownController } from "./shutdown.js";
 
 /**
  * Starts Control Rod on this machine: an embedded Postgres in ~/.controlrod/pg, the control
@@ -31,21 +32,38 @@ privateDir(home);
 
 /** Postgres: CONTROLROD_DATABASE_URL if set (Postgres.app, Homebrew, a server), else embedded in ~/.controlrod/pg. */
 let pgServer: EmbeddedPostgres | null = null;
-/** Set once the control plane begins its own stop, so the database exiting then is expected. */
-let stopping = false;
+let activeDb: Awaited<ReturnType<typeof openDb>> | null = null;
+let activeApp: ReturnType<typeof buildApp> | null = null;
+
+const shutdownController = createShutdownController({
+  cleanup: async () => {
+    await activeApp?.close().catch(() => undefined);
+    if (activeDb) await closeDb(activeDb).catch(() => undefined);
+    await pgServer?.stop().catch(() => undefined);
+  },
+});
+
+process.on("SIGINT", () => {
+  void shutdownController.shutdown(0);
+});
+process.on("SIGTERM", () => {
+  void shutdownController.shutdown(0);
+});
+process.on("unhandledRejection", (reason) => {
+  void shutdownController.onFatalError("unhandledRejection", reason);
+});
+process.on("uncaughtException", (error) => {
+  void shutdownController.onFatalError("uncaughtException", error);
+});
+
 // Started by `pnpm cr start`, the control plane runs in its own process group, out of reach of the
 // terminal's Ctrl+C, and the launcher stops it. If the launcher is gone (killed outright), this
 // process has been reparented: stop rather than run on unowned. Armed before the database starts,
 // since migrations can wait on a lock; until the app is built, stopping means stopping PostgreSQL.
-let onLauncherGone: () => Promise<void> = async () => {
-  stopping = true;
-  await pgServer?.stop().catch(() => undefined);
-  process.exit(0);
-};
 const launcher = Number(process.env.CONTROLROD_LAUNCHER_PID);
 if (Number.isInteger(launcher) && launcher > 1) {
   setInterval(() => {
-    if (process.ppid !== launcher) void onLauncherGone();
+    if (process.ppid !== launcher) void shutdownController.shutdown(0);
   }, 1000).unref();
 }
 let dbUrl = stackSecret("CONTROLROD_DATABASE_URL") ?? "";
@@ -116,7 +134,7 @@ if (!dbUrl) {
       pgLog.clear();
       await server.start();
     },
-    stopping: () => stopping,
+    stopping: () => shutdownController.stopping,
     giveUp: (error) => {
       console.error(`\n${pgStartFailure(pgDir, pgPort, pgLog.all(), error)}\n`);
       process.exit(1);
@@ -133,6 +151,7 @@ const roleUrls = readerUrl && writerUrl
 const db = await openDb(dbUrl, roleUrls
   ? { urls: roleUrls }
   : { secrets: localRoleSecrets(join(home, "db-roles.json")), ownsCluster: pgServer !== null });
+activeDb = db;
 
 const tokenPath = join(home, "daemon.token");
 const tokenTmp = `${tokenPath}.tmp.${process.pid}`;
@@ -191,21 +210,7 @@ const app = buildApp({
     trustAnchors: loadTrustAnchors(join(home, "trust-anchors")),
   },
 });
-
-const stop = async () => {
-  if (stopping) return;
-  stopping = true;
-  try {
-    await app.close().catch(() => undefined);
-    await closeDb(db).catch(() => undefined);
-    await pgServer?.stop().catch(() => undefined);
-  } finally {
-    process.exit(0);
-  }
-};
-process.on("SIGINT", stop);
-process.on("SIGTERM", stop);
-onLauncherGone = stop;
+activeApp = app;
 
 await app.listen({ host: "127.0.0.1", port });
 void checkAtStart(updateNotice);

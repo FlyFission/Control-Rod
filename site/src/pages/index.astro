@@ -20,7 +20,7 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
 ---
 <Page
   title="Control Rod | One coding agent builds. Another checks. You decide."
-  description="Turn a task into a draft pull request with an independent review. Run your choice of coding agents together on your computer. Free and open source."
+  description="Coordinate coding agents across a software release. Review the plan, track parallel changes and decide what ships. Free and open source."
 >
   <section class="hero" id="hero">
     <div class="hero-art" aria-hidden="true">
@@ -33,27 +33,29 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
       <div class="hero-copy">
         <p class="eyebrow">Free · Open source · Pre-alpha</p>
         <h1>Your AI shouldn’t grade its own <span>homework.</span></h1>
-        <p class="lede"><b>One builds. Another checks. You decide.</b><br />Turn a task into a draft pull request with a second provider reviewing the change by default. Use the coding agents and subscriptions you already have.</p>
+        <p class="lede"><b>One builds. Another checks. You decide.</b><br />Run a software project across multiple coding agents. Set the plan, track parallel changes and see the evidence before you sign off.</p>
         <div class="actions">
           <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
           <a class="link" href="#workflow">Explore the app ↓</a>
         </div>
         <p class="under-cta"><a href={download.primary}>Mac, Ubuntu and Windows via WSL</a> · <a href={`${facts.repo}/blob/main/docs/quickstart-check.md`}>Check an existing branch</a></p>
       </div>
-      <article class="review" aria-label="Example of an independent review">
-        <header>Example review <span>Checkout</span></header>
-        <h2>Give shoppers free shipping on orders of $50 or more.</h2>
+      <article class="review" aria-label="Release case study from the Control Rod repository">
+        <header><a href={`${facts.repo}/pull/421`}>Control Rod · PR #421 ↗</a> <span>Merged</span></header>
+        <h2>Bring the desktop app to Ubuntu and Windows via WSL.</h2>
         <div class="entry">
-          <strong>Builder</strong>
-          <p>Added free shipping. Tests pass for $49 and $51.</p>
+          <strong>51 files · 2 rounds of plan review</strong>
+          <p>Claude and Codex reviewed the rollout across the installer, agent sandbox, release pipeline and setup guides.</p>
         </div>
         <div class="entry finding">
-          <strong>Reviewer</strong>
-          <p>At exactly $50, shoppers still pay for shipping.</p>
+          <strong>Release blocker</strong>
+          <p>The sandbox worked on Ubuntu 24.04. On 26.04, the reviewer couldn’t run a single command.</p>
           <details>
-            <summary>See the fix</summary>
-            <code><del>− subtotal &gt; 50</del><ins>+ subtotal &gt;= 50</ins></code>
-            <p>At $50, shipping is now free.</p>
+            <summary>What cleared the release?</summary>
+            <div class="resolution">
+              <p>The team fixed the sandbox and added a release check. The installed app had to run both a builder and a reviewer on each Ubuntu version with the default OS restrictions in place.</p>
+              <a class="link" href={`${facts.repo}/blob/main/.nuclear/changes/ubuntu-sandbox/ship.md`}>Read the release decision ↗</a>
+            </div>
           </details>
         </div>
         <details class="limits">
@@ -98,11 +100,11 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
   </section>
   <section class="closing" aria-labelledby="closing-title">
     <div class="wrap">
-      <h2 id="closing-title">Try it on a sample project.</h2>
-      <p class="lede">Choose <b>Try a practice run</b> on the board. Built-in scripts take you through a task before you connect your agents.</p>
+      <h2 id="closing-title">Put your next release under review.</h2>
+      <p class="lede">Start with an existing branch or rehearse the workflow on a sample project.</p>
       <div class="actions">
         <a class="btn btn-primary" href={download.primary} data-download={JSON.stringify(osLinks)}>Download</a>
-        <a class="link" href={href("docs/first-card/")}>Follow the walkthrough</a>
+        <a class="link" href={href("docs/first-card/")}>Try a practice run</a>
       </div>
     </div>
   </section>
@@ -158,9 +160,10 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
 .entry p { margin: .4rem 0 0; color: var(--text-2); font-size: 1rem; }
 .finding strong { color: var(--needs); }
 .finding summary, .limits summary { cursor: pointer; color: var(--accent); padding-block: .75rem; }
-.finding code { display: block; background: var(--ground); padding: .7rem; }
-.finding del, .finding ins { display: block; text-decoration: none; }
-.finding ins { color: var(--done); }
+.review header { gap: .5rem; flex-wrap: wrap; }
+.review header span { color: var(--done); }
+.resolution { padding: .2rem 1rem 1rem; background: var(--ground); border-radius: .7rem; }
+.resolution a { display: inline-block; margin-top: .75rem; white-space: normal; }
 .tour { padding-block: 3rem; scroll-margin-top: 4rem; border-block: 1px solid var(--rule); }
 .tour fieldset {
   margin: 1.6rem 0; padding: 0; border: 0; min-width: 0;
@@ -192,9 +195,9 @@ const osLinks = { page: download.primary, windowsGuide: download.windows.guide }
 .closing { padding-block: clamp(3rem, 6vw, 6rem); }
 @media (prefers-reduced-motion: no-preference) {
   .capture img { animation: focus-view .42s ease-out; }
-  .finding details[open] ins { animation: reveal-fix .45s ease-out; }
+  .finding details[open] .resolution { animation: reveal-fix .45s ease-out; }
   @keyframes focus-view { from { opacity: .25; transform: scale(1.04); } }
-  @keyframes reveal-fix { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  @keyframes reveal-fix { from { opacity: 0; transform: translateY(4px); } }
 }
 @media (max-width: 760px) {
   .tour figure { grid-template-columns: 1fr; gap: 1.25rem; padding-top: 1.5rem; }

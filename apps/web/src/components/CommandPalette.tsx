@@ -5,6 +5,7 @@ import { ACCEPT_COMMANDS, ACCEPT_WAITS_FOR_VERIFICATION, acceptVerified, blockUn
 import { api } from "../api/client.js";
 import type { AttentionItem } from "../api/types.js";
 import { type Command, buildCommands, filterCommands } from "../places/commands.js";
+import { useDestinationMemory } from "../features/chat/session.js";
 import { PLACES } from "../places/places.js";
 
 const PACKAGE_PATH = /^\/packages\/([^/]+)$/;
@@ -14,8 +15,9 @@ const PACKAGE_PATH = /^\/packages\/([^/]+)$/;
  * reaches every place, package and command available to the viewer. A command they may not take is
  * listed, marked, and explained instead of hidden.
  */
-export function CommandPalette({ open, next, onClose }: { open: boolean; next?: AttentionItem | undefined; onClose: () => void }) {
+export function CommandPalette({ open, next, onClose, chat = false }: { chat?: boolean; open: boolean; next?: AttentionItem | undefined; onClose: () => void }) {
   const navigate = useNavigate();
+  const destinations = useDestinationMemory();
   const path = useRouterState({ select: (s) => s.location.pathname });
   const packageId = PACKAGE_PATH.exec(path)?.[1];
   const packages = useQuery({ queryKey: ["packages"], queryFn: api.packages, enabled: open });
@@ -48,16 +50,16 @@ export function CommandPalette({ open, next, onClose }: { open: boolean; next?: 
   const commands = useMemo(
     () =>
       buildCommands({
-        places: PLACES,
+        places: PLACES, chat,
         ...(next ? { next } : {}),
         ...(packages.data ? { packages: packages.data } : {}),
         ...(packageId !== undefined ? { packageId: decodeURIComponent(packageId) } : {}),
         ...(packageActions ? { packageActions } : {}),
         ...(admin.data ? { adminActions: admin.data.actions } : {}),
       }),
-    [packages.data, packageId, packageActions, admin.data, next],
+    [packages.data, packageId, packageActions, admin.data, next, chat],
   );
-  const shown = useMemo(() => filterCommands(commands, query), [commands, query]);
+  const shown = useMemo(() => filterCommands(commands, chat && /^\/(chat|code)$/i.test(query.trim()) ? query.trim().slice(1) : query), [commands, query, chat]);
   const current: Command | undefined = shown[Math.min(active, shown.length - 1)];
 
   useEffect(() => {
@@ -90,6 +92,14 @@ export function CommandPalette({ open, next, onClose }: { open: boolean; next?: 
     // below the list while it is active.
     if (!c.allowed) return;
     onClose();
+    if (chat && destinations && c.id === "place:/chat") {
+      void navigate({ to: destinations.memory.chat as "/chat" });
+      return;
+    }
+    if (chat && destinations && c.id === "place:/" && query.trim().toLowerCase() === "/code") {
+      void navigate(destinations.memory.code);
+      return;
+    }
     void navigate({ to: c.target.to, ...(c.target.params ? { params: c.target.params } : {}), ...(c.target.hash ? { hash: c.target.hash } : {}) } as never);
   }
 

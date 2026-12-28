@@ -164,7 +164,7 @@ export interface Harness {
 
 /** A real Postgres per test file and the real app. Nothing is mocked but the authenticator and the daemon. */
 export async function startHarness(
-  given: Pick<AppOptions,"guidedPreparation"|"preparedRelease"|"preparationSources"|"preparationRepositories"|"preparationLanes"|"streamReplayMax"|"publishPullRequests"|"updateNotice"|"setupCode"|"onSetupDone"|"streamMax"|"heartbeatMs"|"practiceDir"|"cardTerminals"> & { root?: string; trustAnchors?: string[] } = {},
+  given: Pick<AppOptions,"chat"|"webDir"|"guidedPreparation"|"preparedRelease"|"preparationSources"|"preparationRepositories"|"preparationLanes"|"streamReplayMax"|"publishPullRequests"|"updateNotice"|"setupCode"|"onSetupDone"|"streamMax"|"heartbeatMs"|"practiceDir"|"cardTerminals"> & { root?: string; trustAnchors?: string[] } = {},
 ): Promise<Harness> {
   const { trustAnchors, ...rest } = given;
   // Never the person's own ~/.controlrod: each harness gets its own practice folder.
@@ -288,8 +288,8 @@ export async function startHarness(
  * restart: the process is new, and every row it relies on (claim tokens, leases, receipts,
  * idempotency keys, sessions) is where the old one left it.
  */
-export function restartedApp(db: Db, root: string): FastifyInstance {
-  return buildApp({ root, db, auth: { rpID: RP_ID, rpName: "Control Rod", origins: [ORIGIN], daemonTokenHash: hashToken(DAEMON_TOKEN) } });
+export function restartedApp(db: Db, root: string, chat?: AppOptions["chat"]): FastifyInstance {
+  return buildApp({ root, db, ...(chat ? {chat} : {}), auth: { rpID: RP_ID, rpName: "Control Rod", origins: [ORIGIN], daemonTokenHash: hashToken(DAEMON_TOKEN) } });
 }
 
 const b64url = (b: Uint8Array | Buffer) => Buffer.from(b).toString("base64url");

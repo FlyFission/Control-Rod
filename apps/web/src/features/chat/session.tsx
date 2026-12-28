@@ -1,0 +1,280 @@
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { ApiError, explain } from "../../api/client.js";
+import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { chat, stream, type Depth, type Question, type Source, type Turn } from "./client.js";
+
+export type Draft = { seat: "primary" | "challenger"; pasted?: boolean; text: string; sources: Source[]; depth: Depth };
+export function blank(): Draft { return { text: "", sources: [], depth: "auto", seat: "primary" }; }
+export const running = (t: Turn) => t.state === "running" || t.state === "pending";
+export const threadKey = (id: string) => ["chat", "thread", id];
+
+interface Run {
+  thread: string;
+  turn: Turn;
+  status: string;
+  stopping: boolean;
+  error?: string;
+  disconnected?: boolean;
+  retryDraft?: Draft;
+}
+
+// The observer lives above the route tree, so switching to Code leaves Stop available.
+// No conversation data goes to browser storage or the Code action system.
+function useChatRun() {
+  const qc = useQueryClient();
+  const router = useRouter();
+  const [view, setView] = useState<Run>();
+  const active = useRef<Run | undefined>(undefined);
+  const reader = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => {
+    reader.current?.abort();
+    active.current = undefined;
+  }, []);
+
+  const paint = (r: Run) => {
+    if (active.current === r) setView({ ...r, turn: { ...r.turn } });
+  };
+
+  // A refetched snapshot or Stop acknowledgement can finish a turn even if
+  // its SSE reader never receives the last frame. Ignore older threads and turns.
+  function reconcile(thread: string, saved: Turn) {
+    const r = active.current;
+    if (!r || r.thread !== thread || !saved.turnId || r.turn.turnId !== saved.turnId ||
+        !running(r.turn) || running(saved)) return;
+    reader.current?.abort();
+    r.turn = saved;
+    r.stopping = false;
+    delete r.disconnected;
+    delete r.error;
+    paint(r);
+    void qc.invalidateQueries({ queryKey: ["chat", "history"] });
+  }
+
+  async function stop() {
+    const r = active.current;
+    if (!r || !running(r.turn) || r.stopping) return;
+    r.stopping = true;
+    delete r.error;
+    paint(r);
+    if (r.turn.turnId) await cancel(r);
+  }
+  async function cancel(r: Run) {
+    const generation = sessionGeneration();
+    try {
+      const { state } = await chat.stop(r.turn.turnId);
+      if (!stillCurrent(generation) || active.current !== r || !running(r.turn)) return;
+      if (state === "completed" || state === "cancelled" || state === "failed" || state === "interrupted") {
+        reconcile(r.thread, { ...r.turn, state });
+        void qc.invalidateQueries({ queryKey: threadKey(r.thread) });
+      }
+    } catch (error) {
+      if (stillCurrent(generation) && active.current === r && running(r.turn)) {
+        r.stopping = false;
+        r.error = explain(error, "Stop was not confirmed. Try again.");
+        paint(r);
+      }
+    }
+  }
+
+  async function observe(r: Run) {
+    reader.current?.abort();
+    const controller = new AbortController();
+    reader.current = controller;
+    const generation = sessionGeneration();
+    const current = () => !controller.signal.aborted && active.current === r && stillCurrent(generation);
+    let frame: number | undefined;
+    const flush = () => {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+      if (current()) paint(r);
+    };
+    delete r.disconnected;
+    delete r.error;
+    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for the local model";
+    flush();
+    for (let attempt = 0; current(); ++attempt) {
+      try {
+        await stream(r.turn.turnId, r.turn.seq, controller.signal, event => {
+          if (!current()) return;
+          const t = r.turn;
+          t.seq = event.seq;
+          if (event.kind === "delta") {
+            const first = !t.answer;
+            t.answer += event.text;
+            r.status = "Answering";
+            if (first) flush();
+            else frame ??= requestAnimationFrame(flush);
+            return;
+          }
+          if (event.kind === "stage") r.status = event.text;
+          if (event.kind === "source" && !t.citations.some(c => c.id === event.citation.id)) t.citations = [...t.citations, event.citation];
+          if (event.kind === "finished") {
+            t.state = event.state ?? "failed";
+            r.status = event.text;
+            r.stopping = false;
+          }
+          flush();
+        });
+        if (current()) {
+          void qc.invalidateQueries({ queryKey: threadKey(r.thread) });
+          void qc.invalidateQueries({ queryKey: ["chat", "history"] });
+        }
+        return;
+      } catch (error) {
+        if (!current()) return;
+        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+          active.current = undefined;
+          setView(undefined);
+          qc.removeQueries({ queryKey: threadKey(r.thread) });
+          return;
+        }
+        r.disconnected = attempt >= 2;
+        r.status = r.disconnected ? "Connection lost · Partial answer" : "Reconnecting";
+        flush();
+        if (r.disconnected) {
+          // The last committed answer may already be available over ordinary HTTP.
+          void qc.invalidateQueries({ queryKey: threadKey(r.thread) });
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
+  }
+
+  function resume(thread: string, turn: Turn) {
+    if (active.current && running(active.current.turn)) return;
+    const r = { thread, turn: { ...turn }, status: "Reconnecting", stopping: false };
+    active.current = r;
+    void observe(r);
+  }
+
+  async function submit(thread: string, question: Question, model: string) {
+    if (active.current && running(active.current.turn)) return;
+    const generation = sessionGeneration();
+    const r: Run = {
+      thread, stopping: false, status: "Sending",
+      turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
+        answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
+        ...(question.challengeOf ? { challengeOf: question.challengeOf } : {}),
+        ...(question.sources?.some(s => /\.tsv$/i.test(s.title)) ? { lookup: true } : {}) },
+    };
+    active.current = r;
+    const current = () => stillCurrent(generation) && active.current === r;
+    paint(r);
+    try {
+      const requestKey = crypto.randomUUID();
+      if (!thread) {
+        const { id } = await chat.create();
+        if (!current()) return;
+        r.thread = id;
+        if (router.state.location.pathname === "/chat") {
+          void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
+        }
+        if (r.stopping) {
+          r.turn.state = "cancelled";
+          r.stopping = false;
+          paint(r);
+          return;
+        }
+      }
+      const { turnId } = await chat.start(r.thread, { ...question, requestKey }).catch(error => {
+        if (!current() || error instanceof ApiError && error.status < 500) throw error;
+        // A lost acknowledgement must never trigger a second generation.
+        return chat.attempt(r.thread, requestKey);
+      });
+      if (!current()) return;
+      r.turn.turnId = turnId;
+      if (r.stopping) void cancel(r);
+      void observe(r);
+    } catch (error) {
+      if (!current()) return;
+      r.turn.state = "failed";
+      r.stopping = false;
+      if (!question.challengeOf) {
+        r.retryDraft = { text: question.question, pasted: true, depth: question.depth,
+          seat: question.seat ?? "primary", sources: question.sources ?? [] };
+      }
+      r.error = explain(error, "Send was not confirmed. Check history before trying again.");
+      paint(r);
+    }
+  }
+
+  return {
+    view, submit, resume, stop, reconcile,
+    reconnect() { if (active.current?.disconnected) void observe(active.current); },
+    clear() {
+      if (active.current && running(active.current.turn)) return;
+      active.current = undefined;
+      setView(undefined);
+    },
+  };
+}
+
+function useSession() {
+  // The boot marker only permits a capability probe. The authenticated API still
+  // decides which operations are available. Unmarked production pages stay silent.
+  const [probe] = useState(() => document.head.querySelector('meta[name="controlrod-chat"][content="enabled"]') !== null ||
+    (import.meta.env.DEV && import.meta.env.VITE_CONTROLROD_CHAT === "1"));
+  const caps = useQuery({
+    queryKey: ["chat", "capabilities"], queryFn: chat.capabilities, retry: false,
+    enabled: probe, staleTime: 60000,
+  });
+  const [memory] = useState(() => ({
+    drafts: new Map<string, Draft>(), scroll: new Map<string, number>(), branches: new Map<string, string>(),
+    code: { to: "/" as "/", hash: "", search: {} }, chat: "/chat",
+    cardTabs: new Map<string, string>(),
+  }));
+  return useMemo(() => ({ caps: probe && !caps.isError && caps.data?.enabled === true ? caps.data : undefined, loading: probe && caps.isPending, memory }),
+    [probe, caps.isError, caps.data, caps.isPending, memory]);
+}
+const DestinationContext = createContext<ReturnType<typeof useSession> | null>(null);
+const Context = createContext<(ReturnType<typeof useSession> & { run: ReturnType<typeof useChatRun> }) | null>(null);
+export const useDestinationMemory = () => useContext(DestinationContext);
+export const useChat = () => useContext(Context);
+
+export function ChatSession({ children }: { children: ReactNode }) {
+  const value = useSession();
+  const run = useChatRun();
+  // Avoid repainting the entire workspace and Code views for each answer fragment.
+  return <DestinationContext.Provider value={value}>
+    <Context.Provider value={{ ...value, run }}>{children}</Context.Provider>
+  </DestinationContext.Provider>;
+}
+
+export function Destinations({ onChat }: { onChat: boolean }) {
+  const session = useChat();
+  if (!session?.caps?.enabled) return null;
+  const { memory, run } = session;
+  const live = run.view && running(run.view.turn) ? run.view : undefined;
+  const target = live?.thread ? "/chat/" + encodeURIComponent(live.thread) : memory.chat;
+  return <nav aria-label="Destination" className="destinations">
+    <Link to={target as "/chat"} aria-current={onChat ? "page" : undefined}>Chat</Link>
+    <Link {...memory.code} aria-current={!onChat ? "page" : undefined}>Code</Link>
+    {!onChat && live && <span role="status">Chat · {live.stopping ? "Stopping" : live.status}{" "}
+      <button className="link" disabled={live.stopping} onClick={() => void run.stop()}>Stop</button>
+    </span>}
+  </nav>;
+}
+
+export function useDestinations(path: string) {
+  const session = useDestinationMemory();
+  const location = useRouterState({ select: s => s.location });
+  const launch = path === "/" && String(location.search["launch" as keyof typeof location.search]) === "1";
+  const navigate = useNavigate();
+  const onChat = /^\/chat(?:\/|$)/.test(path);
+  const enabled = session?.caps?.enabled === true;
+  if (session) {
+    if (onChat) session.memory.chat = path;
+    else if ((path === "/" && !launch) || path.startsWith("/packages/")) {
+      session.memory.code = { to: path as "/", hash: location.hash, search: location.search };
+    }
+  }
+  useEffect(() => {
+    if (enabled && launch) {
+      void navigate({ to: "/chat", replace: true });
+    }
+  }, [enabled, launch, navigate]);
+  return { enabled, onChat, launching: launch && (enabled || session?.loading) };
+}

@@ -25,6 +25,7 @@ const apiPaths = [
   "/admin",
   "/auth",
   "/captures",
+  "/chat",
   "/events",
   "/health",
   "/metrics",

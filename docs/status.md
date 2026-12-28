@@ -56,6 +56,8 @@ These areas take bug fixes only; new features are not being added:
 
 These are failures recorded in merged or open pull requests, not guesses.
 
+- [Chat pilot #593](https://github.com/FlyFission/Control-Rod/pull/593) reproduced 13 local Go failures on the unchanged base (026c06c) in a restricted development environment. Linux runner tests reported denied Unix sockets and network namespace operations, and a plain terminal test did not see the expected shell history entry. Keep those tests enabled and compare the regular CI runners before attributing failures to Chat.
+
 - **Hosted Linux test sandbox, 2026-12-24 (issue #567).** Full daemon test run was not green: runner fixtures hit restricted bubblewrap/socket access, injected instruction ancestors and credential-store inspection restrictions; the terminal history test also failed. Governance package tests, race detector and CLI audit tests passed. Native platform checks and normal CI remain required.
 
 - **Install line, checked 2026-12-21.** v0.3.1 carries installers for Mac, Windows and Linux. The public install line put it on a clean Ubuntu 24.04 container, and `controlrod start` served the app there. That container had no agent signed in, so no card was run. Not yet tried by hand: the line on a real WSL machine or a Mac, and the Windows installer.

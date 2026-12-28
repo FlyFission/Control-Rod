@@ -96,6 +96,9 @@ def build() -> str:
         for site in where:
             fn = site.split(" ", 1)[1]
             reach |= {"startup (after migrations)"} if fn == "openDb" else callers(files, fn)
+        if name == "chat.private":
+            # Nested Fastify plugin routes share a private transaction helper.
+            reach = {"private chat journal, thread, proposal and recovery operations in `chat/routes.ts`"}
         if name == "auth.session-touch":
             # sessionUser sits behind the person guard closure in app.ts, which the static trace cannot follow.
             reach = {"every request that carries a session (the `person` guard in `app.ts`)"}

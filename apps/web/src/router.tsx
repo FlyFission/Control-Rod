@@ -20,6 +20,7 @@ import { SignIn } from "./pages/SignIn.js";
  * Places past the Board and the Inbox load when first opened, so the first screen does not wait for
  * the Plant's scenes, the file viewers or the admin pages (each becomes its own chunk in the build).
  */
+const Chat = lazyRouteComponent(() => import("./pages/Chat.js"), "Chat");
 const ControlRoom = lazyRouteComponent(() => import("./pages/ControlRoom.js"), "ControlRoom");
 const Explore = lazyRouteComponent(() => import("./pages/Explore.js"), "Explore");
 const CardView = lazyRouteComponent(() => import("./features/card/CardView.js"), "CardView");
@@ -96,6 +97,9 @@ const rootRoute = createRootRoute({ component: Root });
 /** The places (specification 12). "/" is the board; "/board" is its old address. The Inbox stays at /inbox. "/office" is the Plant's old address. */
 const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/", component: Board }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/code", beforeLoad: () => { throw redirect({ to: "/" }); } }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/chat", component: Chat }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/chat/$threadId", component: Chat }),
   createRoute({ getParentRoute: () => rootRoute, path: "/inbox", component: Inbox }),
   createRoute({ getParentRoute: () => rootRoute, path: "/plant", component: PlantPlace }),
   // The office became the Plant; its old address (the shell's SCRAM banner and the floor link to it) still arrives.

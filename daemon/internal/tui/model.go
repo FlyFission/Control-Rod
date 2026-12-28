@@ -374,16 +374,24 @@ const (
 	// ActionSignDecision takes the picked work's decision: signed with the person's security key in the
 	// frame, or for a return, with a press where the app takes one.
 	ActionSignDecision
+	ActionChatSend
+	ActionChatStop
+	ActionChatThreads
+	ActionChatRestore
+	ActionChatProposal
+	ActionChatPair
+	ActionChatExport
 )
 
 // Action is returned by Update when a key triggers an external side-effect.
 type Action struct {
-	Path       string // ActionOpenApp: the app page to open, such as /records
-	Kind       ActionKind
-	PackageID  string
-	RepoPath   string
-	PromptText string
-	Reason     string
+	deviceGrant string
+	Path        string // ActionOpenApp: the app page to open, such as /records
+	Kind        ActionKind
+	PackageID   string
+	RepoPath    string
+	PromptText  string
+	Reason      string
 	// ActionSignDecision: the decision ("release", "accept", "return") and the revision it binds.
 	Decision string
 	Revision int
@@ -391,6 +399,11 @@ type Action struct {
 
 // AppState holds the complete, deterministic UI state for the Control Room TUI.
 type AppState struct {
+	chatExportHome string
+	Destination    Destination
+	Chat           ChatState
+	CommandLine    string // Ctrl+P switches destinations without touching either draft
+	ScramPending   string
 	Snapshot       PlantSnapshot
 	Level          ViewLevel
 	SelectedID     string   // the work the cursor is on, by package ID (never a row number)
@@ -448,12 +461,13 @@ func NewAppState(snap PlantSnapshot, pal Palette) AppState {
 		now = time.Now().UTC()
 	}
 	state := AppState{
-		Level:      Level2Fleet,
-		PromptMode: true, // compose is the first focus: type a task and press Enter
-		Width:      120,
-		Height:     0, // no limit until the runner knows the window
-		Palette:    pal,
-		Now:        now,
+		Destination: Code,
+		Level:       Level2Fleet,
+		PromptMode:  true, // compose is the first focus: type a task and press Enter
+		Width:       120,
+		Height:      0, // no limit until the runner knows the window
+		Palette:     pal,
+		Now:         now,
 	}
 	return ApplySnapshot(state, snap)
 }
@@ -485,6 +499,10 @@ func ApplySnapshot(state AppState, snap PlantSnapshot) AppState {
 		}
 	}
 	state.Snapshot = snap
+	if snap.ScramActive && !snap.Stale && !snap.Unavailable {
+		state.ScramPending = ""
+	}
+
 	present := make(map[string]bool, len(snap.Fleet))
 	for _, it := range snap.Fleet {
 		present[it.ID] = true
@@ -762,7 +780,7 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 		return openScramConfirm(state), none
 	}
 	// Ctrl+] goes back to a session still running behind the room, from any screen without a box.
-	if key.Kind == KeyCtrl && key.Rune == ']' && state.SessionLabel != "" &&
+	if key.Kind == KeyCtrl && key.Rune == ']' && state.CommandLine == "" && !state.chatDialogVisible() && state.SessionLabel != "" &&
 		!state.ScramConfirm && !state.QuitConfirm && !state.Help && !state.Hist.Open && state.ReturnNote.ID == "" {
 		return state, Action{Kind: ActionResumeSession}
 	}
@@ -780,7 +798,11 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 			state.StatusToast = "Still here"
 		}
 		return state, none
-	case state.SetupHold:
+	case state.SetupHold && state.Destination == Code && state.CommandLine == "":
+		if state.Chat.Enabled && key.Kind == KeyRune && key.Rune == '/' {
+			state.CommandLine = "/"
+			return state, none
+		}
 		return updateSetupHold(state, key)
 	case state.Help:
 		if key.Kind == KeyEsc || key.Kind == KeyF1 || key.Kind == KeyEnter || key.Kind == KeyCtrlC ||
@@ -800,6 +822,22 @@ func Update(state AppState, key KeyEvent) (AppState, Action) {
 		return state, none
 	}
 
+	if state.CommandLine != "" {
+		return updateCommandLine(state, key)
+	}
+	if state.chatDialogVisible() {
+		return updateChatDialog(state, key)
+	}
+	if state.Chat.Enabled && key.Kind == KeyCtrl && key.Rune == 'p' {
+		state.CommandLine = "/"
+		return state, none
+	}
+	if state.Chat.Busy && key.Kind == KeyCtrlC {
+		return stopChat(state)
+	}
+	if state.Destination == Chat {
+		return updateChat(state, key)
+	}
 	if state.PromptMode {
 		return updatePrompt(state, key)
 	}
@@ -1405,7 +1443,11 @@ func updatePrompt(state AppState, key KeyEvent) (AppState, Action) {
 			}
 		}
 	case KeyPaste:
-		insert(cleanPaste(key.Text))
+		insert(PlainText(cleanPaste(key.Text)))
+		if IsCommandDraft(strings.TrimSpace(state.PromptBuffer)) {
+			state.PromptBuffer = DraftOf(strings.TrimSpace(state.PromptBuffer))
+			state.PromptCursor = len([]rune(state.PromptBuffer))
+		}
 	case KeyRune:
 		if key.Rune >= 32 {
 			insert(string(key.Rune))

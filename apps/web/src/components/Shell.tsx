@@ -24,7 +24,8 @@ import {
   useProjects,
   WorkspaceProjectUser,
 } from "../lib/projects.js";
-import { MORE_GROUPS, PLACES, type Place } from "../places/places.js";
+import { ChatSession, Destinations, useDestinations } from "../features/chat/session.js";
+import { CHAT_PLACE, MORE_GROUPS, PLACES, type Place } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
 import { ControlRoomToggle } from "./ControlRoomToggle.js";
 import { RailProjects } from "./RailProjects.js";
@@ -353,7 +354,7 @@ function userInitial(name: string | undefined): string {
 export function Shell({ session, children }: { session: Session; children: ReactNode }) {
   return (
     <WorkspaceProjectUser value={session.signed_in ? session.user : undefined}>
-      <WorkspaceShell session={session}>{children}</WorkspaceShell>
+      <ChatSession><WorkspaceShell session={session}>{children}</WorkspaceShell></ChatSession>
       <TerminalSignHint />
     </WorkspaceProjectUser>
   );
@@ -606,6 +607,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const modeProjects = projects.filter((p) => p.mode === mode);
   const modeCopy = MODE_COPY[mode];
   const path = useRouterState({ select: (st) => st.location.pathname });
+  const { enabled: chatEnabled, onChat, launching } = useDestinations(path);
   const onBoard = path === "/";
   useEffect(() => setMoreOpen(false), [path]);
   useEffect(() => closeAllPopovers(), [path]);
@@ -666,7 +668,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   }, [phone]);
   // A card's terminal on a page of its own belongs to Terminals, not to Packages.
   const placePath = /^\/packages\/[^/]+\/terminal\/?$/.test(path) ? "/terminals" : path;
-  const activePlace = PLACES.find((p) => (p.to === "/" ? placePath === "/" : placePath.startsWith(p.to)));
+  const activePlace = onChat && chatEnabled ? CHAT_PLACE : PLACES.find((p) => (p.to === "/" ? placePath === "/" : placePath.startsWith(p.to)));
   const onControlRoom = path === "/control-room" || path.startsWith("/control-room/");
   const moreCollapsed = Boolean(collapsedGroups["More"]);
   const lastWorkPath = useRef<string>("/");
@@ -676,7 +678,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   }, [navigate, onControlRoom]);
   const toggleControlRoomRef = useRef(toggleControlRoom);
   toggleControlRoomRef.current = toggleControlRoom;
-  useFirstRunSetup(path);
+  useFirstRunSetup(launching ? "/chat" : path);
 
   // On a phone the places are one scrolling row: keep the current one in view.
   useEffect(() => {
@@ -769,6 +771,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           </Link>
         </div>
 
+        <Destinations onChat={onChat} />
         <button
           type="button"
           className="places-cta"
@@ -890,6 +893,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
               </button>
             </div>
           )}
+          {phone && <Destinations onChat={onChat} />}
           <div className="top-left">
             {!phone && (
               <button
@@ -1067,7 +1071,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         </Panel>
       </Group>
 
-      <CommandPalette open={palette} next={nextItem} onClose={() => setPalette(false)} />
+      <CommandPalette chat={chatEnabled} open={palette} next={nextItem} onClose={() => setPalette(false)} />
       <NewWorkModal open={newWorkOpen} mode={mode} prefill={newWorkPrefill} onClose={() => { setNewWorkOpen(false); setNewWorkPrefill(undefined); }} />
       {newProjectOpen && <ProjectModal open={newProjectOpen} defaultMode={mode} onClose={() => setNewProjectOpen(false)} />}
       <ShortcutHelp open={helpOpen} mac={isMac()} onClose={() => setHelpOpen(false)} />

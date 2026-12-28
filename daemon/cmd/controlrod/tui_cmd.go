@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultTUIAPIURL = "http://127.0.0.1:7300"
-	tuiUsage         = "usage: controlrod tui [--api URL] [--token TOKEN] [--demo] [--once] [--level 1|2|3|4] [--no-color] [--width N]"
+	tuiUsage         = "usage: controlrod tui [--api URL] [--token TOKEN] [--demo] [--once] [--view chat|code] [--level 1|2|3|4] [--no-color] [--width N]"
 )
 
 // runTUICLI runs `controlrod tui`: the ISA-101 Control Room terminal HMI.
@@ -29,34 +29,76 @@ func runTUICLIWithEnv(args []string, getenv func(string) string, in io.Reader, o
 		getenv = os.Getenv
 	}
 	fs := flag.NewFlagSet("tui", flag.ContinueOnError)
-	fs.SetOutput(errOut)
+	// Flag's built-in errors repeat raw argument values. Keep secrets and
+	// accidental prompt text out of diagnostics and redirected output.
+	fs.SetOutput(io.Discard)
+	fs.Usage = func() {}
 	apiFlag := fs.String("api", "", "Control Rod API base URL (default CONTROLROD_API_URL or http://127.0.0.1:7300)")
-	tokenFlag := fs.String("token", "", "API bearer token (default ~/.controlrod/cli.token or CONTROLROD_HOME/cli.token)")
+	tokenFlag := fs.String("token", "", "Code API bearer token (never used to pair Chat)")
 	demo := fs.Bool("demo", false, "render [SAMPLE DATA] across all four ISA-101 views without calling the live API")
 	once := fs.Bool("once", false, "render a single non-interactive frame and exit")
-	levelNum := fs.Int("level", int(tui.Level2Fleet), "initial ISA-101 view level (1=Overview, 2=Fleet, 3=Decision, 4=Governance)")
+	var view string
+	var level tui.ViewLevel // Zero means no explicit Code level, including on bare launch.
+	fs.Func("view", "initial view: chat or code", func(v string) error {
+		if view != "" || (v != "chat" && v != "code") {
+			return fmt.Errorf("expected one view")
+		}
+		view = v
+		return nil
+	})
+	fs.Func("level", "open Code at 1=Overview, 2=Fleet, 3=Decision or 4=Governance", func(v string) error {
+		if level != 0 || len(v) != 1 || v[0] < '1' || v[0] > '4' {
+			return fmt.Errorf("expected one level")
+		}
+		level = tui.ViewLevel(v[0] - '0')
+		return nil
+	})
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
 	width := fs.Int("width", 0, "terminal width in columns (0 fits the terminal, else 120)")
 	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			fmt.Fprintln(out, tuiUsage)
+			fmt.Fprintln(out, "Interactive sessions open Chat when CONTROLROD_CHAT=1. Otherwise they open Code.")
+			fmt.Fprintln(out, "Use /pair in Chat to enter a one-use code. /chat and /code switch views. /agent starts an agent in Code.")
+			fmt.Fprintln(out, "--level selects Code. Piped and --once output stays in Code unless --view chat requests read-only status.")
+			fs.SetOutput(out)
+			fs.PrintDefaults()
+			return 0
+		}
+		fmt.Fprintln(errOut, "Invalid terminal options. Supply --view chat|code and --level 1..4 at most once each.")
+		fmt.Fprintln(errOut, tuiUsage)
 		return 2
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(errOut, "unexpected arguments: %s\n%s\n", strings.Join(fs.Args(), " "), tuiUsage)
+	if fs.NArg() != 0 {
+		fmt.Fprintln(errOut, "unexpected arguments")
+		fmt.Fprintln(errOut, tuiUsage)
 		return 2
 	}
-	if *levelNum < int(tui.Level1Overview) || *levelNum > int(tui.Level4Governance) {
-		fmt.Fprintf(errOut, "invalid --level %d: must be 1, 2, 3, or 4\n", *levelNum)
-		return 2
+	if level != 0 {
+		if view == "chat" {
+			fmt.Fprintln(errOut, "--view chat cannot be combined with --level")
+			return 2
+		}
+		view = "code"
 	}
 	if *width < 0 {
-		fmt.Fprintf(errOut, "invalid --width %d: must be >= 0\n", *width)
+		fmt.Fprintln(errOut, "invalid --width: must be >= 0")
 		return 2
+	}
+	chatEnabled := getenv("CONTROLROD_CHAT") == "1"
+	if view == "chat" && !chatEnabled {
+		fmt.Fprintln(errOut, "Chat is disabled. Enable the pilot or choose --view code.")
+		return 1
 	}
 
 	apiURL := resolveTUIAPIURL(*apiFlag, getenv)
-	token := strings.TrimSpace(*tokenFlag)
-	if token == "" {
-		token = readCLIToken(getenv)
+	token := ""
+	// Explicit read-only Chat has no need to open even the CLI token file.
+	if !*demo && !(view == "chat" && (*once || !tui.Interactive(in, out))) {
+		token = strings.TrimSpace(*tokenFlag)
+		if token == "" {
+			token = readCLIToken(getenv)
+		}
 	}
 
 	defaultRepo, _ := os.Getwd()
@@ -65,15 +107,18 @@ func runTUICLIWithEnv(args []string, getenv func(string) string, in io.Reader, o
 	defer stop()
 
 	cfg := tui.Config{
-		APIURL:       apiURL,
-		Token:        token,
-		Demo:         *demo,
-		Once:         *once,
-		InitialLevel: tui.ViewLevel(*levelNum),
-		NoColor:      *noColor,
-		Width:        *width,
-		DefaultRepo:  defaultRepo,
-		AppURL:       appURL(apiURL, getenv),
+		APIURL:         apiURL,
+		Token:          token,
+		Demo:           *demo,
+		Once:           *once,
+		InitialLevel:   level,
+		InitialView:    view,
+		ChatEnabled:    chatEnabled,
+		ChatAccessible: chatEnabled && getenv("CONTROLROD_CHAT_ACCESSIBLE") == "1",
+		NoColor:        *noColor,
+		Width:          *width,
+		DefaultRepo:    defaultRepo,
+		AppURL:         appURL(apiURL, getenv),
 	}
 
 	if err := tui.Run(ctx, cfg, in, out); err != nil {

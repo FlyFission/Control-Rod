@@ -24,6 +24,7 @@ const entry = (principal: Principal, signature: Signature, spec: string, marking
   ({ principal, signature, spec, ...(markings ? { markings } : {}) });
 
 export const COMMANDS = {
+  "chat.private": entry("member-or-system", "none", "operational"),
   // Authentication bookkeeping. Credential registration is a 10.2 row; the rest is operational.
   "auth.challenge-issue": entry("member-or-system", "none", "operational"),
   "auth.challenge-consume": entry("member-or-system", "none", "operational"),

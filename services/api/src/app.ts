@@ -1,3 +1,4 @@
+import { chatRoutes, type ChatOptions } from "./chat/routes.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { environmentSecrets, maskLines } from "./secret-mask.js";
 import { passkeysOn } from "./passkeys.js";
@@ -154,6 +155,7 @@ export const STREAM_REPLAY_MAX = 5000;
 export const STREAM_HEARTBEAT_MS = 10_000;
 
 export interface AppOptions {
+  chat?: ChatOptions;
   db: Db;
   /** Where unhandled errors are reported. Default: one line on standard error with the stack. */
   onError?: (err: unknown) => void;
@@ -692,6 +694,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   preparationRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { id: string }).id), auth);
   repoRoutes(app, person, () => checkoutsHeld(db));
   grantRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { packageId: string }).packageId));
+  const chat = opts.chat ?? (process.env.CONTROLROD_CHAT === "1" ? { model: process.env.CONTROLROD_CHAT_MODEL ?? "", challenger: process.env.CONTROLROD_CHAT_CHALLENGER ?? "" } : undefined);
+  if (chat) app.register(async scoped => chatRoutes(scoped, db, chat, ajv), { prefix: "/chat" });
+  else app.get("/chat/capabilities", async () => ({enabled:false,model:"",challenge:false}));
   workflowRoutes(app, db, cfg.root, async (req) => callerFor(db, await person(req)));
 
   /* ---- workspace projects (audited project defaults & soft-archive) ---- */
@@ -1757,10 +1762,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   if (opts.webDir && existsSync(opts.webDir)) {
+    if (chat) app.addHook("onRequest", async (req, reply) => {
+      if (req.method === "GET" && req.url === "/" && req.headers.accept?.includes("text/html")) {
+        return reply.header("cache-control", "no-store").redirect("/?launch=1");
+      }
+    });
     // The app's pages share paths with the API (/office, /packages/:id). A browser navigation asks
     // for HTML first; it gets the app, and the app's own fetches get JSON.
-    // With a tile source set, the shell goes out with the tile meta tag; with none, it is the file as built.
-    const sendIndex = tiles.source ? indexSender(join(opts.webDir, "index.html"), tiles.source) : undefined;
+    // Only opt-in installations need a tile or Chat marker in the document head.
+    const sendIndex = tiles.source || chat ? indexSender(join(opts.webDir, "index.html"), tiles.source, !!chat) : undefined;
     app.addHook("onRequest", async (req, reply) => {
       const accept = req.headers.accept ?? "";
       // Output links open the file itself, never the app.

@@ -1,0 +1,22 @@
+[
+  ["Where is sealChallenge defined?", "seals.ts exports sealChallenge for human signatures.", "sealChallenge"],
+  ["Where is sealchallenge defined?", "The lowercase sealchallenge alias is deprecated.", "sealchallenge"],
+  ["Locate src/chat/evidence.ts", "src/chat/evidence.ts handles attached text.", "src/chat/evidence.ts"],
+  ["Who owns WP-12?", "WP-12 belongs to the budget group.", "WP-12"],
+  ["Who owns WP-120?", "WP-120 belongs to the verification group.", "WP-120"],
+  ["Find PR-421", "PR-421 applies to the archived build.", "PR-421"],
+  ["Which run names Ubuntu 24.04?", "Ubuntu 24.04 builder ran on candidate amber.", "24.04"],
+  ["Which run names Ubuntu 26.04?", "Ubuntu 26.04 checker ran on candidate blue.", "26.04"],
+  ["Where is the prepared_release flag?", "prepared_release is disabled by default.", "prepared_release"],
+  ["Which entry mentions runUser?", "The runUser entry checks run visibility.", "runUser"],
+  ["How often is inspection required?", "Inspection is required quarterly.", null],
+  ["What triggers supervisor review?", "A missing inspection record requires supervisor review.", null],
+  ["What is exempt?", "Spare parts are exempt from inspection.", null],
+  ["What is the cancellation limit?", "Cancellation stops the active turn.", null],
+  ["What is the consent deadline?", "Consent expires before a new disclosure.", null],
+  ["How is access revoked?", "Deleting a membership removes access.", null],
+  ["Where are proposal drafts held?", "Proposal drafts are held in private storage.", null],
+  ["What applies to browser pairing?", "Browser pairing needs an authenticated actor.", null],
+  ["What does the duplicate request return?", "Duplicate requests replay the original response.", null],
+  ["Which file contains the revision history?", "The revision history lives in the change ledger.", null]
+]

@@ -1,0 +1,270 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ChatFrame.json",
+    "anyOf": [
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "const": "stage"
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "const": "delta"
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "const": "source"
+                },
+                "citation": {
+                    "anyOf": [
+                        {
+                            "$ref": "#/$defs/ChatPassage"
+                        },
+                        {
+                            "$ref": "#/$defs/ChatCell"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind",
+                "citation"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "const": "finished"
+                },
+                "state": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "const": "completed"
+                        },
+                        {
+                            "type": "string",
+                            "const": "failed"
+                        },
+                        {
+                            "type": "string",
+                            "const": "cancelled"
+                        },
+                        {
+                            "type": "string",
+                            "const": "interrupted"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind",
+                "state"
+            ]
+        }
+    ],
+    "description": "The JSON payload of a single SSE data field.",
+    "unevaluatedProperties": false,
+    "type": "object",
+    "$defs": {
+        "ChatPassage": {
+            "type": "object",
+            "properties": {
+                "locator": {
+                    "type": "string",
+                    "pattern": "^L[1-9][0-9]*$"
+                }
+            },
+            "required": [
+                "locator"
+            ],
+            "allOf": [
+                {
+                    "$ref": "#/$defs/ChatCitation"
+                }
+            ]
+        },
+        "ChatCell": {
+            "type": "object",
+            "properties": {
+                "locator": {
+                    "type": "string",
+                    "pattern": "^R[1-9][0-9]*C[1-9][0-9]*$"
+                },
+                "row": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 2147483647
+                },
+                "column": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 2147483647
+                },
+                "keyHeader": {
+                    "type": "string"
+                },
+                "rowKey": {
+                    "type": "string"
+                },
+                "header": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "unit": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "locator",
+                "row",
+                "column",
+                "keyHeader",
+                "rowKey",
+                "header",
+                "label",
+                "unit"
+            ],
+            "allOf": [
+                {
+                    "$ref": "#/$defs/ChatCitation"
+                }
+            ]
+        },
+        "ChatCitation": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "sourceId": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "authority": {
+                    "type": "string"
+                },
+                "date": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "historical": {
+                    "type": "boolean"
+                },
+                "digest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "SHA-256 of the entire attached text."
+                },
+                "excerptDigest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "SHA-256 of the exact quote."
+                },
+                "quote": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "sourceId",
+                "revision",
+                "title",
+                "authority",
+                "date",
+                "historical",
+                "digest",
+                "excerptDigest",
+                "quote"
+            ]
+        }
+    }
+}

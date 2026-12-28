@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,7 +21,12 @@ func StartSession(argv []string, dir, what string, cols, rows int) (*Session, er
 			cmd.Dir = dir
 		}
 	}
-	cmd.Env = append(os.Environ(), "CONTROLROD_SESSION=1")
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "CONTROLROD_CHAT_TOKEN=") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	cmd.Env = append(cmd.Env, "CONTROLROD_SESSION=1")
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(max(1, cols)), Rows: uint16(max(1, rows))})
 	if err != nil {
 		return nil, err

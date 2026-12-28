@@ -630,7 +630,10 @@ async function start() {
 function verify(files) {
   const built = ensureApiDist(root, "verify-bundle.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
+  const r = spawnSync(process.execPath, [join(root, "services", "api", "dist", "verify-bundle.js"), ...files], {
+    stdio: "inherit",
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", CONTROLROD_CLI_NAME: me },
+  });
   process.exit(r.status ?? 1);
 }
 
@@ -642,7 +645,10 @@ function verify(files) {
 function receipt(args) {
   const built = ensureApiDist(root, "pr-receipt.js");
   if (built !== 0) process.exit(built);
-  const r = spawnSync("node", [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], { stdio: "inherit", env: { ...process.env, CONTROLROD_CLI_NAME: me } });
+  const r = spawnSync(process.execPath, [join(root, "services", "api", "dist", "pr-receipt.js"), ...args], {
+    stdio: "inherit",
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", CONTROLROD_CLI_NAME: me },
+  });
   process.exit(r.status ?? 1);
 }
 
@@ -1252,7 +1258,7 @@ const program = new Command()
   .showSuggestionAfterError(true)
   .addHelpText(
     "after",
-    `\nAgent CLIs:\n  agents [check]        which agent CLIs are installed and signed in\n  agents update         update Claude Code, Codex and the others, asking before each\n\nYour records live in ${home}.`,
+    `\nAgent CLIs & daemon checks:\n  agents [check]        which agent CLIs are installed and signed in\n  agents update         update Claude Code, Codex and the others, asking before each\n  check                 run a cross-vendor check against a diff and criteria\n  aibom                 generate an AI bill of materials for a repository range\n  audit                 inspect or export the local audit log\n  readiness             check whether a workspace is ready for agent runs\n  runtimes              check which agent runtimes and sandboxes are ready\n  tui                   open the terminal view of cards and runs\n\nYour records live in ${home}.`,
   );
 
 // `controlrod start` is the one step: it checks the machine, builds when needed, frees database
@@ -1392,7 +1398,7 @@ program.command("bench").description(`Control Rod's own cross-vendor checking be
   .action(() => undefined);
 
 // tui, audit, aibom, firewall-check and overlay are the governance commands (governance/README.md).
-const DAEMON_COMMANDS = new Set(["agents", "check", "runtimes", "sandbox-args", "attestation-public", "daemon", "tui", "audit", "aibom", "firewall-check", "overlay"]);
+const DAEMON_COMMANDS = new Set(["agents", "check", "readiness", "runtimes", "sandbox-args", "attestation-public", "daemon", "tui", "audit", "aibom", "firewall-check", "overlay"]);
 const args = process.argv.slice(2);
 const { taskFromArgs } = await import("./lib/cards.mjs");
 const known = new Set(program.commands.flatMap((c) => [c.name(), ...c.aliases()]));

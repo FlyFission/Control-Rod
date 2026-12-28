@@ -692,7 +692,9 @@ test("the controlrod help lists the everyday commands and typos get a suggestion
   const env = { ...process.env, CONTROLROD_CLI: "1" };
   const help = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs")], { encoding: "utf8", env });
   assert.equal(help.status, 0);
-  for (const c of ["start", "stop", "restart", "status", "open", "logs", "update", "doctor", "agents update"]) assert.match(help.stdout, new RegExp(`\\b${c}\\b`));
+  for (const c of ["start", "stop", "restart", "status", "open", "logs", "update", "doctor", "agents update", "check", "aibom", "audit", "readiness", "runtimes", "tui"]) {
+    assert.match(help.stdout, new RegExp(`\\b${c}\\b`));
+  }
   assert.match(help.stdout, /^Usage: controlrod/);
   const typo = spawnSync(process.execPath, [join(repoRoot, "scripts", "cr.mjs"), "stpo"], { encoding: "utf8", env });
   assert.notEqual(typo.status, 0);
@@ -746,13 +748,24 @@ test("folders list lists like bare folders", () => {
   assert.equal(list.stdout, bare.stdout);
 });
 
-test("verify and receipt name the command they were run as", () => {
+test("verify and receipt name the command they were run as and use process.execPath without system node on PATH", () => {
   const env = { ...process.env, CONTROLROD_CLI: "1" };
   const cr = join(repoRoot, "scripts", "cr.mjs");
   const v = spawnSync(process.execPath, [cr, "verify"], { encoding: "utf8", env });
   assert.match(v.stderr, /Usage: controlrod verify/);
   const r = spawnSync(process.execPath, [cr, "receipt"], { encoding: "utf8", env });
   assert.match(r.stderr, /Usage: controlrod receipt/);
+  // Packaged desktop installs have no `node` on PATH: verify and receipt must spawn process.execPath.
+  const emptyBin = tmp("no-node");
+  const packagedEnv = { ...env, PATH: emptyBin, CONTROLROD_PACKAGED: "1" };
+  const vPackaged = spawnSync(process.execPath, [cr, "verify"], { encoding: "utf8", env: packagedEnv });
+  assert.match(vPackaged.stderr, /Usage: controlrod verify/);
+  const rPackaged = spawnSync(process.execPath, [cr, "receipt"], { encoding: "utf8", env: packagedEnv });
+  assert.match(rPackaged.stderr, /Usage: controlrod receipt/);
+  const src = readFileSync(cr, "utf8");
+  assert.match(src, /DAEMON_COMMANDS = new Set\(\[[^\]]*"readiness"/);
+  assert.match(src, /spawnSync\(process\.execPath, \[join\(root, "services", "api", "dist", "verify-bundle\.js"\), \.\.\.files\], \{\s*stdio: "inherit",\s*env: \{ \.\.\.process\.env, ELECTRON_RUN_AS_NODE: "1", CONTROLROD_CLI_NAME: me \},/s);
+  assert.match(src, /spawnSync\(process\.execPath, \[join\(root, "services", "api", "dist", "pr-receipt\.js"\), \.\.\.args\], \{\s*stdio: "inherit",\s*env: \{ \.\.\.process\.env, ELECTRON_RUN_AS_NODE: "1", CONTROLROD_CLI_NAME: me \},/s);
 });
 
 // ---------- the installed app ----------

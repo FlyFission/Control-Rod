@@ -1,6 +1,6 @@
 # Chat pilot for local development
 
-**Scope** · Opt-in development build for disposable synthetic data. The TypeSpec contract, installer and protected CLI flags still require review. This build does not start a job from a question or import a proposal. Keep normal Control Rod installations on their existing version.
+**Scope** · Opt-in development build for disposable synthetic data. The API contract and CLI were reviewed for this draft. Installer and release decisions remain separate. This build does not start a job from a question or import a proposal. Keep normal Control Rod installations on their existing version.
 
 **Terminal command change** · In this build, even with Chat off, `/code` selects Code and `/c` no longer starts a coding agent. Use the exact `/agent` command in Code to launch one. In the pilot, select a view with the Chat and Code controls or type `/chat` and `/code`. Switching views does not move private conversation text into a task.
 

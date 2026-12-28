@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -238,6 +239,15 @@ func (c *ChatClient) perform(ctx context.Context, out chan<- chatResult, act Act
 		r.err = c.json(ctx, "turns/"+r.turn+"/cancel", struct{}{}, nil)
 	case ActionChatSend:
 		r.op = "accepted"
+		if !st.Binding.paired() || len(st.Turns) == 0 {
+			r.err = badChatResponse
+			break
+		}
+		last := st.Turns[len(st.Turns)-1]
+		if st.Binding.subscription() && !last.Lookup && !st.Binding.permits(last.Destinations, act.Reason == "council") {
+			r.err = badChatResponse
+			break
+		}
 		if r.thread == "" {
 			var thread ChatThread
 			r.err = c.json(ctx, "threads", struct{}{}, &thread)
@@ -256,8 +266,11 @@ func (c *ChatClient) perform(ctx context.Context, out chan<- chatResult, act Act
 		uuid[8] = (uuid[8] & 63) | 128
 		key := fmt.Sprintf("%x-%x-%x-%x-%x", uuid[:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:])
 		msg := map[string]any{"question": act.PromptText, "depth": act.Reason, "requestKey": key}
-		last := st.Turns[len(st.Turns)-1]
-		if last.useChallenger && st.ChallengeOf == "" && !st.Table && act.Reason != "council" {
+		if st.Binding.subscription() {
+			if !last.Lookup {
+				msg["destinations"] = last.Destinations
+			}
+		} else if last.useChallenger && st.ChallengeOf == "" && !st.Table && act.Reason != "council" {
 			msg["seat"] = "challenger"
 		}
 		if parent := last.ParentTurnID; parent != "" {
@@ -414,7 +427,7 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 	if s.Revoked {
 		return
 	}
-	if r.op != "capabilities" && r.binding != s.Binding {
+	if r.op != "capabilities" && !r.binding.same(s.Binding) {
 		return
 	}
 	if r.err == chatStatus(401) || r.err == chatStatus(403) {
@@ -431,7 +444,7 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 			}
 			return
 		}
-		if s.Binding.paired() && r.binding != s.Binding {
+		if s.Binding.paired() && !r.binding.same(s.Binding) {
 			s.revoke()
 			return
 		}
@@ -474,7 +487,7 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		s.Loading = false
 		s.Notice = ""
 		// A delayed reply must never move private work to a new thread or branch.
-		if s.Dialog != "" || s.Draft != "" || s.Source != "" || (r.op == "restore" && (opening.depth != s.Depth || opening.alternate != s.UseChallenger)) {
+		if s.Dialog != "" || s.Draft != "" || s.Source != "" || (r.op == "restore" && (opening.depth != s.Depth || opening.alternate != s.UseChallenger || !slices.Equal(opening.recipients, s.recipients))) {
 			s.Notice = "Thread unchanged. Finish editing before switching."
 			return
 		}
@@ -530,6 +543,17 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		if last.TurnID == r.turn && saved.TurnID == r.turn && last.Seq == saved.Seq && last.State == "completed" && saved.State == last.State {
 			// A delayed receipt must not turn a different record into a
 			// completed comparison. Keep the live text and unresolved route.
+			if !slices.Equal(last.Destinations, saved.Destinations) {
+				// A source check with no matches stays on the host. Only
+				// drop the proposed recipient for that exact saved turn.
+				if len(last.Destinations) != 1 || saved.Destinations != nil || saved.Model != "Source check" ||
+					(saved.Depth != "grounded" && saved.Depth != "research") || len(saved.Citations) != 0 || len(last.Citations) != 0 ||
+					last.ChallengeOf != "" || saved.ChallengeOf != "" || last.ParentTurnID != saved.ParentTurnID ||
+					saved.Question != last.Question || saved.Answer != last.Answer {
+					return
+				}
+				last.Destinations = nil
+			}
 			if last.ChallengeOf != "" && (saved.ChallengeOf != last.ChallengeOf || saved.ParentTurnID != last.ParentTurnID ||
 				saved.Question != last.Question || saved.Model != last.Model || saved.Answer != last.Answer ||
 				saved.Lookup || saved.Seats != nil || !samePassages(saved.Citations, last.Citations)) {
@@ -563,8 +587,8 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 					// A challenge is never an ordinary question. Keep any staged
 					// draft separate, including its sources and model.
 					s.Turns = s.Turns[:len(s.Turns)-1]
-				} else if s.Draft == "" && s.Depth == "" && !s.UseChallenger && sameSource && s.Dialog == "" {
-					s.Depth, s.UseChallenger = scope.depth, scope.alternate
+				} else if s.Draft == "" && s.Depth == "" && !s.UseChallenger && len(s.recipients) == 0 && sameSource && s.Dialog == "" {
+					s.Depth, s.UseChallenger, s.recipients = scope.depth, scope.alternate, scope.recipients
 					s.Fork, s.ForkParent = scope.fork, scope.forkParent
 					s.Draft = DraftOf(last.Question)
 					s.Cursor = len([]rune(s.Draft))

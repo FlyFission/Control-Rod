@@ -9,7 +9,7 @@ import { ChatSession } from "./session.js";
 
 afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
 
-async function mount(enabled = true, marked = true, model = "first", turns: unknown[] = [], threadId = "t") {
+async function mount(enabled = true, marked = true, model = "first", turns: unknown[] = [], threadId = "t", providers?: string[]) {
   if (marked) {
     const marker = document.createElement("meta");
     marker.name = "controlrod-chat";
@@ -20,7 +20,9 @@ async function mount(enabled = true, marked = true, model = "first", turns: unkn
   server.use(
     http.get("*/chat/capabilities", () => {
       probe();
-      return HttpResponse.json({ enabled, model, challenger: "other", challenge: !!model });
+      return HttpResponse.json(providers
+        ? { enabled, cost: "subscription", model, providers, challenger: providers[1], challenge: providers.length > 1 }
+        : { enabled, cost: "local", model, challenger: "other", challenge: !!model });
     }),
     http.get("*/chat/threads/t", () => HttpResponse.json({ id: threadId, turns, proposals: [] })),
   );
@@ -245,4 +247,171 @@ it("keeps unsent notes on their original turn when the terminal appends a reply"
   expect(screen.getByText("Terminal follow-up")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
   expect(draft.value).toBe("Browser notes");
+});
+
+const providers = ["codex", "claude", "opencode-go/example"];
+async function subscription(turns: unknown[] = [], pool = providers) {
+  const sent = vi.fn();
+  server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
+    sent(await request.json());
+    return HttpResponse.json({ message: "Declined", code: "conflict" }, { status: 409 });
+  }));
+  const { qc } = await mount(true, true, pool[0], turns, "t", pool);
+  const input = await screen.findByRole("textbox", { name: "Message" });
+  const ask = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  return { sent, input, ask, qc };
+}
+
+it("reviews a named provider before every subscription send, including after a refusal", async () => {
+  const { sent, ask, input } = await subscription();
+  fireEvent.click(screen.getByRole("button", { name: /^Provider · / }));
+  fireEvent.click(screen.getByRole("button", { name: /^opencode-go/ }));
+  ask("A public example");
+  const panel = within(screen.getByRole("region", { name: "Review subscription send" }));
+  expect(panel.getByText("A public example")).toBeDefined();
+  expect(panel.getByText(/quota.*charges/i)).toBeDefined();
+  expect(panel.getByText(/public or sample/i)).toBeDefined();
+  expect(panel.getByRole("button", { name: /Confirm.*opencode-go/ })).toBeDefined();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(sent).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: /Confirm.*opencode-go/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  expect(sent).toHaveBeenCalledWith(expect.objectContaining({ destinations: ["opencode-go/example"], question: "A public example" }));
+  expect(sent.mock.calls[0]?.[0]).not.toHaveProperty("seat");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(screen.getByRole("button", { name: /Confirm.*opencode-go/ })).toBeDefined();
+  expect(sent).toHaveBeenCalledTimes(1);
+});
+
+it("confirms Council in selection order and blocks a single remaining provider", async () => {
+  const { sent, ask } = await subscription();
+  fireEvent.click(screen.getByRole("button", { name: /Depth · Auto/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Council.*providers/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Provider · / }));
+  const toggle = (name: RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+  toggle(/^ChatGPT plan/);
+  ask("A public question");
+  expect(screen.queryByRole("button", { name: /Confirm/ })).toBeNull();
+  expect(sent).not.toHaveBeenCalled();
+  toggle(/^opencode-go/);
+  toggle(/^ChatGPT plan/);
+  toggle(/^Done/);
+  ask("A public question");
+  expect(sent).not.toHaveBeenCalled();
+  const review = within(screen.getByRole("region", { name: "Review subscription send" }));
+  expect(review.getByText(/No chat history.*formal/i)).toBeDefined();
+  fireEvent.click(review.getByRole("button", { name: /Confirm.*claude, opencode-go\/example, ChatGPT plan \(codex\)/ }));
+  await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+  expect(sent.mock.calls[0]?.[0]).toEqual({
+    requestKey: expect.any(String), destinations: ["claude", "opencode-go/example", "codex"],
+    question: "A public question", depth: "council", parentTurnId: null,
+  });
+});
+
+const external = { ...original, model: "codex", destinations: ["codex"] };
+
+it("challenges with a different subscription provider and only the original evidence, despite a TSV draft", async () => {
+  const { sent, input } = await subscription([external]);
+  fireEvent.change(input, { target: { value: "Unsent draft" } });
+  fireEvent.click(screen.getByRole("button", { name: /Sources/ }));
+  fireEvent.change(screen.getByLabelText("Source title"), { target: { value: "private.tsv" } });
+  fireEvent.change(screen.getByLabelText("Paste or review text"), { target: { value: "Data" } });
+  fireEvent.click(screen.getByRole("button", { name: "Attach text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  fireEvent.click(screen.getByRole("button", { name: "Second opinion" }));
+  const panel = within(screen.getByRole("region", { name: "Second opinion" }));
+  expect(panel.getByText(passage.quote)).toBeDefined();
+  expect(panel.queryByText("private.tsv")).toBeNull();
+  expect(panel.queryByRole("option", { name: /codex/ })).toBeNull();
+  fireEvent.change(panel.getByRole("combobox", { name: /Provider/ }), { target: { value: "opencode-go/example" } });
+  expect(sent).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole("button", { name: /Confirm.*opencode-go/ }));
+  await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+  expect(sent.mock.calls[0]?.[0]).toEqual({
+    requestKey: expect.any(String), destinations: ["opencode-go/example"], question: original.question, depth: "auto", challengeOf: "base", parentTurnId: null,
+  });
+});
+
+it("does not imply that stored subscription answers ran locally after switching installations", async () => {
+  await mount(true, true, "codex", [external, { ...opinion, model: "claude", destinations: ["claude"] }]);
+  fireEvent.click(await screen.findByRole("button", { name: "Compare answers" }));
+  const panel = within(screen.getByRole("region", { name: "Compare answers" }));
+  expect(panel.queryByText(/local runtime/i)).toBeNull();
+  expect(panel.getByText(/subscription/i)).toBeDefined();
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: /Why/ }));
+  expect(within(screen.getByRole("region", { name: "About this answer" })).getByText("Subscription · claude")).toBeDefined();
+});
+
+it("previews only consecutive Quick history from this provider and invalidates review on edit", async () => {
+  const base = { ...external, depth: "quick", citations: [] };
+  const { ask, input, sent } = await subscription([
+    { ...base, question: "Older conversation" },
+    { ...base, turnId: "middle", parentTurnId: "base", destinations: undefined, question: "Local conversation" },
+    { ...base, turnId: "head", parentTurnId: "middle", question: "Recent conversation", answer: "Public reply" },
+  ]);
+  ask("Next?");
+  const review = within(screen.getByRole("region", { name: "Review subscription send" }));
+  expect(review.getByText("Recent conversation")).toBeDefined();
+  expect(review.getByText("Public reply")).toBeDefined();
+  expect(review.queryByText("Older conversation")).toBeNull();
+  expect(review.queryByText("Local conversation")).toBeNull();
+  fireEvent.change(input, { target: { value: "Revise this" } });
+  expect(screen.queryByRole("button", { name: /Confirm/ })).toBeNull();
+  expect(sent).not.toHaveBeenCalled();
+});
+
+it("keeps direct TSV lookups on the server without provider consent or destinations", async () => {
+  const { ask, sent } = await subscription();
+  fireEvent.click(screen.getByRole("button", { name: /Sources/ }));
+  fireEvent.change(screen.getByLabelText("Source title"), { target: { value: "example.tsv" } });
+  fireEvent.change(screen.getByLabelText("Paste or review text"), { target: { value: "key\tname\nA\tAmber" } });
+  fireEvent.click(screen.getByRole("button", { name: "Attach text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  ask("A name");
+  await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+  expect(sent.mock.calls[0]?.[0]).not.toHaveProperty("destinations");
+  expect(sent.mock.calls[0]?.[0]).not.toHaveProperty("seat");
+});
+
+it.each([
+  [["codex", "codex"]],
+  [["codex", "agy"]],
+  [["opencode-go/foo", "opencode-go/bar"]],
+])("rejects an ambiguous or unapproved provider list (%j)", async pool => {
+  const { ask, sent } = await subscription([], pool);
+  ask("A public question");
+  expect(screen.queryByRole("button", { name: /Confirm/ })).toBeNull();
+  expect(screen.getByText(/No subscription provider/)).toBeDefined();
+  expect(sent).not.toHaveBeenCalled();
+});
+
+it("withdraws an open confirmation after the available destinations change", async () => {
+  const pool = ["codex", "claude", "opencode-go/example"];
+  const { ask, sent, qc } = await subscription([], pool);
+  ask("Public example");
+  expect(screen.getByRole("button", { name: /Confirm.*codex/ })).toBeDefined();
+  pool.pop();
+  await qc.invalidateQueries();
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Confirm/ })).toBeNull());
+  expect(sent).not.toHaveBeenCalled();
+});
+
+it("reviews attached text and never includes earlier messages with it", async () => {
+  const { ask, sent } = await subscription([{ ...external, depth: "quick", citations: [] }]);
+  fireEvent.click(screen.getByRole("button", { name: /Sources/ }));
+  expect(screen.getByText(/selected subscription provider/i)).toBeDefined();
+  fireEvent.change(screen.getByLabelText("Paste or review text"), { target: { value: "Public notes" } });
+  fireEvent.click(screen.getByRole("button", { name: "Attach text" }));
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
+  ask("Which notes?");
+  const panel = within(screen.getByRole("region", { name: "Review subscription send" }));
+  expect(panel.getByText("Public notes")).toBeDefined();
+  expect(panel.queryByText(external.question)).toBeNull();
+  expect(panel.getByText(/No chat history/)).toBeDefined();
+  expect(sent).not.toHaveBeenCalled();
 });

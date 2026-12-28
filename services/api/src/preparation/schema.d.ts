@@ -2764,7 +2764,9 @@ export interface components {
             actor: string;
             org: string;
             /** @enum {string} */
-            cost: "local";
+            cost: "local" | "subscription";
+            /** @description Ordered destinations offered to this owner for public material only. */
+            providers?: string[];
             challenge: boolean;
         };
         "Chat.ChatCell": {
@@ -2860,6 +2862,8 @@ export interface components {
             requestKey: string;
             /** @enum {string} */
             depth?: "auto" | "quick" | "grounded" | "research" | "council";
+            /** @description Per-turn consent for public material. Requires an explicit parent and excludes seat. */
+            destinations?: string[];
             /**
              * @description Solo answers default to the primary model. The challenger must be separately
              *     configured and distinct. Omit for Council, challenge and direct table lookup.
@@ -2901,6 +2905,8 @@ export interface components {
             challengeOf?: string;
             /** @enum {boolean} */
             lookup?: true;
+            /** @description External destinations selected for this turn. Absent for local processing. */
+            destinations?: string[];
             seats?: string[];
         };
         /**

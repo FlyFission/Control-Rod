@@ -16,6 +16,7 @@ const (
 )
 
 type ChatBinding struct {
+	Providers               []string
 	Challenger              string
 	Enabled                 bool
 	Actor, Org, Model, Cost string
@@ -23,7 +24,7 @@ type ChatBinding struct {
 }
 
 func (b ChatBinding) paired() bool {
-	return b.Enabled && b.Actor != "" && b.Org != "" && b.Cost == "local"
+	return b.Enabled && b.Actor != "" && b.Org != "" && ((b.Cost == "local" && b.Providers == nil) || b.validSubscription())
 }
 func (b ChatBinding) ready() bool {
 	return b.paired() && strings.TrimSpace(b.Model) != ""
@@ -41,7 +42,7 @@ type ChatCitation struct {
 type ChatTurn struct {
 	opinionThread                      string
 	original                           *ChatTurn
-	Seats                              []string
+	Seats, Destinations                []string
 	Lookup                             bool
 	useChallenger                      bool
 	ChallengeOf                        string
@@ -55,16 +56,21 @@ type ChatThread struct{ ID, Title string }
 // Keep the submitted scope only until acknowledgement. The user may already
 // be drafting a different question by the time a refusal arrives.
 type submittedScope struct {
+	recipients                []string
 	depth, source, forkParent string
 	alternate, table, fork    bool
 }
 
 type pendingRestore struct {
+	recipients    []string
 	thread, depth string
 	alternate     bool
 }
 
 type ChatState struct {
+	opponent                                        string
+	panel                                           []string
+	recipients                                      []string
 	opening                                         pendingRestore
 	submitted                                       submittedScope
 	Table, UseChallenger                            bool
@@ -128,6 +134,8 @@ func askCard(s AppState) AppState {
 func (c *ChatState) dialog(title, body string, choices ...string) {
 	c.Dialog, c.Info, c.Options, c.Selected = title, body, choices, 0
 	c.DialogOffset = 0
+	c.panel = nil
+	c.opponent = ""
 }
 
 func stopChat(s AppState) (AppState, Action) {
@@ -245,10 +253,18 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 		if n := len(c.Turns); n > 0 {
 			last := c.Turns[n-1]
 			if last.Depth != "" {
-				why = last.Depth + " · " + last.Reason + " · " + last.Model
+				label := last.Model
+				if len(last.Destinations) > 0 {
+					label = "Subscription · " + strings.Join(providerLabels(last.Destinations), ", ")
+				}
+				why = "Last turn · " + last.Depth + " · " + last.Reason + " · " + label
 			}
 		}
-		c.dialog("Route", chatRoute(*c)+"\nPrivate thread · local only · no web or tools.\n"+why)
+		scope := "Next turn · local only · no web or tools."
+		if c.Binding.subscription() && !c.Table {
+			scope = subscriptionWarning
+		}
+		c.dialog("Route", chatRoute(*c)+"\n"+scope+"\n"+why)
 	case "/sources":
 		var lines []string
 		if n := len(c.Turns); n > 0 {
@@ -280,6 +296,8 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 	case "/challenge":
 		if reason := c.secondOpinionUnavailable(); reason != "" {
 			c.dialog("Second opinion", reason)
+		} else if c.Binding.subscription() {
+			c.pickOpponent()
 		} else {
 			last := c.Turns[len(c.Turns)-1]
 			var preview strings.Builder
@@ -294,7 +312,9 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 	case "/research":
 		c.dialog("Research", "Next turn uses selected text only. No web search.", "Cancel", "Use Research")
 	case "/council":
-		if c.twoModels() {
+		if c.Binding.subscription() {
+			c.openPanel()
+		} else if c.twoModels() {
 			c.dialog("Council", c.councilRoute(), "Cancel", "Use Council")
 		} else {
 			c.dialog("Council", "Two distinct approved local models are required.")
@@ -399,7 +419,15 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 	case KeyDown, KeyTab:
 		c.Selected = min(max(0, len(c.Options)-1), c.Selected+1)
 	case KeyEnter:
-		title, index := c.Dialog, c.Selected
+		if c.Dialog == "Council providers" {
+			c.choosePanel(c.Selected)
+			return s, Action{}
+		}
+		title, index, preview := c.Dialog, c.Selected, c.Info
+		opponent := c.opponent
+		if title == "Second provider" && index < len(c.Options) {
+			opponent = c.Options[index]
+		}
 		c.dialog("", "")
 		switch title {
 		case "Save local brief":
@@ -409,6 +437,15 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 				return s, Action{Kind: ActionChatExport}
 			}
 			c.exportPlan = chatExportPlan{}
+		case "Next provider":
+			if index < len(c.Binding.Providers) {
+				c.recipients = []string{c.Binding.Providers[index]}
+				c.Notice = "Next solo answer · " + c.nextModel()
+			}
+		case "Confirm external send":
+			if index == 1 && c.Binding.subscription() && !c.Table && preview != "" && preview == c.disclosure(c.question(), c.destinations()) {
+				return sendConfirmed(s, c.question(), c.destinations())
+			}
 		case "Next model":
 			c.UseChallenger = index == 1
 			c.Notice = "Next solo answer · " + c.nextModel()
@@ -426,11 +463,7 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 			}
 		case "Confirm scope":
 			if index == 1 {
-				q := strings.TrimSpace(c.Draft)
-				if strings.HasPrefix(c.Draft, "//") {
-					q = q[1:]
-				}
-				return sendChat(s, q)
+				return sendChat(s, c.question())
 			}
 		case "Hold brief", "Withdraw hold", "/proposals", "/withdraw":
 			a := c.proposalAction(title, index)
@@ -449,35 +482,42 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 		case "Refresh":
 			if index == 1 {
 				c.Loading = true
-				c.opening = pendingRestore{c.ThreadID, c.Depth, c.UseChallenger}
+				c.opening = pendingRestore{c.recipients, c.ThreadID, c.Depth, c.UseChallenger}
 				return s, Action{Kind: ActionChatRestore, Path: c.ThreadID, Reason: "refresh"}
 			}
 		case "Council", "Research":
 			if index == 1 {
-				c.Depth = title
+				c.selectDepth(title)
 			}
 		case "Next turn":
-			if depths[index] == "Council" && !c.twoModels() {
-				c.Notice = "Council needs two approved local models. Preference unchanged."
-			} else {
-				c.Depth = depths[index]
-				c.Notice = c.Depth + " selected for the next message."
-			}
+			c.selectDepth(depths[index])
 		case "Threads":
 			if index < len(c.Threads) && c.Draft == "" && c.Source == "" && !c.Busy && !c.Loading {
 				id := c.Threads[index].ID
 				c.Loading = true
-				c.opening = pendingRestore{id, c.Depth, c.UseChallenger}
+				c.opening = pendingRestore{c.recipients, id, c.Depth, c.UseChallenger}
 				c.Notice = "Opening thread…"
 				return s, Action{Kind: ActionChatRestore, Path: id}
 			}
+		case "Second provider":
+			if info := c.opinionDisclosure(opponent); info != "" {
+				c.dialog("Second opinion", info, "Cancel", "Confirm public or sample data and send")
+				c.opponent = opponent
+			}
 		case "Second opinion":
 			if index == 1 && c.secondOpinionUnavailable() == "" {
+				var confirmed []string
+				if c.Binding.subscription() {
+					if preview == "" || preview != c.opinionDisclosure(opponent) {
+						return s, Action{}
+					}
+					confirmed = []string{opponent}
+				}
 				prev := c.Turns[len(c.Turns)-1]
 				c.ChallengeOf = prev.TurnID
 				depth, alternate := c.Depth, c.UseChallenger
 				c.Depth = "Auto"
-				next, a := sendChat(s, prev.Question)
+				next, a := sendConfirmed(s, prev.Question, confirmed)
 				next.Chat.Depth, next.Chat.UseChallenger = depth, alternate
 				if a.Kind != ActionChatSend {
 					next.Chat.ChallengeOf = ""
@@ -490,6 +530,10 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 }
 
 func sendChat(s AppState, text string) (AppState, Action) {
+	return sendConfirmed(s, text, nil)
+}
+
+func sendConfirmed(s AppState, text string, confirmed []string) (AppState, Action) {
 	c := &s.Chat
 	switch {
 	case len(text) > 8192:
@@ -502,28 +546,31 @@ func sendChat(s AppState, text string) (AppState, Action) {
 		c.Turns = append(c.Turns, ChatTurn{Question: text, Answer: "Offline sample. This message stays in memory. No model is connected.", State: "completed"})
 		c.Draft, c.Cursor, c.Depth = "", 0, ""
 	case !c.canSend():
-		c.Notice = "Pair a local model or select a TSV table in Sources. Draft kept."
+		c.Notice = "Pair a configured provider or select a TSV table. Draft kept."
 	case c.Depth == "Council" && c.Table:
 		c.dialog("Council", "A TSV lookup cannot run Council. Choose Auto or clear the table.")
+	case c.Depth == "Council" && c.Binding.subscription() && !c.twoModels():
+		c.openPanel()
 	case c.Depth == "Council" && !c.twoModels():
 		c.dialog("Council", "Two distinct approved local models are required.")
 	case (c.Depth == "Research" || c.Depth == "Grounded") && c.Source == "":
 		c.dialog(c.Depth, "Choose text with Ctrl+P then sources. Web search is unavailable.")
 	case c.Depth == "Quick" && c.Source != "":
 		c.dialog("Quick", "Switch to Auto or remove the selected text.")
+	case c.Binding.subscription() && (!c.Table || c.ChallengeOf != "") && confirmed == nil:
+		if preview := c.disclosure(text, c.destinations()); preview != "" && c.ChallengeOf == "" {
+			c.dialog("Confirm external send", preview, "Cancel", "Confirm public or sample data and send")
+		} else {
+			c.Notice = "Route unresolved. Draft kept. Clear it before using /refresh."
+		}
 	default:
 		if c.ChallengeOf == "" {
-			c.submitted = submittedScope{depth: c.Depth, source: c.Source, table: c.Table, alternate: c.UseChallenger, fork: c.Fork, forkParent: c.ForkParent}
+			c.submitted = submittedScope{recipients: c.recipients, depth: c.Depth, source: c.Source, table: c.Table, alternate: c.UseChallenger, fork: c.Fork, forkParent: c.ForkParent}
+			c.recipients = nil
 			c.Fork, c.ForkParent = false, ""
 			c.Draft, c.Cursor = "", 0
 		}
-		parent := ""
-		for i := len(c.Turns) - 1; i >= 0; i-- {
-			if c.Turns[i].TurnID != "" {
-				parent = c.Turns[i].TurnID
-				break
-			}
-		}
+		parent := c.lastTurnID()
 		if c.submitted.fork {
 			parent = c.submitted.forkParent
 		}
@@ -536,7 +583,10 @@ func sendChat(s AppState, text string) (AppState, Action) {
 			model = c.alternateModel()
 		}
 		solo := c.UseChallenger && c.twoModels() && c.ChallengeOf == "" && !c.Table && depth != "council"
-		turn := ChatTurn{Question: text, State: "pending", ParentTurnID: parent, Depth: depth, ChallengeOf: c.ChallengeOf, Model: model, Lookup: c.Table && c.ChallengeOf == "", useChallenger: solo}
+		if len(confirmed) > 0 {
+			model = confirmed[0]
+		}
+		turn := ChatTurn{Destinations: confirmed, Question: text, State: "pending", ParentTurnID: parent, Depth: depth, ChallengeOf: c.ChallengeOf, Model: model, Lookup: c.Table && c.ChallengeOf == "", useChallenger: solo}
 		if c.ChallengeOf != "" {
 			original := c.Turns[len(c.Turns)-1]
 			turn.original, turn.opinionThread = &original, c.ThreadID
@@ -611,13 +661,13 @@ func updateChat(s AppState, k KeyEvent) (AppState, Action) {
 		if IsCommandDraft(c.Draft) {
 			return chatCommand(s, c.Draft, false)
 		}
-		if text := strings.TrimSpace(c.Draft); text != "" {
-			if strings.HasPrefix(c.Draft, "//") {
-				text = text[1:]
+		if text := c.question(); text != "" {
+			if c.Binding.subscription() && !c.Table {
+				return sendChat(s, text)
 			}
 			if (c.Source != "" || c.Depth == "Council" || c.UseChallenger) && !c.Busy && c.canSend() && !c.Loading {
 				route := chatRoute(*c)
-				if c.Depth == "Council" {
+				if c.Depth == "Council" && !c.Table {
 					route = c.councilRoute()
 				} else if c.UseChallenger && c.Source == "" {
 					route += "\nThe challenger may use recent conversation in this branch."

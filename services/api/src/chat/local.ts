@@ -5,7 +5,12 @@ import { Refusal } from "../refusal.js";
 import { retrieveEvidence, type Citation } from "./evidence.js";
 
 export type Message = { role: "system" | "user" | "assistant"; content: string };
-export type Provider = (model: string, messages: Message[], signal: AbortSignal) => AsyncIterable<string>;
+export type Provider = (
+  model: string,
+  messages: Message[],
+  signal: AbortSignal,
+  threadId?: string,
+) => AsyncIterable<string>;
 export const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 export function reject(message: string): never {
   throw new Refusal(400, "bad-chat-input", message);
@@ -22,7 +27,10 @@ export function prepare(body: Record<string, unknown>) {
   if (
     !/^[a-zA-Z0-9_-]+$/.test(key) ||
     Object.keys(body).some(
-      (k) => !["question", "requestKey", "depth", "parentTurnId", "challengeOf", "sources", "seat"].includes(k),
+      (k) =>
+        !["question", "requestKey", "depth", "parentTurnId", "challengeOf", "sources", "seat", "destinations"].includes(
+          k,
+        ),
     )
   )
     reject("Invalid turn request.");
@@ -51,7 +59,7 @@ export function prepare(body: Record<string, unknown>) {
   const compare =
     sources.length > 1 &&
     /\b(compare|contrast|conflict(?:s|ing)?|disagree|differences?|reconcile|research|versus|vs)\b/i.test(question);
-  // Automatic depth can spend at most one local call. A second seat always requires selection.
+  // Automatic depth can spend at most one call. A second seat always requires selection.
   const depth =
     wanted !== "auto" ? wanted : compare ? "research" : sources.length || needsSource ? "grounded" : "quick";
   if (needsSource && !sources.length && !body.challengeOf)

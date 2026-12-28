@@ -27,6 +27,9 @@ func chatRoute(c ChatState) string {
 		return "TSV only · " + c.Binding.Actor + " / " + c.Binding.Org + " · no connected model"
 	}
 	b := c.Binding
+	if b.subscription() && !c.Table {
+		return "Next · Subscription · " + c.nextModel() + " · " + b.Actor + " / " + b.Org
+	}
 	return c.nextModel() + " · Local · " + b.Actor + " / " + b.Org + " · private"
 }
 func chatStage(c ChatState) string {
@@ -61,6 +64,9 @@ func chatWindow(s AppState, tail bool) []string {
 		rest := rows
 		rows = nil
 		rows = append(rows, chatLines("You  › "+t.Question, chatWidth(s))...)
+		if len(t.Destinations) > 0 {
+			rows = append(rows, chatLines("Subscription · "+strings.Join(providerLabels(t.Destinations), ", "), chatWidth(s))...)
+		}
 		if t.Answer != "" {
 			rows = append(rows, chatLines(t.Answer, chatWidth(s))...)
 		}
@@ -112,7 +118,11 @@ func renderChatDialog(s AppState, w int) string {
 		if c.Selected == i {
 			prefix = "› "
 		}
-		rows = append(rows, prefix+ansi.Truncate(chatText(c.Options[i]), w-6, "…"))
+		label := c.Options[i]
+		if c.Dialog == "Next provider" || c.Dialog == "Second provider" {
+			label = providerLabel(label)
+		}
+		rows = append(rows, prefix+ansi.Truncate(chatText(label), w-6, "…"))
 	}
 	rows = append(rows, "Esc closes · Enter selects")
 	return strings.Join(rows, "\n")
@@ -126,14 +136,14 @@ const chatHelp = `Chat commands
 /chat · /code      Switch views. Ctrl+P keeps your draft.
 /threads · /new    Open a thread or start fresh.
 /depth · /why      Choose effort or inspect the route.
-/model · /sources  Choose a model or stage a source.
+/model · /sources  Select a provider or stage a source.
 /cite N            Read a numbered passage.
 /brief · /preview · /export   Edit, inspect or save your brief locally.
 /hold · /proposals · /withdraw    Manage private holds.
 /challenge         Preview a second opinion.
 /compare           Inspect the latest second opinion in this branch.
 /fork · /refresh   Branch or reload a saved thread.
-/council · /research   Two local models or selected text.
+/council · /research   Choose a panel or use selected text.
 /stop · Ctrl+C     Request cancellation.
 /scram · F2        Open SCRAM confirmation.
 /quit              Review active work before quitting.
@@ -230,6 +240,8 @@ func renderChat(s AppState) string {
 		hint = "Enter keeps draft"
 	case !c.canSend() && !c.Demo:
 		hint = "Send disabled"
+	case c.Binding.subscription() && !c.Table:
+		hint = "Enter reviews send"
 	}
 	b.WriteString(line(hint + " · Tab menu · /code · /threads · Ctrl+P · F1 help · F2 SCRAM"))
 	return b.String()
@@ -274,6 +286,9 @@ func (a *chatReader) announce(s AppState) string {
 		id := c.ThreadID + "/" + t.TurnID
 		if a.turn != id {
 			a.turn, a.offset = id, 0
+			if len(t.Destinations) > 0 {
+				b.WriteString("Subscription · " + chatText(strings.Join(providerLabels(t.Destinations), ", ")) + "\n")
+			}
 		}
 		if !c.Busy {
 			status += " " + t.State

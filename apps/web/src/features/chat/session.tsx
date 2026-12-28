@@ -5,7 +5,7 @@ import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { chat, stream, type Depth, type Question, type Source, type Turn } from "./client.js";
 
-export type Draft = { seat: "primary" | "challenger"; pasted?: boolean; text: string; sources: Source[]; depth: Depth };
+export type Draft = { destinations?: string[]; seat: "primary" | "challenger"; pasted?: boolean; text: string; sources: Source[]; depth: Depth };
 export function blank(): Draft { return { text: "", sources: [], depth: "auto", seat: "primary" }; }
 export const running = (t: Turn) => t.state === "running" || t.state === "pending";
 export const threadKey = (id: string) => ["chat", "thread", id];
@@ -92,7 +92,7 @@ function useChatRun() {
     };
     delete r.disconnected;
     delete r.error;
-    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for the local model";
+    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for the model";
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
@@ -157,6 +157,7 @@ function useChatRun() {
       thread, stopping: false, status: "Sending",
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
         answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
+        ...(question.destinations ? { destinations: question.destinations } : {}),
         ...(question.challengeOf ? { challengeOf: question.challengeOf } : {}),
         ...(question.sources?.some(s => /\.tsv$/i.test(s.title)) ? { lookup: true } : {}) },
     };
@@ -194,6 +195,7 @@ function useChatRun() {
       r.stopping = false;
       if (!question.challengeOf) {
         r.retryDraft = { text: question.question, pasted: true, depth: question.depth,
+          ...(question.destinations ? { destinations: question.destinations } : {}),
           seat: question.seat ?? "primary", sources: question.sources ?? [] };
       }
       r.error = explain(error, "Send was not confirmed. Check history before trying again.");

@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import EmbeddedPostgres from "embedded-postgres";
 import { preparationConfig } from "./preparation/config.js";
+import { subscriptionChat } from "./chat/subscriptions.js";
 import { buildApp } from "./app.js";
 import { hashToken, isRegistered } from "./auth.js";
 import { appOrigins, relyingPartyId } from "./host-guard.js";
@@ -29,6 +30,10 @@ const port = Number(process.env.CONTROLROD_PORT ?? 7300);
 const root = resolve(fileURLToPath(new URL("../../../", import.meta.url)));
 mkdirSync(home, { recursive: true, mode: 0o700 });
 privateDir(home);
+const subscriptions = await subscriptionChat(home).catch(() => {
+  console.error("Subscription setup failed. Check provider selection, native Claude sign-in, Go key or ChatGPT plan access. No fallback.");
+  process.exit(1);
+});
 
 /** Postgres: CONTROLROD_DATABASE_URL if set (Postgres.app, Homebrew, a server), else embedded in ~/.controlrod/pg. */
 let pgServer: EmbeddedPostgres | null = null;
@@ -190,6 +195,7 @@ const sourceConfigPath=process.env.CONTROLROD_PREPARATION_CONFIG;
 const sourceConfig=sourceConfigPath?preparationConfig(readFileSync(sourceConfigPath,"utf8")):{};
 const updateNotice = updateNoticeFor(root, home, process.env.CONTROLROD_RUNNING_COMMIT);
 const app = buildApp({
+  ...(subscriptions ? { chat: subscriptions } : {}),
   ...sourceConfig,
   db,
   root,

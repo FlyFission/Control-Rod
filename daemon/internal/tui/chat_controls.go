@@ -1,5 +1,10 @@
 package tui
 
+import (
+	"slices"
+	"strings"
+)
+
 // The composer and the keyboard menu share the same actions as slash
 // commands. Opening a control never consumes the message draft.
 const (
@@ -15,6 +20,9 @@ const (
 
 func (c ChatState) controls() []string {
 	labels := []string{"Message", "Depth", "Sources", "Second opinion", "Model", "Commands", "Code"}
+	if c.Binding.subscription() {
+		labels[focusModel] = "Provider"
+	}
 	if c.onOpinion() {
 		labels[focusOpinion] = "Compare"
 	}
@@ -30,6 +38,8 @@ func (c ChatState) secondOpinionUnavailable() string {
 		return "Offline demo. No second model is connected."
 	case !c.Binding.ready():
 		return "Pair a device to request a second opinion."
+	case c.Binding.subscription() && !c.twoModels():
+		return "A second subscription provider is required."
 	case !c.twoModels():
 		return "A different approved local model is required."
 	case c.Busy || c.Loading:
@@ -43,10 +53,12 @@ func (c ChatState) secondOpinionUnavailable() string {
 		return "Only a completed answer can be checked."
 	case last.Lookup:
 		return "A table lookup has no model answer to recheck."
-	case last.Model != c.Binding.Model && last.Model != c.Binding.Challenger:
-		return "The original model is no longer configured."
 	case last.Depth == "council" || last.Seats != nil || last.ChallengeOf != "":
 		return "This turn already has a second opinion."
+	case c.Binding.subscription() && (!c.Binding.permits(last.Destinations, false) || last.Model != last.Destinations[0]):
+		return "The original subscription provider could not be verified."
+	case !c.Binding.subscription() && (last.Destinations != nil || (last.Model != c.Binding.Model && last.Model != c.Binding.Challenger)):
+		return "The original model is no longer configured."
 	case last.Depth == "auto":
 		return "Route unconfirmed. Use /refresh before requesting a second opinion."
 	case !last.soloAnswer() || !visibleScope(last.Question) || !last.frozenScope():
@@ -68,8 +80,14 @@ func (c ChatState) focusHelp() string {
 		if reason := c.secondOpinionUnavailable(); reason != "" {
 			return reason
 		}
+		if c.Binding.subscription() {
+			return "Choose another provider. No history or original answer."
+		}
 		return "Preview a second local answer without conversation history."
 	case focusModel:
+		if c.Binding.subscription() {
+			return "Choose a subscription provider for the next message."
+		}
 		return "Choose a local model for one solo answer."
 	case focusCommands:
 		return "Open a command line without changing the draft."
@@ -93,7 +111,7 @@ func (c *ChatState) openDepthPicker() {
 		"Quick     Conversation without attached text",
 		"Grounded  Answer from selected text with citations",
 		"Research  Examine selected passages only, no web search",
-		"Council   Two independent local answers, no synthesis",
+		"Council   Two separate local answers, no synthesis",
 	}
 	if c.Source == "" {
 		entries[2] = "Grounded  Add text in Sources before sending"
@@ -101,7 +119,12 @@ func (c *ChatState) openDepthPicker() {
 	} else {
 		entries[1] = "Quick     Remove selected text before sending"
 	}
-	if !c.twoModels() {
+	if c.Binding.subscription() {
+		entries[4] = "Council   Choose subscription providers in order"
+		if !c.twoModels() {
+			entries[4] = "Council   Unavailable without two subscription providers"
+		}
+	} else if !c.twoModels() {
 		entries[4] = "Council   Unavailable without two approved local models"
 	}
 	c.dialog("Next turn", hint, entries...)
@@ -153,6 +176,8 @@ func (c ChatState) nextModel() string {
 	switch {
 	case c.Table:
 		return "TSV lookup · no model"
+	case c.Binding.subscription():
+		return strings.Join(providerLabels(c.destinations()), " + ")
 	case c.Depth == "Council" && c.twoModels():
 		return c.Binding.Model + " + " + c.Binding.Challenger
 	case c.UseChallenger && c.twoModels():
@@ -169,7 +194,12 @@ func (c *ChatState) openModelPicker() {
 	case c.Table && c.Binding.paired():
 		c.dialog("Model", "A TSV lookup reads recorded values without a model.")
 	case !c.Binding.ready():
-		c.dialog("Model", "A paired, configured local model is required for a generated answer.")
+		c.dialog("Model", "A paired, configured provider is required for a generated answer.")
+	case c.Binding.subscription() && c.Depth == "Council":
+		c.openPanel()
+	case c.Binding.subscription():
+		c.dialog("Next provider", "One solo answer. The next message returns to "+providerLabel(c.Binding.Model)+".", c.Binding.Providers...)
+		c.Selected = max(0, slices.Index(c.Options, c.destinations()[0]))
 	case c.Depth == "Council":
 		c.dialog("Model", c.councilRoute()+" Choose another depth for a solo reply.")
 	case !c.twoModels():

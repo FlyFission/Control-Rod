@@ -3,22 +3,26 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
-import { chat, type Citation, type Turn } from "../features/chat/client.js";
+import { chat, providerNames, providerPool, type Citation, type Question, type Turn } from "../features/chat/client.js";
 import { ComposerMenus, depths, openMenu } from "../features/chat/ComposerMenus.js";
 import { Comparison, modelTag, originalFor } from "../features/chat/Comparison.js";
 import { Answer, branch, References } from "../features/chat/Transcript.js";
 import { Brief, Challenge, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
+import { SubscriptionReview } from "../features/chat/SubscriptionReview.js";
 import "../features/chat/chat.css";
 
-type View = "Compare answers" | "Local model setup" | "History" | "Sources" | "About this answer" | "Second opinion" | "Private proposal" | "Source passage";
+type View = "Review subscription send" | "Compare answers" | "Local model setup" | "History" | "Sources" | "About this answer" | "Second opinion" | "Private proposal" | "Source passage";
 export function Chat() {
   const session = useChat();
   const { threadId = "" } = useParams({ strict: false });
   const project = useActiveProject()?.id ?? "";
   if (session?.loading) return <p role="status">Checking Chat availability…</p>;
   if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
-  const scope = JSON.stringify([project, threadId]);
-  return <Conversation key={scope} thread={threadId} scope={scope} />;
+  const { actor, org, cost, model, challenger, challenge, providers } = session.caps;
+  const scope = JSON.stringify([org, actor, project, threadId, cost]);
+  // A refreshed provider list must dismiss an old confirmation, even while docked.
+  const binding = JSON.stringify([scope, model, challenger, challenge, providers]);
+  return <Conversation key={binding} thread={threadId} scope={scope} />;
 }
 
 function Conversation({ thread, scope }: { thread: string; scope: string }) {
@@ -29,6 +33,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const modelMenu = useRef<HTMLDetailsElement>(null);
   const feed = useRef<HTMLDivElement>(null);
   const [panel, show] = useState<View | null>(null);
+  const [review, setReview] = useState<{ request: Question; snapshot: Turn[] | undefined }>();
   const [citation, setCitation] = useState<Citation>();
   const [target, setTarget] = useState<Turn>();
   const [leaf, setLeaf] = useState(memory.branches.get(scope));
@@ -73,15 +78,20 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }, [draftKey, scope, memory, head?.turnId, unavailable]);
   const draft = memory.drafts.get(draftKey) ?? blank();
   const waiting = !!thread && snapshot.isPending && !active;
-  const installed = caps?.model.trim() ?? "";
+  const providers = providerPool(caps);
+  const selected = providers ? draft.destinations?.filter(id => providers.includes(id)) ??
+    providers.slice(0, draft.depth === "council" ? 2 : 1) : [];
+  const installed = providers ? providers[0] ?? "" : caps?.model.trim() ?? "";
   const second = installed && caps?.challenge && caps.challenger && modelTag(caps.challenger) !== modelTag(installed) ? caps.challenger : undefined;
   const table = draft.sources.length === 1 && /\.tsv$/i.test(draft.sources[0]!.title);
-  const alternate = draft.seat === "challenger" && !!second && !table && draft.depth !== "council";
+  const alternate = !providers && draft.seat === "challenger" && !!second && !table && draft.depth !== "council";
   const model = table ? "TSV lookup" : alternate ? second : installed;
-  const ready = !!model && !busy && !waiting;
+  const ready = !busy && !waiting && !!model;
   const challengeable = (t: Turn | undefined) =>
     !!second && t?.state === "completed" && turns.includes(t) && t.depth !== "council" &&
-    (t.depth === "quick" || t.citations.length > 0) && !t.challengeOf && !t.lookup && [installed, second].includes(t.model);
+    (t.depth === "quick" || t.citations.length > 0) && !t.challengeOf && !t.lookup && !t.seats &&
+    (providers ? t.destinations?.length === 1 && t.destinations[0] === t.model && providers.includes(t.model) :
+      !t.destinations && [installed, second].includes(t.model));
   const otherModel = (t: Turn) => t.model === second ? installed : second;
   const savedScroll = memory.scroll.get(scope);
   const restored = useRef(false);
@@ -111,9 +121,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }, [waiting, head?.answer, head?.state, head?.citations.length, savedScroll, jump, leaf]);
 
   function hasDraft(d?: Draft) {
-    return d && (d.text.length > 0 || d.sources.length > 0 || d.depth !== "auto" || d.seat !== "primary");
+    return d && (d.text.length > 0 || d.sources.length > 0 || d.depth !== "auto" || d.seat !== "primary" || !!d.destinations);
   }
   function update(d: Draft) {
+    if (panel === "Review subscription send") show(null);
     // A terminal can append new answers while this draft is being composed.
     if (hasDraft(d) && head?.turnId && !preview) {
       memory.branches.set(scope, head.turnId);
@@ -164,10 +175,12 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       }
       if (cmd === "/stop") { void run.stop(); update({ ...draft, text: "" }); return; }
       if (["/threads", "/why", "/depth", "/research", "/challenge", "/council", "/chat", "/model"].includes(cmd)) {
-        update({ ...draft, text: "", depth: cmd === "/research" ? "research" : draft.depth });
+        update({ ...draft, text: "", depth: cmd === "/research" ? "research" : draft.depth,
+          ...(cmd === "/research" && providers && draft.depth === "council" ? { destinations: providers.slice(0, 1) } : {}) });
         if (cmd === "/challenge") {
           if (head && challengeable(head)) inspect(head, "Second opinion");
-          else setNotice("A completed answer and a second local model are required.");
+          else setNotice(providers ? "Choose a completed subscription answer with a different provider available." :
+            "A completed answer and a second local model are required.");
         } else if (cmd === "/why") {
           if (head) inspect(head, "About this answer");
           else openMenu(depthMenu);
@@ -179,7 +192,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       }
     }
     if (!ready) {
-      if (!model) show("Local model setup");
+      if (!providers && !model) show("Local model setup");
       return;
     }
     if (new TextEncoder().encode(q).length > 8192) {
@@ -187,7 +200,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       return;
     }
     if (!challenge && draft.depth === "council" && (table || !second)) {
-      setNotice(table ? "Choose Auto for a direct TSV lookup." : "Council needs two different installed local models.");
+      setNotice(table ? "Choose Auto for a direct TSV lookup." : providers ? "Council needs two providers." : "Council needs two different installed local models.");
       return;
     }
     if (!challenge && draft.depth === "quick" && draft.sources.length) {
@@ -199,12 +212,38 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       return;
     }
     const parentTurnId = challenge ? challenge.parentTurnId : edit ? edit.parentTurnId : head?.turnId || null;
-    void run.submit(thread, {
+    const question: Question = {
       question: q, parentTurnId,
       depth: challenge || table ? "auto" : draft.depth,
       ...(!challenge && alternate ? { seat: "challenger" as const } : {}),
       ...(challenge ? { challengeOf: challenge.turnId } : draft.sources.length ? { sources: draft.sources } : {}),
-    }, challenge ? otherModel(challenge) ?? "Second model" : model);
+    };
+    if (providers && !table) {
+      if (draft.depth === "council" ? selected.length < 2 || selected.length > 4 : selected.length !== 1) {
+        openMenu(modelMenu);
+        return;
+      }
+      // Never infer that history is empty while the preceding turn is still being saved.
+      if (parentTurnId && !turns.some(t => t.turnId === parentTurnId && !running(t))) {
+        setNotice("Wait for the previous answer to be saved, then review again.");
+        return;
+      }
+      setReview({ request: { ...question, destinations: selected }, snapshot: snapshot.data?.turns });
+      show("Review subscription send");
+      return;
+    }
+    submit(question, challenge ? otherModel(challenge) ?? "Second model" : model);
+  }
+  function confirmSubscription(question: Question) {
+    const ids = question.destinations;
+    if (!providers || !ready || !ids?.length || !ids.every(id => providers.includes(id)) ||
+        new Set(ids).size !== ids.length || (question.depth === "council") !== (ids.length > 1)) return;
+    submit(question, ids[0]!);
+  }
+  function submit(question: Question, label: string) {
+    const challenge = question.challengeOf;
+    setReview(undefined);
+    void run.submit(thread, question, label);
     if (challenge && head?.turnId) memory.branches.set(scope, head.turnId);
     else {
       update(blank());
@@ -246,18 +285,19 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
           return <article className="chat-turn" key={t.turnId || "pending"}>
             <header className="chat-author">You
               {siblings.length > 1 && <select aria-label="Answer version" value={t.turnId} disabled={busy} onChange={e => choose(e.target.value)}>
-                {siblings.map((v, i) => <option key={v.turnId} value={v.turnId}>Version {i + 1} · {v.model}</option>)}
+                {siblings.map((v, i) => <option key={v.turnId} value={v.turnId}>Version {i + 1} · {v.destinations ? providerNames(v.destinations) : v.model}</option>)}
               </select>}
             </header>
             <p className="chat-plain chat-question">{t.question}</p>
-            <header className="chat-author">{t.model || "Assistant"}
+            <header className="chat-author">{t.destinations ? "Subscription · " + providerNames(t.destinations) : t.model || "Assistant"}
               <button className="link" onClick={() => inspect(t, "About this answer")}>{t.depth} · Why?</button>
             </header>
             <Answer text={t.answer} complete={complete} />
             {!complete && <p className="chat-state" role="status">{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
               t.state === "interrupted" ? "Interrupted" : t.state === "failed" ? "Failed" : live?.status || "Waiting for the model"}{t.answer && !running(t) && " · Partial answer"}</p>}
             {live?.error && <p role="alert">{live.error}</p>}
-            {t.state === "failed" && !live?.error && !t.lookup && <button className="link" onClick={() => show("Local model setup")}>Check local model setup</button>}
+            {t.state === "failed" && !live?.error && t.destinations && <p>Check provider sign-in and plan limits. No automatic fallback.</p>}
+            {t.state === "failed" && !live?.error && !t.lookup && !t.destinations && !providers && <button className="link" onClick={() => show("Local model setup")}>Check local model setup</button>}
             {live?.disconnected && <button className="btn" onClick={run.reconnect}>Reconnect</button>}
             <References citations={t.citations} open={c => { setCitation(c); show("Source passage"); }} />
             {compare && !original && <p className="chat-state">Comparison unavailable. The original question and passages could not be matched.</p>}
@@ -273,7 +313,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
               {t.challengeOf && !complete ?
                 original && challengeable(original) && <button className="link" disabled={busy} onClick={() => inspect(original, "Second opinion")}>Retry second opinion</button> :
                 <button className="link" disabled={busy} onClick={() => {
-                  update(live?.retryDraft ?? { ...draft, text: t.question, pasted: true }); setEdit(t); input.current?.focus();
+                  const retry = providers && t.destinations ? { depth: t.depth, destinations: t.destinations } : {};
+                  update(live?.retryDraft ?? { ...draft, text: t.question, pasted: true, ...retry });
+                  setEdit(t);
+                  input.current?.focus();
                 }}>{complete ? "Edit or retry" : "Retry"}</button>}
               {challengeable(t) && <button className="link" disabled={busy} onClick={() => inspect(t, "Second opinion")}>Second opinion</button>}
               {complete && <button className="link" onClick={() => inspect(t, "Private proposal")}>Private proposal</button>}
@@ -284,9 +327,11 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     <div className="chat-bottom">
       {jump && <button className="btn small chat-jump" onClick={() => setJump(false)}>Jump to latest ↓</button>}
       {edit && <p>New version · {draft.sources.length ? "Check the selected sources." : "Reattach any sources for this answer."} <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
-      {draft.depth === "council" && !table && <p className="small">Two local passes · {installed} and {second} · Same runtime, no history or formal review</p>}
+      {draft.depth === "council" && !table && providers && <p className="small">Council · {selected.length < 2 ? "Choose at least two providers" : providerNames(selected)} · No formal review</p>}
+      {draft.depth === "council" && !table && !providers && <p className="small">Two local passes · {installed} and {second} · Same runtime, no history or formal review</p>}
       {notice && <p role="status">{notice}</p>}
-      {!installed && !table && <p>No local model configured. <button className="link" onClick={() => show("Local model setup")}>Set up a model</button> or attach a TSV table.</p>}
+      {providers && !installed && !table && <p>No subscription provider configured. You can still attach a TSV table.</p>}
+      {!providers && !installed && !table && <p>No local model configured. <button className="link" onClick={() => show("Local model setup")}>Set up a model</button> or attach a TSV table.</p>}
       {table && <p className="small">Direct table lookup · Include one exact row key in your question.</p>}
       {busy && !active && <p><Link to={"/chat/" + run.view!.thread as "/chat"}>Another chat is active</Link></p>}
       {!!draft.sources.length && <button type="button" className="link chat-scope" onClick={() => show("Sources")}>
@@ -305,10 +350,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
           }} />
         <div className="chat-controls">
           <ComposerMenus draft={draft} update={update} attach={() => show("Sources")} focus={() => input.current?.focus()}
-            setup={() => show("Local model setup")} primary={installed} second={second}
+            setup={() => show("Local model setup")} primary={installed} second={second} providers={providers} selected={selected}
             table={table} depthMenu={depthMenu} modelMenu={modelMenu} />
           {busy ? stopButton :
-            <button type="submit" className="btn primary" disabled={!draft.text.trim() || (!ready && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
+            <button type="submit" className="btn primary" disabled={!draft.text.trim() || (!ready && !draft.text.trim().startsWith("/"))}>{providers && !table ? "Review" : "Send ↑"}</button>}
         </div>
       </form>
       <div className="chat-hint">
@@ -318,6 +363,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     </div>
 
     {panel && <Panel key={panel} title={panel} close={() => show(null)}>
+      {panel === "Review subscription send" && review && providers && (review.snapshot === snapshot.data?.turns ?
+        <SubscriptionReview question={review.request} providers={providers} turns={turns} disabled={!ready}
+          cancel={() => show(null)} confirm={confirmSubscription} /> :
+        <p role="alert">Conversation changed. Close this panel and review again.</p>)}
       {panel === "Local model setup" && <>
         <p>Chat uses the Ollama service on the Control Rod server. No weights are downloaded by this app.</p>
         <ol>
@@ -333,14 +382,20 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       {panel === "Sources" && <Sources sources={draft.sources} change={sources => {
         const lookup = sources.some(s => /\.tsv$/i.test(s.title));
         update({ ...draft, sources, depth: lookup || (sources.length && draft.depth === "quick") ? "auto" : draft.depth,
-          seat: lookup ? "primary" : draft.seat });
+          seat: lookup ? "primary" : draft.seat, ...(lookup && providers ? { destinations: providers.slice(0, 1) } : {}) });
       }} close={() => show(null)} />}
       {panel === "Source passage" && citation && <Passage citation={citation} />}
       {panel === "About this answer" && target && <>
-        <h3>Local · {target.model}</h3><p>{target.depth} · {target.reason ?? depths[target.depth]}</p>
+        <h3>{target.destinations ? "Subscription · " + providerNames(target.destinations) : "Local · " + target.model}</h3>
+        <p>{target.depth} · {target.reason ?? (target.destinations && target.depth === "council" ?
+          "Separate answers without chat history or formal review." : depths[target.depth])}</p>
         <p>{target.citations.length} passages · Public search off · No Code actions</p>
       </>}
       {panel === "Second opinion" && target && (currentTarget ?
+        providers ? <SubscriptionReview key={target.turnId} original={target} turns={turns}
+          question={{ question: target.question, parentTurnId: target.parentTurnId, challengeOf: target.turnId, depth: "auto" }}
+          providers={providers.filter(id => id !== target.model)} disabled={!ready || !challengeable(target)}
+          cancel={() => show(null)} confirm={confirmSubscription} /> :
         <Challenge turn={target} disabled={!ready || !challengeable(target)} confirm={() => send(target)} /> :
         <p role="alert">The saved answer changed. Reopen it before requesting another opinion.</p>)}
       {panel === "Private proposal" && target && <Brief key={target.turnId} turn={target} thread={thread} proposals={snapshot.data?.proposals ?? []} />}

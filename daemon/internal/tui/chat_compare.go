@@ -59,7 +59,15 @@ func (c *ChatState) compare() {
 			return
 		}
 		var b strings.Builder
-		b.WriteString("Two answers, shared local runtime. Both can make the same mistake.\n")
+		if first.Destinations != nil || second.Destinations != nil {
+			if len(first.Destinations) != 1 || len(second.Destinations) != 1 || first.Destinations[0] != first.Model || second.Destinations[0] != second.Model || !validProviders([]string{first.Model, second.Model}) {
+				c.Info = "Comparison unavailable. Check the saved providers with /refresh."
+				return
+			}
+			b.WriteString("Two subscription providers. Both can make the same mistake.\n")
+		} else {
+			b.WriteString("Two answers, shared local runtime. Both can make the same mistake.\n")
+		}
 		complete := first.State == "completed" && second.State == "completed" && strings.TrimSpace(first.Answer) != "" && strings.TrimSpace(second.Answer) != ""
 		if !complete {
 			b.WriteString("Incomplete answers. Citation comparison unavailable.\n")

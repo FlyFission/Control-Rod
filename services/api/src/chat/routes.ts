@@ -6,7 +6,8 @@ import type { Ajv2020 } from "ajv/dist/2020.js";
 import type { Db, Tx } from "../db/index.js";
 import { command } from "../commands/executor.js";
 
-import { sessionUser } from "../auth.js";
+import { admits, hasLaneAuthority } from "../disclosure.js";
+import { sessionUser, terminalOwner } from "../auth.js";
 import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
 import { checked, digest, ollama, prepare, prompt, reject, type Message, type Provider } from "./local.js";
@@ -17,6 +18,7 @@ type Actor = { orgId: string; memberId: string; userName: string };
 type Frame = { kind: "stage" | "delta" | "source" | "finished"; text: string; citation?: Citation; state?: string };
 type Turn = {
   seats?: string[];
+  destinations?: string[];
   lookup?: boolean;
   challengeOf?: string;
   turnId: string;
@@ -32,7 +34,13 @@ type Turn = {
   events: Frame[];
 };
 type Body = Record<string, unknown>;
-export type ChatOptions = { model: string; challenger?: string; provider?: Provider };
+export type ChatOptions = {
+  model: string;
+  challenger?: string;
+  provider?: Provider;
+  providers?: string[];
+  owner?: string;
+};
 function payload(req: FastifyRequest): Body {
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) reject("Expected a JSON object.");
   return req.body as Body;
@@ -49,7 +57,11 @@ function conflict(reason: string): never {
 }
 const view = ({ events, ...turn }: Turn) => turn;
 
-const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
+const modelTag = (name: string) =>
+  name
+    .trim()
+    .toLowerCase()
+    .replace(/:latest$/, "");
 
 export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions, schemas: Ajv2020) {
   // Keep the live routes and the qualification probe consistent about implicit tags.
@@ -59,6 +71,23 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
   const validateStart = schemas.getSchema("ChatStart.json");
   const validateExchange = schemas.getSchema("ChatExchange.json");
   if (!validateStart || !validateExchange) throw new Error("Regenerate the Chat API contract before starting.");
+  const { providers, owner } = options;
+  if (
+    providers &&
+    (!owner ||
+      !options.provider ||
+      providers.length < 1 ||
+      providers.length > 4 ||
+      providers[0] !== options.model ||
+      providers[1] !== options.challenger ||
+      new Set(providers.map((id) => id.split("/")[0])).size !== providers.length ||
+      providers.some(
+        (id) =>
+          !/^(codex|claude|opencode-go\/[a-z0-9][a-z0-9._-]{0,79})$/.test(id) ||
+          !admits("public", id.startsWith("opencode-go/") ? "opencode" : id),
+      ))
+  )
+    throw new Error("Invalid subscription Chat configuration.");
   const generate = options.provider ?? ollama;
   // Signal only after commit. A wake-up carries no content or authority.
   const commits = new EventEmitter();
@@ -108,6 +137,14 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     ).rows;
     if (rows.length !== 1 || rows[0].status !== "active") denied();
     const { id: memberId, org_id: orgId } = rows[0];
+    if (
+      providers &&
+      (user !== owner ||
+        orgId !== "org_local" ||
+        (await terminalOwner(db)) !== user ||
+        !(await hasLaneAuthority(db, user)))
+    )
+      denied();
     return { memberId, orgId, userName: user };
   }
   const scope = (a: Actor) => [a.orgId, a.memberId];
@@ -174,7 +211,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       challenger: options.challenger,
       actor: a.userName,
       org: a.orgId,
-      cost: "local",
+      cost: providers ? "subscription" : "local",
+      ...(providers ? { providers } : {}),
       challenge: !!options.challenger && options.challenger !== options.model,
     };
   });
@@ -273,7 +311,14 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     return { turnId: row?.id ?? missing() };
   });
 
-  async function run(req: FastifyRequest, a: Actor, t: Turn, messages: Message[], ctrl: AbortController) {
+  async function run(
+    req: FastifyRequest,
+    a: Actor,
+    t: Turn,
+    messages: Message[],
+    ctrl: AbortController,
+    threadId: string,
+  ) {
     const emit = async (e: Frame) => {
       if (e.kind !== "finished") ctrl.signal.throwIfAborted();
       if (e.kind === "delta") t.answer += e.text;
@@ -305,7 +350,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
           ? "Reading selected cells"
           : t.citations.length || t.depth === "grounded" || t.depth === "research"
             ? "Checking selected passages"
-            : "Waiting for local model",
+            : t.destinations
+              ? "Waiting for " + t.model
+              : "Waiting for local model",
       });
       for (const citation of t.citations) await emit({ kind: "source", text: citation.title, citation });
       if (t.lookup) {
@@ -325,16 +372,23 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         for (const seat of t.seats ?? [t.model]) {
           await check();
           if (t.seats)
-            await emit({ kind: "stage", text: "Council · " + seat + " · " + (t.seats.indexOf(seat) + 1) + " of 2" });
+            await emit({
+              kind: "stage",
+              text: "Council · " + seat + " · " + (t.seats.indexOf(seat) + 1) + " of " + t.seats.length,
+            });
           let received = false;
           let buffer = "",
             last = 0;
-          for await (const part of generate(seat, structuredClone(messages), ctrl.signal)) {
+          for await (const part of generate(seat, structuredClone(messages), ctrl.signal, threadId)) {
             ctrl.signal.throwIfAborted();
             if (/[\u0000\p{Cs}]/u.test(part)) throw new Error("invalid output");
             if (!part || (!received && !part.trim())) continue;
             if (!received && t.seats)
-              buffer += (t.answer ? "\n\n" : "") + "**" + seat + "** · shared local runtime\n\n";
+              buffer +=
+                (t.answer ? "\n\n" : "") +
+                "**" +
+                seat +
+                (t.destinations ? "** · subscription\n\n" : "** · shared local runtime\n\n");
             received = true;
             buffer += part;
             if (t.answer.length + buffer.length > 65536 || t.seq > 4096) throw new Error("limit");
@@ -359,7 +413,12 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         await emit({
           kind: "finished",
           state: t.state,
-          text: t.state === "failed" ? "Local inference failed. Check the installed model." : "",
+          text:
+            t.state === "failed"
+              ? t.destinations
+                ? "Subscription failed. Check sign-in, model and plan limits. No fallback."
+                : "Local inference failed. Check the installed model."
+              : "",
         });
       } finally {
         live.delete(t.turnId);
@@ -372,7 +431,20 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       body = payload(req);
     if (!validateStart(body)) reject("Invalid Chat request. Check the selected model, depth, message and sources.");
     const { question, key, depth, citations, lookup } = prepare(body);
-    const chosen = body.seat === "challenger" ? options.challenger : options.model;
+    // Schema bounds and types are checked above. A selected seat is never consent for external traffic.
+    const destinations = body.destinations as string[] | undefined;
+    if (providers && !lookup) {
+      if (
+        body.parentTurnId === undefined ||
+        body.seat !== undefined ||
+        !destinations ||
+        destinations.some((id) => !providers.includes(id)) ||
+        new Set(destinations).size !== destinations.length ||
+        (depth === "council" ? destinations.length < 2 : destinations.length !== 1)
+      )
+        reject("Confirm public data, the branch and each subscription destination.");
+    } else if (destinations) reject("Local work does not accept external destinations.");
+    const chosen = destinations?.[0] ?? (body.seat === "challenger" ? options.challenger : options.model);
     if (body.seat === "challenger" && (!chosen?.trim() || chosen === options.model))
       conflict("The second local model is unavailable.");
     if (!lookup && !options.model.trim()) conflict("Configure an installed local Chat model first.");
@@ -389,6 +461,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         "text",
         "challengeOf",
         "seat",
+        "destinations",
       ]),
     );
     const result = await writeChat(async (c) => {
@@ -425,6 +498,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         parentTurnId: parent as string | null,
         model: lookup ? "TSV lookup" : chosen!,
         ...(lookup ? { lookup: true } : {}),
+        ...(destinations ? { destinations } : {}),
         question,
         depth,
         reason: lookup
@@ -446,20 +520,32 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
           conflict("Two separate installed models are required.");
         if (Array.isArray(body.sources) && body.sources.length && !citations.length)
           reject("No relevant passages for the panel.");
-        t.seats = [options.model, options.challenger];
-        t.reason = "Two fresh passes with a shared local runtime. No formal review.";
+        t.seats = destinations ?? [options.model, options.challenger];
+        t.reason = destinations
+          ? "Independent subscription answers. No shared answers or formal review."
+          : "Two fresh passes with a shared local runtime. No formal review.";
       } else if (body.challengeOf !== undefined) {
         const basis = past.find((p) => p.turnId === body.challengeOf);
         if (!basis || basis.lookup || basis.seats || basis.state !== "completed" || basis.question !== question)
           conflict("Challenge requires an unchanged question.");
         if (basis.depth !== "quick" && !basis.citations.length) conflict("No model answer to challenge.");
-        const alternate =
-          basis.model === options.model
+        if (Boolean(basis.destinations) !== Boolean(destinations)) conflict("Choose a basis in this mode.");
+        if (
+          providers &&
+          (!providers.includes(basis.model) ||
+            basis.destinations?.length !== 1 ||
+            basis.destinations[0] !== basis.model)
+        )
+          conflict("The original subscription destination has changed.");
+        const alternate = destinations
+          ? destinations[0]
+          : basis.model === options.model
             ? options.challenger
             : basis.model === options.challenger
               ? options.model
               : undefined;
-        if (basis.challengeOf || !alternate || alternate === basis.model) conflict("Choose a separate local model.");
+        if (basis.challengeOf || !alternate || alternate === basis.model)
+          conflict(destinations ? "Choose a different subscription." : "Choose a separate local model.");
         t.challengeOf = basis.turnId;
         t.model = alternate;
         t.citations = basis.citations;
@@ -468,13 +554,23 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
           ? "Fresh check without history. Context differs."
           : "Blind second pass on original question and passages only";
       } else if (depth !== "quick" && !citations.length) {
+        delete t.destinations;
         t.model = "Source check";
         t.reason = "No matching passages. No model call.";
       } else if (depth === "quick") {
         let next = parent;
         while (next && history.length < 12) {
           const p = past.find((x) => x.turnId === next);
-          if (!p || p.state !== "completed" || p.depth !== "quick" || p.model !== t.model || p.challengeOf) break;
+          if (
+            !p ||
+            p.state !== "completed" ||
+            p.depth !== "quick" ||
+            p.model !== t.model ||
+            Boolean(p.destinations) !== Boolean(t.destinations) ||
+            (t.destinations && (p.destinations?.length !== 1 || p.destinations[0] !== t.model)) ||
+            p.challengeOf
+          )
+            break;
           history.unshift(
             { role: "user", content: p.question },
             { role: "assistant", content: p.answer.slice(0, 4096) },
@@ -495,7 +591,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     if (result.t) {
       const ctrl = new AbortController();
       live.set(result.turnId, ctrl);
-      void run(req, a, result.t, result.messages, ctrl).catch(() => app.log.error("Failed to persist chat outcome"));
+      void run(req, a, result.t, result.messages, ctrl, id).catch(() =>
+        app.log.error("Failed to persist chat outcome"),
+      );
     }
     return reply.code(202).send({ turnId: result.turnId });
   });

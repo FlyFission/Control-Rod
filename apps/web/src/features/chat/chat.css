@@ -174,3 +174,22 @@
 .chat-comparison > details { margin: 0; border-top: 1px solid var(--line); }
 .chat-comparison > details > summary { min-height: 44px; padding-block: 10px; }
 .chat-comparison summary strong { display: block; margin-left: 1.1em; color: var(--text-2); }
+
+.chat-review { line-height: 1.5; }
+.chat-review h3 { margin-top: 18px; font-size: var(--fs-ui); }
+.chat-review p { margin-block: 8px; color: var(--text-2); }
+.chat-review .chat-plain { color: var(--text); }
+.chat-review select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 44px;
+  background: var(--ground);
+  color: var(--text);
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+}
+.chat-review-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.chat-review-actions .btn { min-height: 44px; max-width: 100%; padding-block: 8px; overflow-wrap: anywhere; }

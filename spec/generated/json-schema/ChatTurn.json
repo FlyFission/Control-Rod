@@ -95,13 +95,22 @@
             "type": "boolean",
             "const": true
         },
+        "destinations": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "External destinations selected for this turn. Absent for local processing."
+        },
         "seats": {
             "type": "array",
             "items": {
                 "type": "string"
             },
             "minItems": 2,
-            "maxItems": 2
+            "maxItems": 4
         }
     },
     "required": [

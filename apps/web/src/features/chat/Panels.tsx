@@ -76,6 +76,8 @@ function DeviceAccess() {
 }
 
 export function Sources({ sources, change, close }: { sources: Source[]; change: (s: Source[]) => void; close: () => void }) {
+  const caps = useChat()?.caps;
+  const subscription = caps?.enabled && caps.cost === "subscription";
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [issue, setIssue] = useState("");
@@ -113,7 +115,7 @@ export function Sources({ sources, change, close }: { sources: Source[]; change:
     setIssue("");
   }
   return <>
-    <p>Sending shares the chosen text with this Control Rod server. Up to six matching passages go to the local model. No project scan or public search.</p>
+    <p>Sending shares the chosen text with this Control Rod server. {subscription ? "After confirmation, each selected subscription provider may receive up to six matching passages. Use public or sample data only." : "Up to six matching passages go to the local model."} No project scan or public search.</p>
     <p>For a direct lookup without a model, attach one <code>.tsv</code> file with a header and unique keys in the first column. Ask for an exact key and column name.</p>
     <p className="muted">{sources.length} of 6 sources attached for the next question</p>
     {sources.map((s, i) => <details key={i}><summary>{s.title}</summary><p className="chat-plain">{s.text}</p>

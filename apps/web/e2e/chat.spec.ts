@@ -273,3 +273,67 @@ test("compare saved opinions by keyboard and inspect frozen passages without sen
   }
   expect(requests).toEqual([]);
 });
+
+test("subscription Council requires per-send review on a phone and desktop", async ({ page }) => {
+  await mockChatApp(page);
+  const providers = ["codex", "claude", "opencode-go/sample"];
+  const writes: unknown[] = [];
+  await page.route("**/chat/**", async route => {
+    const req = route.request();
+    if (req.resourceType() === "document") return route.fallback();
+    const path = new URL(req.url()).pathname;
+    if (path === "/chat/capabilities") return route.fulfill(json({
+      enabled: true, providers, cost: "subscription", model: "codex", challenge: true, challenger: "claude",
+    }));
+    if (path === "/chat/threads/t") return route.fulfill(json({ id: "t", turns: [], proposals: [] }));
+    if (path === "/chat/threads/t/turns") {
+      writes.push(req.postDataJSON());
+      return route.fulfill({ ...json({ message: "Test refusal", code: "conflict" }), status: 409 });
+    }
+    throw new Error("Unexpected Chat request " + path);
+  });
+  await page.goto("/chat/t");
+  const input = page.getByRole("textbox", { name: "Message" });
+  const button = (name: RegExp) => page.getByRole("button", { name });
+  await button(/^Depth · Auto/).press("End");
+  await expect(button(/^Council/)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await button(/^Provider · Subscription/).press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await expect(button(/^opencode-go/)).toBeFocused();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Escape");
+  await expect(button(/^Provider · Subscription · ChatGPT plan \(codex\), claude, opencode-go/)).toBeFocused();
+  await input.fill("What distinguishes public sample A from sample B?");
+  const confirm = button(/^Confirm and send to ChatGPT plan \(codex\), claude, opencode-go/);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await input.press("Enter");
+    const panel = page.locator(".chat-panel");
+    await expect(panel).toBeFocused();
+    await expect(confirm).toBeVisible();
+    await expect(panel.getByText(/public or sample data/)).toBeVisible();
+    await page.screenshot({ animations: "disabled", path: test.info().outputPath("subscription-" + width + ".png") });
+    const scan = await new AxeBuilder({ page }).include(".chat-panel").analyze();
+    expect(scan.violations.filter(v => v.impact === "critical" || v.impact === "serious")).toEqual([]);
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(writes).toHaveLength(0);
+    if (width === 1440) {
+      await page.keyboard.press("Escape");
+      await expect(input).toBeFocused();
+    } else {
+      for (let step = 0; step < 5 && !(await confirm.evaluate(el => document.activeElement === el)); step++)
+        await page.keyboard.press("Tab");
+      await expect(confirm).toBeFocused();
+      await page.keyboard.press("Enter");
+    }
+  }
+  await button(/^Retry$/).click();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ depth: "council", destinations: ["codex", "claude", "opencode-go/sample"], parentTurnId: null });
+  expect(writes[0]).not.toHaveProperty("seat");
+  await input.press("Enter");
+  await expect(confirm).toBeVisible();
+  expect(writes).toHaveLength(1);
+});

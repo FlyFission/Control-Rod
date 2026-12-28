@@ -1,6 +1,6 @@
 import { useWidePanel } from "../../components/SidePanel.js";
 import { Passage } from "./Panels.js";
-import type { Citation, Turn } from "./client.js";
+import { providerNames, type Citation, type Turn } from "./client.js";
 
 export const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
 
@@ -20,6 +20,8 @@ export function originalFor(turns: Turn[], second: Turn) {
       !first.model.trim() || !second.model.trim() || !first.question.trim() ||
       new Set(first.citations.map(c => c.id)).size !== first.citations.length ||
       first.challengeOf || first.state !== "completed" || modelTag(first.model) === modelTag(second.model) ||
+      !!first.destinations !== !!second.destinations ||
+      [first, second].some(t => t.destinations && (t.destinations.length !== 1 || t.destinations[0] !== t.model)) ||
       first.lookup || second.lookup || first.seats || second.seats || first.depth === "council" ||
       first.depth !== second.depth || first.question !== second.question ||
       first.citations.length !== second.citations.length ||
@@ -37,7 +39,7 @@ function markers(turn: Turn) {
 function RawAnswer({ label, turn }: { label: string; turn: Turn }) {
   const { found, invalid } = markers(turn);
   return <section>
-    <h3>{label} · {turn.model}</h3>
+    <h3>{label} · {turn.destinations ? providerNames(turn.destinations) : turn.model}</h3>
     {turn.state !== "completed" && <p>{turn.state} · {turn.answer.trim() ? "Partial answer" : "No answer"}</p>}
     <div className="chat-plain">{turn.answer.trim() ? turn.answer : turn.state === "completed" && "No answer"}</div>
     {!!turn.answer.trim() && !found.size && <p>No numeric markers</p>}
@@ -55,7 +57,7 @@ export function Comparison({ turns, id }: { turns: Turn[]; id: string }) {
   const right = markers(second).found;
   return <div className="chat-comparison">
     <p className="chat-plain">{first.question}</p>
-    <p>Same local runtime · No formal verdict. The second request included no chat history.</p>
+    <p>{first.destinations ? "Subscription providers" : "Same local runtime"} · No formal verdict. The second request included no chat history.</p>
     <div className="chat-opinions">
       <RawAnswer label="Original" turn={first} />
       <RawAnswer label="Second opinion" turn={second} />

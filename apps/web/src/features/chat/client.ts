@@ -24,6 +24,21 @@ export type Question = Omit<Schema["Chat.ChatStart"], "requestKey" | "depth" | "
   parentTurnId: string | null;
 };
 
+// Missing or inconsistent subscription configuration must never take the local path.
+export function providerPool(caps: Schema["Chat.ChatCapabilities"] | undefined) {
+  if (!caps?.enabled || (caps.cost === "local" || !caps.cost) && !caps.providers) return undefined;
+  const ids = caps.providers;
+  if (caps.cost !== "subscription" || !Array.isArray(ids) || !ids.length || ids.length > 4 ||
+      ids[0] !== caps.model || ids[1] !== caps.challenger || (ids.length > 1) !== caps.challenge ||
+      !ids.every(id => typeof id === "string" && /^(codex|claude|opencode-go\/[a-z0-9][a-z0-9._-]{0,79})$/.test(id)) ||
+      new Set(ids.map(id => id.split("/")[0])).size !== ids.length) return [];
+  return ids;
+}
+
+// Keep route identifiers on the wire and distinguish them from local model tags.
+export const providerName = (id: string) => id === "codex" ? "ChatGPT plan (codex)" : id;
+export const providerNames = (ids: string[]) => ids.map(providerName).join(", ");
+
 const enc = encodeURIComponent;
 export const chat = {
   capabilities: () => call<Schema["Chat.ChatCapabilities"]>("GET", "/chat/capabilities"),

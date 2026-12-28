@@ -38,6 +38,15 @@
                 }
             ]
         },
+        "destinations": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "Per-turn consent for public material. Requires an explicit parent and excludes seat."
+        },
         "seat": {
             "anyOf": [
                 {

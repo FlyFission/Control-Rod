@@ -84,7 +84,7 @@ func (c *ChatClient) exportBrief(ctx context.Context, st ChatState) error {
 	if err := c.json(ctx, "capabilities", nil, &current); err != nil {
 		return err
 	}
-	if current != st.Binding {
+	if !current.same(st.Binding) {
 		return chatStatus(403)
 	}
 	var t ChatTurn

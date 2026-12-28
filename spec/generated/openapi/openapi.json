@@ -14524,8 +14524,18 @@
               "cost": {
                 "type": "string",
                 "enum": [
-                  "local"
+                  "local",
+                  "subscription"
                 ]
+              },
+              "providers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "maxItems": 4,
+                "description": "Ordered destinations offered to this owner for public material only."
               },
               "challenge": {
                 "type": "boolean"
@@ -14928,6 +14938,15 @@
               "council"
             ]
           },
+          "destinations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "Per-turn consent for public material. Requires an explicit parent and excludes seat."
+          },
           "seat": {
             "type": "string",
             "enum": [
@@ -15089,13 +15108,22 @@
               true
             ]
           },
+          "destinations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "description": "External destinations selected for this turn. Absent for local processing."
+          },
           "seats": {
             "type": "array",
             "items": {
               "type": "string"
             },
             "minItems": 2,
-            "maxItems": 2
+            "maxItems": 4
           }
         }
       },

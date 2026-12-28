@@ -42,7 +42,9 @@ namespace Chat {
       challenger?: string,
       actor: string,
       org: string,
-      cost: "local",
+      cost: "local" | "subscription",
+      /** Ordered destinations offered to this owner for public material only. */
+      @minItems(1) @maxItems(4) providers?: string[],
       challenge: boolean,
     },
   }
@@ -149,6 +151,9 @@ namespace Chat {
 
     depth?: "auto" | EffectiveDepth;
 
+    /** Per-turn consent for public material. Requires an explicit parent and excludes seat. */
+    @minItems(1) @maxItems(4) destinations?: string[];
+
     /**
      * Solo answers default to the primary model. The challenger must be separately
      * configured and distinct. Omit for Council, challenge and direct table lookup.
@@ -234,7 +239,9 @@ namespace Chat {
     @maxItems(6) citations: (ChatPassage | ChatCell)[];
     challengeOf?: string;
     lookup?: true;
-    @minItems(2) @maxItems(2) seats?: string[];
+    /** External destinations selected for this turn. Absent for local processing. */
+    @minItems(1) @maxItems(4) destinations?: string[];
+    @minItems(2) @maxItems(4) seats?: string[];
   }
 
   @route("/turns/{id}")

@@ -63,13 +63,15 @@ export function withMapTileMeta(html: string, source: MapTileSource): string {
  * Serves the web app's index.html with the tile meta tag. The injected document is rebuilt only when
  * the file's modification time changes, and goes out with the headers the static plugin gives the file.
  */
-export function indexSender(indexPath: string, source: MapTileSource) {
+export function indexSender(indexPath: string, source: MapTileSource | undefined, chat = false) {
   let cached: { mtimeMs: number; html: string; etag: string; lastModified: string } | undefined;
   return async (reply: FastifyReply, request: FastifyRequest): Promise<FastifyReply> => {
     try {
       const { mtimeMs, mtime } = await stat(indexPath);
       if (!cached || cached.mtimeMs !== mtimeMs) {
-        const html = withMapTileMeta(await readFile(indexPath, "utf8"), source);
+        const index = await readFile(indexPath, "utf8");
+        const template = source ? withMapTileMeta(index, source) : index;
+        const html = chat ? template.replace("</head>", '<meta name="controlrod-chat" content="enabled">\n</head>') : template;
         cached = { mtimeMs, html, etag: `"${createHash("sha1").update(html).digest("hex")}"`, lastModified: mtime.toUTCString() };
       }
     } catch {

@@ -1,0 +1,329 @@
+import "@typespec/http";
+import "@typespec/json-schema";
+import "./api.tsp";
+
+using Http;
+using JsonSchema;
+
+namespace ControlRod.Api;
+
+/** An authenticated browser session. Writes require the existing same-origin checks. */
+model ChatBrowser is ApiKeyAuth<ApiKeyLocation.cookie, "cr_session">;
+
+/** A short-lived Chat-only grant. Never use a CLI token, daemon token or concurrent browser cookies. */
+model ChatDevice is BearerAuth;
+
+/** One-time pairing code for the exchange endpoint only. */
+model ChatPairingCode is BearerAuth;
+
+/** Private to the signed-in member of one active organization. No Code dispatch or approval. */
+@route("/chat")
+@useAuth(ChatBrowser | ChatDevice)
+namespace Chat {
+  alias Failure = {
+    @statusCode _: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 500;
+    @body error: ApiError;
+  };
+
+  /** With Chat disabled only this endpoint remains available, returning the disabled response. */
+  @route("/capabilities")
+  @get
+  op capabilities(): ChatCapabilities | Failure;
+
+  union ChatCapabilities {
+    disabled: {
+      enabled: false,
+      `model`: "",
+      challenge: false,
+    },
+    enabled: {
+      enabled: true,
+      `model`: string,
+      challenger?: string,
+      actor: string,
+      org: string,
+      cost: "local",
+      challenge: boolean,
+    },
+  }
+
+  /** Replace this member’s existing grants and pending codes with a one-time pairing code. */
+  @useAuth(ChatBrowser)
+  @route("/devices")
+  @post
+  op pair(@body body?: {}):
+    | {
+        @pattern("^[0-9a-f]{64}$") token: string;
+        expiresIn: 120;
+      }
+    | Failure;
+
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatExchange {}
+
+  /** Redeem a one-time code sent as a bearer credential. The device grant ends with the parent session or process. */
+  @useAuth(ChatPairingCode)
+  @route("/devices/exchange")
+  @post
+  op exchange(@body body: ChatExchange):
+    | {
+        @pattern("^[0-9a-f]{64}$") token: string;
+        expiresIn: 600;
+      }
+    | Failure;
+
+  @useAuth(ChatBrowser)
+  @route("/devices")
+  @delete
+  op revoke():
+    | {
+        revoked: true;
+      }
+    | Failure;
+
+  @route("/threads")
+  @post
+  op create(@body body?: {}):
+    | {
+        id: string;
+      }
+    | Failure;
+
+  /** Most recently touched first. */
+  @route("/threads")
+  @get
+  op list():
+    | {
+        @maxItems(100) threads: ChatThreadSummary[];
+      }
+    | Failure;
+
+  model ChatThreadSummary {
+    id: string;
+    title: string;
+  }
+
+  /** Refused while this thread has a running turn. */
+  @route("/threads/{id}")
+  @delete
+  op remove(@path id: string):
+    | {
+        deleted: true;
+      }
+    | Failure;
+
+  @route("/threads/{id}")
+  @get
+  op read(@path id: string): ChatThread | Failure;
+
+  model ChatThread {
+    id: string;
+    @maxItems(200) turns: ChatTurn[];
+    proposals: ChatProposal[];
+  }
+
+  /** A source is literal UTF-8 text. A single .tsv attachment selects a direct table lookup. */
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatSource {
+    /** Nonblank, at most 512 UTF-8 bytes. */
+    @minLength(1) @maxLength(512) title: string;
+
+    /** Nonblank, at most 32768 UTF-8 bytes. */
+    @minLength(1) @maxLength(32768) text: string;
+  }
+
+  alias EffectiveDepth = "quick" | "grounded" | "research" | "council";
+  alias Terminal = "completed" | "failed" | "cancelled" | "interrupted";
+  alias TurnState = "running" | Terminal;
+
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatStart {
+    /** Nonblank, at most 8192 UTF-8 bytes. A challenge repeats the basis question verbatim. */
+    @minLength(1) @maxLength(8192) question: string;
+
+    /** Opaque retry key scoped to this thread. */
+    @pattern("^[a-zA-Z0-9_-]{1,128}$") requestKey: string;
+
+    depth?: "auto" | EffectiveDepth;
+
+    /**
+     * Solo answers default to the primary model. The challenger must be separately
+     * configured and distinct. Omit for Council, challenge and direct table lookup.
+     */
+    seat?: "primary" | "challenger";
+
+    /** Omit to continue the latest turn, or pass null to start a new root. */
+    parentTurnId?: string | null;
+
+    /** Completed turn in this thread. Reuses its passages without prior answers or new sources. */
+    challengeOf?: string;
+
+    @maxItems(6) sources?: ChatSource[];
+  }
+
+  /** Submission and identical replays both return the same turn ID with status 202. */
+  @route("/threads/{id}/turns")
+  @post
+  op start(@path id: string, @body body: ChatStart):
+    | {
+        @statusCode _: 202;
+        @body accepted: ChatAttempt;
+      }
+    | Failure;
+
+  model ChatAttempt {
+    turnId: string;
+  }
+
+  /** Resolve an uncertain submission without repeating generation. */
+  @route("/threads/{id}/attempts/{key}")
+  @get
+  op attempt(@path id: string, @path key: string): ChatAttempt | Failure;
+
+  model ChatCitation {
+    id: string;
+    sourceId: string;
+    revision: string;
+    title: string;
+    authority: string;
+    date: string | null;
+    historical: boolean;
+
+    /** SHA-256 of the entire attached text. */
+    @pattern("^[0-9a-f]{64}$") digest: string;
+
+    /** SHA-256 of the exact quote. */
+    @pattern("^[0-9a-f]{64}$") excerptDigest: string;
+
+    quote: string;
+  }
+
+  model ChatPassage extends ChatCitation {
+    @pattern("^L[1-9][0-9]*$") locator: string;
+  }
+
+  model ChatCell extends ChatCitation {
+    @pattern("^R[1-9][0-9]*C[1-9][0-9]*$") locator: string;
+    @minValue(2) row: int32;
+    @minValue(2) column: int32;
+    keyHeader: string;
+    rowKey: string;
+    header: string;
+    label: string;
+    unit: string | null;
+  }
+
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatTurn {
+    turnId: string;
+    parentTurnId: string | null;
+    question: string;
+    `model`: string;
+    depth: EffectiveDepth;
+    reason: string;
+    state: TurnState;
+
+    /** Last committed event. Resume strictly after this sequence. */
+    @minValue(0) seq: int32;
+
+    answer: string;
+    @maxItems(6) citations: (ChatPassage | ChatCell)[];
+    challengeOf?: string;
+    lookup?: true;
+    @minItems(2) @maxItems(2) seats?: string[];
+  }
+
+  @route("/turns/{id}")
+  @get
+  op readTurn(@path id: string): ChatTurn | Failure;
+
+  /** Cancellation returns the committed outcome, including a completion that won the race. */
+  @route("/turns/{id}/cancel")
+  @post
+  op cancel(@path id: string, @body body?: {}):
+    | {
+        state: TurnState;
+      }
+    | Failure;
+
+  model ChatEventBase {
+    turnId: string;
+    @minValue(1) seq: int32;
+    text: string;
+  }
+
+  /** The JSON payload of a single SSE data field. */
+  @jsonSchema
+  @extension("type", "object")
+  @extension("unevaluatedProperties", false)
+  union ChatFrame {
+    stage: {
+      ...ChatEventBase,
+      kind: "stage",
+    },
+    delta: {
+      ...ChatEventBase,
+      kind: "delta",
+    },
+    source: {
+      ...ChatEventBase,
+      kind: "source",
+      citation: ChatPassage | ChatCell,
+    },
+    finished: {
+      ...ChatEventBase,
+      kind: "finished",
+      state: Terminal,
+    },
+  }
+
+  /** Server-sent events, one ChatFrame per data field. Omit after to replay from sequence one. */
+  @route("/turns/{id}/events")
+  @get
+  op events(@path id: string, @query @minValue(0) after?: int32):
+    | {
+        @header contentType: "text/event-stream";
+        @body body: string;
+      }
+    | Failure;
+
+  model ChatHold {
+    id: string;
+    state: "held" | "withdrawn";
+  }
+
+  model ChatProposal extends ChatHold {
+    turnId: string;
+    title: string;
+    body: string;
+  }
+
+  /** The path ID is the thread ID. Only a completed turn can back a private hold. */
+  @route("/briefs/{id}/proposals")
+  @post
+  op hold(
+    @path id: string,
+    @body proposal: {
+      @minLength(1) @maxLength(128) turnId: string;
+
+      /** Nonblank, at most 256 UTF-8 bytes. */
+      @minLength(1) @maxLength(256) title: string;
+
+      /** Nonblank, at most 65536 UTF-8 bytes. */
+      @minLength(1) @maxLength(65536) body: string;
+    },
+  ): ChatHold | Failure;
+
+  @route("/proposals/{id}/withdraw")
+  @post
+  op withdraw(@path id: string, @body body?: {}):
+    | {
+        id: string;
+        state: "withdrawn";
+      }
+    | Failure;
+}

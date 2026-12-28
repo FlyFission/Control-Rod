@@ -89,7 +89,7 @@ function rank(a: Match, b: Match): number {
 
 /** Line locators are one-based, including blank lines. Skip oversize lines
  * instead of presenting a truncated exception or a fabricated span. */
-export function retrieveEvidence(question: string, sources: readonly TextSource[], limit = 5): Citation[] {
+export function retrieveEvidence(question: string, sources: readonly TextSource[], limit = 5, diverse = false): Citation[] {
   if (!Number.isSafeInteger(limit) || limit < 1 || question.length > 32_768 || !validScope(sources)) return [];
   const words = new Set(tokens(question).filter(t => !filler.has(t.toLowerCase())).slice(0, 128));
   if (!words.size) return [];
@@ -127,7 +127,12 @@ export function retrieveEvidence(question: string, sources: readonly TextSource[
   const origins = new Map<string, string>();
   const digests = new Map<string, string>();
   const cap = Math.min(20, limit);
-  for (const { source, quote, line, qualification } of matches.sort(rank)) {
+  // Prefer one relevant passage per selected document before filling remaining slots.
+  // Keep qualifications attached and retain the duplicate-origin checks below.
+  const order = matches.sort(rank);
+  const first = new Map<string, Match>();
+  if (diverse) for (const m of order) if (!first.has(m.source.id)) first.set(m.source.id,m);
+  for (const { source, quote, line, qualification } of [...first.values(),...order]) {
     // Collapse reflowed copies without folding case, punctuation or negation.
     const key = JSON.stringify([quote.trim().replace(/\s+/gu, " "), qualification]);
     const origin = JSON.stringify([source.lineage ?? source.id, source.revision]);

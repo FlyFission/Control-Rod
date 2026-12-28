@@ -32,6 +32,13 @@ afterAll(async () => {
 const post = (url: string, payload: Record<string, unknown> = {}) =>
   h.app.inject({ method: "POST", url: "/chat/" + url, headers: { cookie, origin: ORIGIN }, payload });
 const read = (url: string) => h.app.inject({ method: "GET", url: "/chat/" + url, headers: { cookie } });
+const exchange = (code: string) =>
+  h.app.inject({
+    url: "/chat/devices/exchange",
+    method: "POST",
+    headers: { authorization: "Bearer " + code, "sec-fetch-site": "none" },
+    payload: {},
+  });
 async function open() {
   const r = await post("threads");
   expect(r.statusCode, r.body).toBe(200);
@@ -106,7 +113,15 @@ test("cancellation fences late deltas and actor-only terminal grants can be revo
   const frames = await read("turns/" + tid + "/events");
   expect(frames.body).toContain("cancelled");
   expect(frames.body).not.toContain("and the rest");
-  const token = (await post("devices")).json().token;
+  const code = (await post("devices")).json().token;
+  expect((await h.app.inject({ url: "/chat/threads", headers: { authorization: "Bearer " + code } })).statusCode).toBe(
+    401,
+  );
+  const responses = await Promise.all([exchange(code), exchange(code)]);
+  expect(responses.map((r) => r.statusCode).sort()).toEqual([200, 401]);
+  const token = responses.find((r) => r.statusCode === 200)!.json().token;
+  expect(token).not.toBe(code);
+  expect((await exchange(token)).statusCode).toBe(401);
   const terminal = () => h.app.inject({ url: "/chat/threads/" + id, headers: { authorization: "Bearer " + token } });
   expect((await terminal()).statusCode).toBe(200);
   expect((await h.app.inject({ url: "/chat/threads/" + id })).statusCode).toBe(401);
@@ -139,7 +154,7 @@ test("startup retains a partial answer, invalidates grants and never repeats wor
   const req = { question: "resume", requestKey: "restore" };
   const { turnId } = (await post("threads/" + id + "/turns", req)).json();
   await read("turns/" + turnId + "/events");
-  const grant = (await post("devices")).json().token;
+  const grant = (await exchange((await post("devices")).json().token)).json().token;
   const prior = (await read("turns/" + turnId)).json();
   // Reproduce a committed prefix with no terminal event after a local process is lost.
   await h.admin.query(
@@ -227,4 +242,58 @@ test("named table lookups preserve units, cells and leading zeros with no model 
   expect(turn.citations).toMatchObject([{ locator: "R2C2", unit: "m", quote: "002.50" }]);
   expect((await post(url, { question: "Length of P?", requestKey: "vague", sources })).statusCode).toBe(400);
   expect(packets).toHaveLength(before);
+});
+
+test("Auto compares several sources once and a solo seat override applies only to the chosen turn", async () => {
+  const id = await open();
+  const url = "threads/" + id + "/turns";
+  const question = "Compare these release checks";
+  const before = packets.length;
+  const sources = [
+    { title: "A", text: Array.from({ length: 10 }, (_, i) => "release checks " + i).join("\n") },
+    { title: "B", text: "release delayed" },
+  ];
+  const one = (await post(url, { question, sources, requestKey: "auto", seat: "challenger" })).json();
+  await read("turns/" + one.turnId + "/events");
+  const t = (await read("turns/" + one.turnId)).json();
+  expect(t).toMatchObject({ depth: "research", model: "second", state: "completed" });
+  expect(t.citations[1].title).toBe("B");
+  expect(packets.length - before).toBe(1);
+  const two = (await post(url, { question, challengeOf: one.turnId, requestKey: "check" })).json();
+  await read("turns/" + two.turnId + "/events");
+  expect((await read("turns/" + two.turnId)).json().model).toBe("local");
+  expect(packets.at(-1)).toEqual(packets.at(-2));
+  const three = (await post(url, { question: "hello", requestKey: "default" })).json();
+  await read("turns/" + three.turnId + "/events");
+  expect((await read("turns/" + three.turnId)).json()).toMatchObject({ depth: "quick", model: "local" });
+  expect(packets.length - before).toBe(3);
+  for (const bad of [
+    { depth: null },
+    { sources: null },
+    { parentTurnId: 42 },
+    { challengeOf: "" },
+    { depth: "council", seat: "primary" },
+    { seat: "unknown" },
+    { challengeOf: one.turnId, seat: "challenger" },
+    { question: "search the web", depth: "council" },
+  ]) {
+    expect((await post(url, { question, requestKey: "bad", ...bad })).statusCode).toBe(400);
+  }
+  expect(packets.length - before).toBe(3);
+});
+
+test("equivalent reordered requests replay and model switches leave earlier context behind", async () => {
+  const url = "threads/" + (await open()) + "/turns";
+  const one = await post(url, { question: "primary context", requestKey: "one" });
+  expect(one.statusCode, one.body).toBe(202);
+  await read("turns/" + one.json().turnId + "/events");
+  const same = await post(url, { requestKey: "one", question: "primary context" });
+  expect(same.json()).toEqual(one.json());
+  const different = await post(url, { requestKey: "one", question: "primary context", seat: "challenger" });
+  expect(different.statusCode).toBe(409);
+  const next = await post(url, { requestKey: "two", question: "new", seat: "challenger" });
+  await read("turns/" + next.json().turnId + "/events");
+  expect(packets.at(-1)).toHaveLength(2);
+  expect(JSON.stringify(packets.at(-1))).not.toContain("primary context");
+  expect((await read("turns/" + one.json().turnId + "/events?after=1.0")).statusCode).toBe(400);
 });

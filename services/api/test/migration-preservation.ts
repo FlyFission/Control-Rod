@@ -30,7 +30,7 @@ import { TEST_ROLE_SECRETS } from "./harness.js";
 
 /** Tables that existed before migrations 009 and 010, except the event log, compared separately. */
 async function legacyTables(db: Db): Promise<string[]> {
-  const added = new Set<string>([...TENANCY_TABLES, ...WORKBENCH_TABLES.map((t) => t.name), "delegation_revocations", "member_invitations", "package_dependencies", "run_events", "scram_restarts", "quarantine_reviews", "scram_quarantine", "scram_quarantine_batches", "scram_runs", "chain_seals", "checker_attempts", "checker_recheck_overrides", "checker_recheck_uses", "checker_queued_digests", "daemon_signing_keys", "attestation_nonces", "workflow_specs", "workflow_custom_packs", "usage_limit_snapshots", "provider_pauses", "schema_migrations", "events"]);
+  const added = new Set<string>(["chat_threads","chat_turns","chat_holds", ...TENANCY_TABLES, ...WORKBENCH_TABLES.map((t) => t.name), "delegation_revocations", "member_invitations", "package_dependencies", "run_events", "scram_restarts", "quarantine_reviews", "scram_quarantine", "scram_quarantine_batches", "scram_runs", "chain_seals", "checker_attempts", "checker_recheck_overrides", "checker_recheck_uses", "checker_queued_digests", "daemon_signing_keys", "attestation_nonces", "workflow_specs", "workflow_custom_packs", "usage_limit_snapshots", "provider_pauses", "schema_migrations", "events"]);
   const r = await db.query<{ t: string }>(
     "select table_name as t from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name",
   );

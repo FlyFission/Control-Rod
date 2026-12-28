@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/flyfission/control-rod/daemon/internal/runner"
 )
 
@@ -24,12 +25,13 @@ const DefaultRefreshInterval = 10 * time.Second
 
 // Config configures a Control Room TUI session.
 type Config struct {
-	InitialView string // "chat" or "code", empty selects the interactive default
-	ChatEnabled bool
-	ChatClient  *ChatClient
-	APIURL      string
-	Token       string
-	Demo        bool
+	InitialView    string // "chat" or "code", empty selects the interactive default
+	ChatEnabled    bool
+	ChatAccessible bool
+	ChatClient     *ChatClient
+	APIURL         string
+	Token          string
+	Demo           bool
 	// HistoryPath is where sent tasks are kept for Ctrl+R; empty means
 	// CONTROLROD_HOME/task-history (none in demo mode).
 	HistoryPath     string
@@ -166,7 +168,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	outTTY := outIsFile && isTTY(outFile)
 
 	// Detect color mode: disable ANSI if --no-color, NO_COLOR, or non-TTY stdout in --once mode unless explicitly requested.
-	accessible := os.Getenv("CONTROLROD_CHAT_ACCESSIBLE") == "1" && (cfg.ChatEnabled || os.Getenv("CONTROLROD_CHAT") == "1")
+	accessible := cfg.ChatEnabled && cfg.ChatAccessible
 	colorMode := DetectColorMode(cfg.NoColor || accessible, os.Getenv)
 	if outIsFile && !outTTY && !cfg.NoColor && os.Getenv("CLICOLOR_FORCE") == "" {
 		// Keep clean output when stdout is redirected to a file/pipe unless forced.
@@ -178,17 +180,24 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 
 	// An interactive room draws at once and reads in the background; a one-shot render
 	// (--once, a pipe, CI) reads first so it prints real figures.
-	interactive := !(cfg.Once || in == nil || (inIsFile && !inTTY))
-	enabled := cfg.ChatEnabled || os.Getenv("CONTROLROD_CHAT") == "1"
+	interactive := !cfg.Once && Interactive(in, out)
+	enabled := cfg.ChatEnabled
 	if cfg.InitialView != "" && cfg.InitialView != "code" && cfg.InitialView != "chat" {
 		return errors.New("unknown terminal view")
+	}
+	if cfg.InitialView == "chat" && cfg.InitialLevel != 0 {
+		return errors.New("Chat does not accept a Code level")
 	}
 	if !enabled && cfg.InitialView == "chat" {
 		return errors.New("Chat is disabled")
 	}
-	startChat := cfg.InitialView == "chat" || (enabled && interactive && cfg.InitialView == "" && level == Level2Fleet && cfg.QuitLabel == "")
+	startChat := cfg.InitialView == "chat" || (enabled && interactive && cfg.InitialView == "" && cfg.InitialLevel == 0 && cfg.QuitLabel == "")
 	var snap PlantSnapshot
-	if interactive || startChat {
+	if cfg.Demo && cfg.Fetcher == nil {
+		// Demo has no network latency. Mark the first frame even if the
+		// input pipe closes before the asynchronous poll can run.
+		snap = DemoSnapshot(nowFn())
+	} else if interactive || startChat {
 		snap = loadingSnapshot(nowFn())
 	} else {
 		snap = fetcher(ctx)
@@ -240,6 +249,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		restore, err := enableRawTTY(inFile)
 		if err == nil {
 			defer restore()
+		} else if enabled {
+			// Never offer to collect a grant if terminal echo could still be on.
+			return errors.New("cannot disable terminal echo for Chat")
 		}
 	}
 	// The alternate screen and the clear before each frame are cursor control, not color: with
@@ -342,6 +354,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	// up by the network and an old result never overwrites a newer one.
 	pollCtx, stopPoll := context.WithCancel(ctx)
 	defer stopPoll()
+	pairCh := make(chan *ChatClient)
+	var expiry <-chan time.Time
 	var client *ChatClient
 	var chatCtx context.Context
 	var chatCh chan chatResult
@@ -351,7 +365,15 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		stopChatReads()
 		ctx, cancel := context.WithCancel(pollCtx)
 		events := make(chan chatResult, 32)
-		stopChatReads = func() { cancel(); c.http.CloseIdleConnections() }
+		if !c.expiresAt.IsZero() {
+			expiry = time.After(time.Until(c.expiresAt))
+		}
+		stopChatReads = func() {
+			cancel()
+			c.http.CloseIdleConnections()
+			expiry, client, chatCh = nil, nil, nil
+			stopChatReads = func() {}
+		}
 		client, chatCtx, chatCh = c, ctx, events
 		go func() {
 			for {
@@ -364,7 +386,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		}()
 	}
-	if cfg.ChatClient != nil && enabled && !cfg.Demo {
+	if cfg.ChatClient != nil && cfg.ChatClient.grant != cfg.Token && enabled && !cfg.Demo {
 		connectChat(cfg.ChatClient)
 	}
 	snapCh := make(chan PlantSnapshot, 1)
@@ -604,8 +626,16 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		switch act.Kind {
 		case ActionChatPair:
 			if c := NewChatClient(cfg.APIURL, act.deviceGrant); c != nil && act.deviceGrant != cfg.Token && enabled && !cfg.Demo {
+				stopChatReads()
 				state.Chat = ChatState{Enabled: true, Loading: true, Notice: "Verifying device…", Scroll: -1}
-				connectChat(c)
+				go func() {
+					paired := c.exchange(pollCtx, cfg.Token)
+					select {
+					case pairCh <- paired:
+					case <-pollCtx.Done():
+						c.http.CloseIdleConnections()
+					}
+				}()
 			} else {
 				state.Chat.Notice = "Pairing requires a separate grant and the local API at 127.0.0.1:7300."
 			}
@@ -751,7 +781,11 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 					argv[0] = "/bin/sh"
 				}
 				if act.Kind == ActionCode {
-					agent, ok := PickAgent(ctx, cfg.APIURL, cfg.Token, act.RepoPath, os.Getenv, exec.LookPath)
+					apiURL := cfg.APIURL
+					if cfg.Demo {
+						apiURL = ""
+					}
+					agent, ok := PickAgent(ctx, apiURL, cfg.Token, act.RepoPath, os.Getenv, exec.LookPath)
 					if !ok {
 						state.StatusToast = "No coding agent found. Install Claude Code, Codex or another, then type /agent"
 						break
@@ -879,6 +913,26 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-expiry:
+			stopChatReads()
+			state.Chat.revoke()
+			if !framed {
+				if err := redraw(); err != nil {
+					return err
+				}
+			}
+		case paired := <-pairCh:
+			if paired == nil || paired.expired() {
+				state.Chat.Loading = false
+				state.Chat.Notice = "Pairing failed. Get a new code in the app and use /pair."
+			} else {
+				connectChat(paired)
+			}
+			if !framed {
+				if err := redraw(); err != nil {
+					return err
+				}
+			}
 		case r := <-chatCh:
 			client.applyChat(chatCtx, chatCh, &state.Chat, r)
 			// Coalesce only already-queued events. Never wait for a later
@@ -1005,9 +1059,6 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case s := <-snapCh:
 			receive(s)
-			if state.Chat.Revoked {
-				stopChatReads()
-			}
 			if err := redraw(); err != nil {
 				return err
 			}
@@ -1104,16 +1155,15 @@ func readRaw(in io.Reader, out chan<- []byte, stop <-chan struct{}) {
 	}
 }
 
-func isTTY(f *os.File) bool {
-	if f == nil {
-		return false
-	}
-	info, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	return (info.Mode() & os.ModeCharDevice) != 0
+// Interactive reports whether real input and output files are terminals.
+// Readers and writers supplied by an embedding host can also drive the room.
+func Interactive(in io.Reader, out io.Writer) bool {
+	input, hasInputFile := in.(*os.File)
+	output, hasOutputFile := out.(*os.File)
+	return in != nil && (!hasInputFile || isTTY(input)) && (!hasOutputFile || isTTY(output))
 }
+
+func isTTY(f *os.File) bool { return f != nil && term.IsTerminal(f.Fd()) }
 
 // enableRawTTY configures single-key, non-echoing input using standard POSIX stty
 // with zero external Go dependencies, returning a restore closure.

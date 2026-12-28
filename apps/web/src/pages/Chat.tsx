@@ -3,20 +3,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
-import { chat, type Citation, type Depth, type Turn } from "../features/chat/client.js";
+import { chat, type Citation, type Turn } from "../features/chat/client.js";
+import { ComposerMenus, depths, openMenu } from "../features/chat/ComposerMenus.js";
 import { Answer, branch, References } from "../features/chat/Transcript.js";
 import { Brief, Challenge, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
 import "../features/chat/chat.css";
 
-type View = "History" | "Sources" | "Depth" | "About this answer" | "Second opinion" | "Private proposal" | "Source passage";
-const depths: Record<Depth, string> = {
-  auto: "Choose the lightest suitable response for each question.",
-  quick: "One local answer without retrieval.",
-  grounded: "Find passages in the text you attach.",
-  research: "Compare selected texts. Public search is off.",
-  council: "Two local models answer the same question independently, using only the selected passages.",
-};
-
+type View = "Local model setup" | "History" | "Sources" | "About this answer" | "Second opinion" | "Private proposal" | "Source passage";
 export function Chat() {
   const session = useChat();
   const { threadId = "" } = useParams({ strict: false });
@@ -31,6 +24,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
   const input = useRef<HTMLTextAreaElement>(null);
+  const depthMenu = useRef<HTMLDetailsElement>(null);
+  const modelMenu = useRef<HTMLDetailsElement>(null);
   const feed = useRef<HTMLDivElement>(null);
   const [panel, show] = useState<View | null>(null);
   const [citation, setCitation] = useState<Citation>();
@@ -60,8 +55,15 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }
   const head = displayed.at(-1);
   const waiting = !!thread && snapshot.isPending && !active;
-  const model = caps?.model;
+  const installed = caps?.model.trim() ?? "";
+  const second = installed && caps?.challenge && caps.challenger && caps.challenger !== installed ? caps.challenger : undefined;
+  const table = draft.sources.length === 1 && /\.tsv$/i.test(draft.sources[0]!.title);
+  const alternate = draft.seat === "challenger" && !!second && !table && draft.depth !== "council";
+  const model = table ? "TSV lookup" : alternate ? second : installed;
   const ready = !!model && !busy && !waiting;
+  const challengeable = (t: Turn | undefined) =>
+    !!second && t?.state === "completed" && t.depth !== "council" && !t.challengeOf && !t.lookup && [installed, second].includes(t.model);
+  const otherModel = (t: Turn) => t.model === second ? installed : second;
   const savedScroll = memory.scroll.get(scope);
   const restored = useRef(false);
 
@@ -118,20 +120,41 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         void navigate(memory.code);
         return;
       }
+      if (cmd === "/sources" || cmd === "/brief" || cmd === "/export") {
+        update({ ...draft, text: "" });
+        if (cmd === "/sources") show("Sources");
+        else if (head?.state === "completed") inspect(head, "Private proposal");
+        else setNotice("Finish an answer before drafting a brief.");
+        return;
+      }
       if (cmd === "/stop") { void run.stop(); update({ ...draft, text: "" }); return; }
-      if (cmd === "/threads" || cmd === "/why" || cmd === "/depth" || cmd === "/research" || cmd === "/challenge" || cmd === "/council" || cmd === "/chat") {
+      if (["/threads", "/why", "/depth", "/research", "/challenge", "/council", "/chat", "/model"].includes(cmd)) {
         update({ ...draft, text: "", depth: cmd === "/research" ? "research" : draft.depth });
         if (cmd === "/challenge") {
-          if (caps?.challenge && head?.state === "completed" && head.depth !== "council" && !head.challengeOf) inspect(head, "Second opinion");
+          if (head && challengeable(head)) inspect(head, "Second opinion");
           else setNotice("A completed answer and a second local model are required.");
         } else if (cmd === "/why") {
           if (head) inspect(head, "About this answer");
-          else show("Depth");
-        } else if (cmd !== "/chat") show(cmd === "/threads" ? "History" : cmd === "/research" ? "Sources" : "Depth");
+          else openMenu(depthMenu);
+        } else if (cmd === "/threads") show("History");
+        else if (cmd === "/research") show("Sources");
+        else if (cmd === "/model") openMenu(modelMenu);
+        else if (cmd !== "/chat") openMenu(depthMenu);
         return;
       }
     }
-    if (!ready) return;
+    if (!ready) {
+      if (!model) show("Local model setup");
+      return;
+    }
+    if (new TextEncoder().encode(q).length > 8192) {
+      setNotice("Shorten the question to 8 KiB of text or attach it as a source.");
+      return;
+    }
+    if (!challenge && draft.depth === "council" && (table || !second)) {
+      setNotice(table ? "Choose Auto for a direct TSV lookup." : "Council needs two different installed local models.");
+      return;
+    }
     if (!challenge && draft.depth === "quick" && draft.sources.length) {
       setNotice("Quick skips retrieval. Choose Auto or Grounded to send attached text.");
       return;
@@ -143,9 +166,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     const parentTurnId = challenge ? challenge.parentTurnId : edit ? edit.parentTurnId : head?.turnId || null;
     void run.submit(thread, {
       question: q, parentTurnId,
-      depth: challenge ? "auto" : draft.depth,
+      depth: challenge || table ? "auto" : draft.depth,
+      ...(!challenge && alternate ? { seat: "challenger" as const } : {}),
       ...(challenge ? { challengeOf: challenge.turnId } : draft.sources.length ? { sources: draft.sources } : {}),
-    }, challenge ? caps?.challenger ?? "Second model" : model);
+    }, challenge ? otherModel(challenge) ?? "Second model" : model);
     if (!challenge) update(blank());
     memory.branches.delete(scope);
     setLeaf(undefined);
@@ -192,6 +216,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             {!complete && <p className="chat-state" role="status">{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
               t.state === "interrupted" ? "Interrupted" : t.state === "failed" ? "Failed" : live?.status || "Waiting for the model"}{t.answer && !running(t) && " · Partial answer"}</p>}
             {live?.error && <p role="alert">{live.error}</p>}
+            {t.state === "failed" && !live?.error && !t.lookup && <button className="link" onClick={() => show("Local model setup")}>Check local model setup</button>}
             {live?.disconnected && <button className="btn" onClick={run.reconnect}>Reconnect</button>}
             <References citations={t.citations} open={c => { setCitation(c); show("Source passage"); }} />
             {original && <details><summary>Compare with {original.model}</summary>
@@ -200,7 +225,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
               <button className="link" disabled={busy} onClick={() => {
                 update({ ...draft, text: t.question, pasted: true }); setEdit(t); input.current?.focus();
               }}>{complete ? "Edit or retry" : "Retry"}</button>
-              {complete && caps?.challenge && t.depth !== "council" && !t.challengeOf && <button className="link" disabled={busy} onClick={() => inspect(t, "Second opinion")}>Get a second opinion</button>}
+              {challengeable(t) && <button className="link" disabled={busy} onClick={() => inspect(t, "Second opinion")}>Second opinion</button>}
               {complete && <button className="link" onClick={() => inspect(t, "Private proposal")}>Private proposal</button>}
             </footer>}
           </article>;
@@ -209,10 +234,14 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     <div className="chat-bottom">
       {jump && <button className="btn small chat-jump" onClick={() => setJump(false)}>Jump to latest ↓</button>}
       {edit && <p>New version · Reattach any sources for this answer. <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
-      {draft.depth === "council" && <p>Two local passes · {model} and {caps?.challenger} · Same provider, no history or synthesis</p>}
+      {draft.depth === "council" && !table && <p className="small">Two local passes · {installed} and {second} · Same runtime, no history or formal review</p>}
       {notice && <p role="status">{notice}</p>}
-      {!model && <p>No local model configured. <Link to="/setup">Open Setup</Link></p>}
+      {!installed && !table && <p>No local model configured. <button className="link" onClick={() => show("Local model setup")}>Set up a model</button> or attach a TSV table.</p>}
+      {table && <p className="small">Direct table lookup · Include one exact row key in your question.</p>}
       {busy && !active && <p><Link to={"/chat/" + run.view!.thread as "/chat"}>Another chat is active</Link></p>}
+      {!!draft.sources.length && <button type="button" className="link chat-scope" onClick={() => show("Sources")}>
+        {draft.sources.map(s => s.title).join(" · ")}
+      </button>}
       <form className="chat-compose" onSubmit={e => { e.preventDefault(); send(); }}>
         <textarea aria-label="Message" placeholder="Ask Control Rod…" rows={2} ref={input} autoFocus value={draft.text}
           onPaste={() => update({ ...draft, pasted: true })}
@@ -225,33 +254,43 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             }
           }} />
         <div className="chat-controls">
-          <button type="button" className="link" onClick={() => show("Sources")}>+ Sources{draft.sources.length ? " (" + draft.sources.length + ")" : ""}</button>
-          <button type="button" className="link" onClick={() => show("Depth")}>{draft.depth[0]!.toUpperCase() + draft.depth.slice(1)} ▾</button>
-          {model && <span title={model}>Local · {model}</span>}
+          <ComposerMenus draft={draft} update={update} attach={() => show("Sources")} focus={() => input.current?.focus()}
+            setup={() => show("Local model setup")} primary={installed} second={second}
+            table={table} depthMenu={depthMenu} modelMenu={modelMenu} />
           {busy ? <button type="button" className="btn" disabled={run.view?.stopping} onClick={() => void run.stop()}>{run.view?.stopping ? "Stopping…" : "Stop"}</button> :
             <button type="submit" className="btn primary" disabled={!draft.text.trim() || (!ready && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
         </div>
       </form>
-      <div className="chat-hint"><kbd>/code</kbd> switch to Code <kbd>/threads</kbd> history</div>
+      <div className="chat-hint">
+        <span>{table ? "Direct lookup" : draft.sources.length ? "Selected text only" : "No sources"} · No public search</span>
+        <span><kbd>/code</kbd> Code <kbd>/threads</kbd> history</span>
+      </div>
     </div>
 
     {panel && <Panel key={panel} title={panel} close={() => show(null)}>
-      {panel === "History" && <History open={openThread} />}
-      {panel === "Sources" && <Sources sources={draft.sources} change={sources => update({ ...draft, sources })} close={() => show(null)} />}
-      {panel === "Depth" && <>
-        <p>For the next message only. Engineering mode stays the same.</p>
-        {(Object.keys(depths) as Depth[]).map(d => <button className="chat-row" disabled={d === "council" && !caps?.challenge} key={d} aria-pressed={draft.depth === d}
-          onClick={() => { update({ ...draft, depth: d }); show(null); }}>
-          <strong>{d}</strong>{depths[d]}
-          {d === "council" && <span>{caps?.challenge ? " " + model + " and " + (caps.challenger || "second model") + " run in sequence on the same local provider. No synthesis." : " A second local model is required."}</span>}</button>)}
+      {panel === "Local model setup" && <>
+        <p>Chat uses the Ollama service on the Control Rod server. No weights are downloaded by this app.</p>
+        <ol>
+          <li>Check that Ollama is running locally on the server. Use <code>ollama list</code> there to find an installed local model tag.</li>
+          <li>Set <code>CONTROLROD_CHAT_MODEL</code> to that exact tag in the server environment. Keep <code>CONTROLROD_CHAT=1</code> enabled.</li>
+          <li>Restart the server when no work is running, then reload Chat. Copy unsent text somewhere safe before reloading.</li>
+        </ol>
+        <p>For a second opinion, set <code>CONTROLROD_CHAT_CHALLENGER</code> to a different local tag.</p>
+        <button className="btn" onClick={() => show("Sources")}>Attach a TSV without a model</button>
       </>}
+      {panel === "History" && <History open={openThread} />}
+      {panel === "Sources" && <Sources sources={draft.sources} change={sources => {
+        const lookup = sources.some(s => /\.tsv$/i.test(s.title));
+        update({ ...draft, sources, depth: lookup || (sources.length && draft.depth === "quick") ? "auto" : draft.depth,
+          seat: lookup ? "primary" : draft.seat });
+      }} close={() => show(null)} />}
       {panel === "Source passage" && citation && <Passage citation={citation} />}
       {panel === "About this answer" && target && <>
         <h3>Local · {target.model}</h3><p>{target.depth} · {target.reason ?? depths[target.depth]}</p>
         <p>{target.citations.length} passages · Public search off · No Code actions</p>
       </>}
-      {panel === "Second opinion" && target && <Challenge turn={target} disabled={!ready} confirm={() => send(target)} />}
-      {panel === "Private proposal" && target && <Brief turn={target} thread={thread} proposals={snapshot.data?.proposals ?? []} />}
+      {panel === "Second opinion" && target && <Challenge turn={target} disabled={!ready || !challengeable(target)} confirm={() => send(target)} />}
+      {panel === "Private proposal" && target && <Brief key={target.turnId} turn={target} thread={thread} proposals={snapshot.data?.proposals ?? []} />}
     </Panel>}
   </section>;
 }

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
@@ -31,28 +31,46 @@ export function History({ open }: { open: (id: string) => void }) {
 }
 
 function DeviceAccess() {
-  const [token, setToken] = useState("");
+  const [pairing, setPairing] = useState<{ token: string; expiresIn: number }>();
+  useEffect(() => {
+    if (!pairing) return;
+    const timeout = window.setTimeout(() => {
+      setPairing(undefined);
+      setStatus("The code has expired. A paired terminal stays connected until its grant expires or is revoked.");
+    }, pairing.expiresIn * 1000);
+    return () => window.clearTimeout(timeout);
+  }, [pairing]);
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState(false);
   async function update(grant: boolean) {
     setPending(true);
-    setToken("");
+    setPairing(undefined);
     setStatus("");
     try {
-      if (grant) setToken((await chat.pair()).token);
+      if (grant) setPairing(await chat.pair());
       else {
         await chat.revoke();
-        setStatus("Terminal access revoked.");
+        setStatus("All pairing codes and terminal grants revoked.");
       }
     } catch (error) { setStatus(explain(error, "Could not update access.")); }
     finally { setPending(false); }
   }
   return <>
-    <p>A token grants access to your private chats for 10 minutes. Use it only in a trusted terminal. Keep it out of command history.</p>
-    <button className="btn small" disabled={pending} onClick={() => void update(true)}>Create token</button>{" "}
-    <button className="btn small" disabled={pending} onClick={() => void update(false)}>Revoke all terminal tokens</button>
-    {token && <label>Private token<input readOnly type="password" autoComplete="off" value={token} onFocus={e => e.currentTarget.select()} /></label>}
-    {token && <button className="link" onClick={() => void navigator.clipboard.writeText(token).then(() => setStatus("Copied. Clear the clipboard after use."), () => setStatus("Clipboard unavailable."))}>Copy token</button>}
+    <p>In a trusted terminal, enter <code>/pair</code> first. Use this one-time code only at the masked prompt. It expires in two minutes and gives the terminal access to your private chats for up to ten minutes.</p>
+    <p>Creating a new code replaces the previous code and grant.</p>
+    <button className="btn small" disabled={pending} onClick={() => void update(true)}>Create pairing code</button>{" "}
+    <button className="btn small" disabled={pending} onClick={() => void update(false)}>Revoke terminal access</button>
+    {pairing && <>
+      <label>One-time code<input readOnly type="password" autoComplete="off" value={pairing.token} onFocus={e => e.currentTarget.select()} /></label>
+      <button className="link" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(pairing.token);
+          setStatus("Copied. Clear the clipboard after pairing.");
+        } catch {
+          setStatus("Clipboard unavailable. Copy the code from the masked field.");
+        }
+      }}>Copy pairing code</button>
+    </>}
     <p role="status">{status}</p>
   </>;
 }
@@ -81,17 +99,27 @@ export function Sources({ sources, change, close }: { sources: Source[]; change:
       setIssue("Use up to 32 KiB of text and 512 bytes for the title.");
       return;
     }
+    if (text.includes("\0") || /[\p{Cc}]/u.test(title)) {
+      setIssue("Remove control characters from the source title and any null characters from the text.");
+      return;
+    }
+    if (sources.length && [...sources.map(s => s.title), title.trim()].some(name => /\.tsv$/i.test(name))) {
+      setIssue("A TSV lookup uses one table. Remove the other sources first.");
+      return;
+    }
     change([...sources, { title: title.trim() || "Pasted text", text }]);
     setTitle("");
     setText("");
     setIssue("");
   }
   return <>
-    <p>Attach up to six texts for the next question. Sending shares them with this Control Rod server. Selected passages go to the local model. No project scan or public search.</p>
+    <p>Sending shares the chosen text with this Control Rod server. Up to six matching passages go to the local model. No project scan or public search.</p>
+    <p>For a direct lookup without a model, attach one <code>.tsv</code> file with a header and unique keys in the first column. Ask for an exact key and column name.</p>
+    <p className="muted">{sources.length} of 6 sources attached for the next question</p>
     {sources.map((s, i) => <details key={i}><summary>{s.title}</summary><p className="chat-plain">{s.text}</p>
       <button className="link" onClick={() => change(sources.filter((_, j) => j !== i))}>Remove</button></details>)}
     {sources.length < 6 && <>
-      <label>Read a text file<input type="file" accept="text/*,.md,.csv,.json" disabled={busy} onChange={e => void file(e.target.files?.[0])} /></label>
+      <label>Read a text file<input type="file" accept="text/*,.md,.tsv,.csv,.json" disabled={busy} onChange={e => void file(e.target.files?.[0])} /></label>
       <label>Source title<input value={title} onChange={e => setTitle(e.target.value)} /></label>
       <label>Paste or review text<textarea rows={7} value={text} onChange={e => setText(e.target.value)} /></label>
       {issue && <p role="alert">{issue}</p>}
@@ -102,25 +130,46 @@ export function Sources({ sources, change, close }: { sources: Source[]; change:
 }
 
 export function Passage({ citation: c }: { citation: Citation }) {
+  const cell = "row" in c ? c : undefined;
   return <article>
     <h3>{c.title}</h3>
+    {c.historical && <p>Historical record · Check the relevant revision before relying on it.</p>}
+    {cell && <p>{cell.keyHeader} · {cell.rowKey}<br />{cell.header} · Row {cell.row}, column {cell.column}</p>}
     <p className="muted">{c.authority ?? "Attached text"} · {c.locator} · {c.date ?? "Undated"}</p>
     <blockquote className="chat-plain"><mark>{c.quote}</mark></blockquote>
-    <p>This passage locates the words used as context. It does not verify the answer.</p>
+    <p>{cell ? "This value comes directly from the recorded cell. No model or unit conversion was used." :
+      "This passage locates the words used as context. It does not verify the answer."}</p>
     <details><summary>Source version</summary>
-      <p>Revision <code>{c.revision}</code></p><p>SHA-256 <code>{c.digest}</code></p>
+      <p>Revision <code>{c.revision}</code></p>
+      {c.revision !== c.digest && <p>Source SHA-256 <code>{c.digest}</code></p>}
+      <p>Excerpt SHA-256 <code>{c.excerptDigest}</code></p>
     </details>
   </article>;
 }
 
 export function Challenge({ turn, confirm, disabled }: { turn: Turn; confirm: () => void; disabled: boolean }) {
-  const challenger = useChat()?.caps?.challenger;
+  const caps = useChat()?.caps;
+  const challenger = turn.model === caps?.challenger ? caps.model : caps?.challenger;
   return <>
-    <p>{challenger ?? "A second local model"} receives the original question and these passages without prior answers or chat history. Both models use the same local provider. No Code action or approval follows.</p>
+    <p>{challenger ?? "A second local model"} receives the original question and these passages without prior answers or chat history. Both models use the same local runtime. This is not a formal review and cannot approve work.</p>
     <h3>Question</h3><p className="chat-plain">{turn.question}</p>
     {turn.citations.map((c, i) => <Passage key={i} citation={c} />)}
     <button className="btn primary" disabled={disabled} onClick={confirm}>Ask for an independent check</button>
   </>;
+}
+
+/** An export is an inert local file, restricted to the text this person just previewed. */
+export function briefText(title: string, body: string) {
+  return [title, "", body].join("\n");
+}
+
+function downloadText(text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "control-rod-brief.txt";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 export function Brief({ turn, thread, proposals }: { turn: Turn; thread: string; proposals: Proposal[] }) {
@@ -145,6 +194,11 @@ export function Brief({ turn, thread, proposals }: { turn: Turn; thread: string;
       } else {
         const result = await chat.hold(thread, turn.turnId, title, body);
         if (!stillCurrent(gen)) return;
+        if (result.state === "withdrawn") {
+          setStatus("This version was withdrawn. Edit the brief to save a new version.");
+          setPreview(false);
+          return;
+        }
         setSaved({ ...result, title, body, turnId: turn.turnId });
         setStatus("Saved privately. No work has started.");
         setPreview(false);
@@ -152,17 +206,28 @@ export function Brief({ turn, thread, proposals }: { turn: Turn; thread: string;
         setBody("");
       }
       await qc.invalidateQueries({ queryKey: threadKey(thread) });
-    } catch (err) { setStatus(explain(err, "Could not update the proposal.")); }
+    } catch (err) { if (stillCurrent(gen)) setStatus(explain(err, "Could not update the proposal.")); }
     finally { setPending(false); }
   }
   return <>
     <p>Private to this conversation. Only the title and brief below are submitted with the answer reference. A hold cannot run, sign or create work.</p>
     {versions.map(p => <details key={p.id}><summary>{p.title} · {p.state}</summary><p className="chat-plain">{p.body}</p>
-      {p.state === "held" && <button className="btn small" disabled={pending} onClick={() => void update(p.id)}>Withdraw</button>}
+      {p.state === "held" && <>
+        <button className="btn small" disabled={pending || !!(title || body)} onClick={() => {
+          setTitle(p.title);
+          setBody(p.body);
+          setStatus("Editing a copy. Saved versions stay unchanged.");
+          setPreview(false);
+        }}>Edit a copy</button>{" "}
+        <button className="btn small" disabled={pending} onClick={() => void update(p.id)}>Withdraw</button>
+      </>}
     </details>)}
     <details><summary>Reference answer</summary><p className="chat-plain">{turn.answer}</p></details>
     {preview ? <>
-      <h3>{title}</h3><p className="chat-plain">{body}</p>
+      <h3>Review the exact text</h3>
+      <p>Remove secrets before downloading. A local text file remains on this device if you withdraw the proposal.</p>
+      <pre className="chat-plain">{briefText(title, body)}</pre>
+      <button className="btn" disabled={pending} onClick={() => downloadText(briefText(title, body))}>Download text</button>{" "}
       <button className="btn" disabled={pending} onClick={() => setPreview(false)}>Back</button>{" "}
       <button className="btn primary" disabled={pending} onClick={() => void update()}>Save held proposal</button>
     </> : <>

@@ -20,11 +20,14 @@ func chatRoute(c ChatState) string {
 	if c.Demo {
 		return "SAMPLE DATA · Offline · no model"
 	}
-	if !c.Binding.ready() {
+	if !c.Binding.paired() {
 		return "Setup · no connected model"
 	}
+	if !c.canSend() {
+		return "TSV only · " + c.Binding.Actor + " / " + c.Binding.Org + " · no connected model"
+	}
 	b := c.Binding
-	return b.Model + " · Local · " + b.Actor + " / " + b.Org + " · private"
+	return c.nextModel() + " · Local · " + b.Actor + " / " + b.Org + " · private"
 }
 func chatStage(c ChatState) string {
 	if c.Stopping {
@@ -47,8 +50,11 @@ func chatRows(s AppState) []string { return chatWindow(s, false) }
 func chatWindow(s AppState, tail bool) []string {
 	var rows []string
 	c := s.Chat
-	if len(c.Turns) == 0 && !c.Demo && !c.Binding.ready() {
-		rows = append(rows, "Type /pair to enter a device grant from the signed-in app.", "Your draft stays here. Type /code to open the task composer.")
+	if len(c.Turns) == 0 && !c.Demo && c.Binding.paired() && !c.canSend() {
+		rows = append(rows, "Use Tab to choose Sources and paste a TSV for an exact lookup.")
+	}
+	if len(c.Turns) == 0 && !c.Demo && !c.Binding.paired() {
+		rows = append(rows, "Type /pair to enter a one-use code from the signed-in app.", "Your draft stays here. Type /code to open the task composer.")
 	}
 	for i := len(c.Turns) - 1; i >= 0; i-- {
 		t := c.Turns[i]
@@ -95,9 +101,9 @@ func renderChatDialog(s AppState, w int) string {
 		rows = append(rows, details...)
 	}
 	if c.Dialog == "Pair terminal" {
-		rows = append(rows, "Grant › "+strings.Repeat("•", min(len(c.pairCode), 64))+"▏")
+		rows = append(rows, "Code › "+strings.Repeat("•", min(len(c.pairCode), 64))+"▏")
 	}
-	if c.Dialog == "Edit brief" || c.Dialog == "Source text" {
+	if c.Dialog == "Edit brief" || c.Dialog == "Source text" || c.Dialog == "TSV table" {
 		rows = append(rows, ansi.TruncateLeft(chatText(c.Edit), max(0, ansi.StringWidth(c.Edit)-w+8), "…")+"▏")
 	}
 	start := max(0, c.Selected-5)
@@ -116,11 +122,11 @@ func commandHint(s AppState, w int) string {
 }
 
 const chatHelp = `Chat commands
-/pair              Connect a device grant.
+/pair              Connect a one-use code.
 /chat · /code      Switch views. Ctrl+P keeps your draft.
 /threads · /new    Open a thread or start fresh.
 /depth · /why      Choose effort or inspect the route.
-/model · /sources  Inspect the model and sources.
+/model · /sources  Choose a model or stage a source.
 /cite N            Read a numbered passage.
 /brief · /preview · /export   Edit, inspect or save your brief locally.
 /hold · /proposals · /withdraw    Manage private holds.
@@ -179,6 +185,9 @@ func renderChat(s AppState) string {
 	}
 	b.WriteString(line(stage))
 	notice := c.Notice
+	if c.Focus != focusMessage {
+		notice = c.focusHelp()
+	}
 	if c.Fork && notice == "" {
 		notice = "New branch · Ctrl+U cancels"
 	}
@@ -205,14 +214,11 @@ func renderChat(s AppState) string {
 	}
 	before = ansi.TruncateLeft(before, max(0, ansi.StringWidth(before)-w+8), "…")
 	b.WriteString(line("› " + before + cursor + string(draft[pos:])))
-	controls := []string{"Message", "Commands", "Code"}
-	if c.Busy {
-		controls = append(controls, "Stop")
-	}
+	controls := c.controls()
 	if c.Focus < len(controls) {
 		controls[c.Focus] = "[" + controls[c.Focus] + "]"
 	}
-	b.WriteString(line(strings.Join(controls, "   ") + "    · Tab moves focus"))
+	b.WriteString(line(strings.Join(controls, "  ")))
 	hint := "Enter sends"
 	switch {
 	case c.Focus != 0:
@@ -221,10 +227,10 @@ func renderChat(s AppState) string {
 		hint = "Enter runs command"
 	case c.Busy || c.Loading:
 		hint = "Enter keeps draft"
-	case !c.Binding.ready() && !c.Demo:
+	case !c.canSend() && !c.Demo:
 		hint = "Send disabled"
 	}
-	b.WriteString(line(hint + " · /code · /threads · Ctrl+P commands · F1 help · F2 SCRAM"))
+	b.WriteString(line(hint + " · Tab menu · /code · /threads · Ctrl+P · F1 help · F2 SCRAM"))
 	return b.String()
 }
 
@@ -253,14 +259,14 @@ func (a *chatReader) announce(s AppState) string {
 	route := fallbackText(c.Depth, "Auto") + " · " + chatRoute(c)
 	if route != a.route {
 		a.route = route
-		b.WriteString("Chat · " + chatText(route) + "\n/code · /threads · F1 help · Ctrl+C Stop\n")
+		b.WriteString("Chat · " + chatText(route) + "\nTab for depth, sources, second opinion or model.\n/code · /threads · F1 help · Ctrl+C Stop\n")
 	}
 	status := c.Notice + " " + s.ScramPending
 	if c.Busy {
 		status += " " + chatStage(c)
 	}
-	if c.Focus > 0 && c.Focus < 4 {
-		status += " " + []string{"", "Commands", "Code", "Stop"}[c.Focus]
+	if controls := c.controls(); c.Focus > 0 && c.Focus < len(controls) {
+		status += " " + controls[c.Focus] + ". " + c.focusHelp()
 	}
 	if n := len(c.Turns); n > 0 {
 		t := c.Turns[n-1]

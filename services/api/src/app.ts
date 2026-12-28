@@ -695,7 +695,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   repoRoutes(app, person, () => checkoutsHeld(db));
   grantRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { packageId: string }).packageId));
   const chat = opts.chat ?? (process.env.CONTROLROD_CHAT === "1" ? { model: process.env.CONTROLROD_CHAT_MODEL ?? "", challenger: process.env.CONTROLROD_CHAT_CHALLENGER ?? "" } : undefined);
-  if (chat) app.register(async scoped => chatRoutes(scoped, db, chat), { prefix: "/chat" });
+  if (chat) app.register(async scoped => chatRoutes(scoped, db, chat, ajv), { prefix: "/chat" });
   else app.get("/chat/capabilities", async () => ({enabled:false,model:"",challenge:false}));
   workflowRoutes(app, db, cfg.root, async (req) => callerFor(db, await person(req)));
 
@@ -1769,8 +1769,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     });
     // The app's pages share paths with the API (/office, /packages/:id). A browser navigation asks
     // for HTML first; it gets the app, and the app's own fetches get JSON.
-    // With a tile source set, the shell goes out with the tile meta tag; with none, it is the file as built.
-    const sendIndex = tiles.source ? indexSender(join(opts.webDir, "index.html"), tiles.source) : undefined;
+    // Only opt-in installations need a tile or Chat marker in the document head.
+    const sendIndex = tiles.source || chat ? indexSender(join(opts.webDir, "index.html"), tiles.source, !!chat) : undefined;
     app.addHook("onRequest", async (req, reply) => {
       const accept = req.headers.accept ?? "";
       // Output links open the file itself, never the app.

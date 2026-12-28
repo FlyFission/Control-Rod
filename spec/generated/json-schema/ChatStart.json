@@ -1,0 +1,78 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ChatStart.json",
+    "type": "object",
+    "properties": {
+        "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8192,
+            "description": "Nonblank, at most 8192 UTF-8 bytes. A challenge repeats the basis question verbatim."
+        },
+        "requestKey": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,128}$",
+            "description": "Opaque retry key scoped to this thread."
+        },
+        "depth": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "auto"
+                },
+                {
+                    "type": "string",
+                    "const": "quick"
+                },
+                {
+                    "type": "string",
+                    "const": "grounded"
+                },
+                {
+                    "type": "string",
+                    "const": "research"
+                },
+                {
+                    "type": "string",
+                    "const": "council"
+                }
+            ]
+        },
+        "seat": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "primary"
+                },
+                {
+                    "type": "string",
+                    "const": "challenger"
+                }
+            ],
+            "description": "Solo answers default to the primary model. The challenger must be separately\nconfigured and distinct. Omit for Council, challenge and direct table lookup."
+        },
+        "parentTurnId": {
+            "type": [
+                "string",
+                "null"
+            ],
+            "description": "Omit to continue the latest turn, or pass null to start a new root."
+        },
+        "challengeOf": {
+            "type": "string",
+            "description": "Completed turn in this thread. Reuses its passages without prior answers or new sources."
+        },
+        "sources": {
+            "type": "array",
+            "items": {
+                "$ref": "ChatSource.json"
+            },
+            "maxItems": 6
+        }
+    },
+    "required": [
+        "question",
+        "requestKey"
+    ],
+    "unevaluatedProperties": false
+}

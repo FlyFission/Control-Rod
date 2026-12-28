@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Ajv2020 } from "ajv/dist/2020.js";
 import type { Db, Tx } from "../db/index.js";
 import { command } from "../commands/executor.js";
 
@@ -38,7 +39,7 @@ function payload(req: FastifyRequest): Body {
 }
 const param = (req: FastifyRequest, k = "id") => checked((req.params as Body)[k], 128);
 function missing(): never {
-  throw new Refusal(404, "missing", "Chat item unavailable.");
+  throw new Refusal(404, "not-found", "Chat item unavailable.");
 }
 function denied(): never {
   throw new Refusal(401, "unauthorized", "Sign in to Chat.");
@@ -48,13 +49,23 @@ function conflict(reason: string): never {
 }
 const view = ({ events, ...turn }: Turn) => turn;
 
-export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
+export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, schemas: Ajv2020) {
+  const validateStart = schemas.getSchema("ChatStart.json");
+  const validateExchange = schemas.getSchema("ChatExchange.json");
+  if (!validateStart || !validateExchange) throw new Error("Regenerate the Chat API contract before starting.");
   const generate = options.provider ?? ollama;
   // Signal only after commit. A wake-up carries no content or authority.
   const commits = new EventEmitter();
   const live = new Map<string, AbortController>();
   // Short-lived device access ends with this API process, parent session or explicit revocation.
-  const devices = new Map<string, { org: string; member: string; expires: number; session: string }>();
+  type Device = { org: string; member: string; expires: number; session: string };
+  const devices = new Map<string, Device>();
+  const pairing = new Map<string, Device>();
+  function revoke(member: string) {
+    for (const entries of [devices, pairing]) {
+      for (const [k, d] of entries) if (d.expires <= Date.now() || d.member === member) entries.delete(k);
+    }
+  }
   const write = <T>(fn: (c: Tx) => Promise<T>) => command(db, "chat.private", fn);
   async function actor(req: FastifyRequest, browser = false): Promise<Actor> {
     let session = req.cookies.cr_session;
@@ -66,9 +77,19 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
       session = device.session;
     }
     if (!session) denied();
+    const a = await principal(req, auth ? session : undefined);
+    if (auth) {
+      const device = devices.get(digest(auth.slice(7)));
+      if (device?.member !== a.memberId || device.org !== a.orgId || device.expires <= Date.now()) denied();
+    }
+    return a;
+  }
+  async function principal(req: FastifyRequest, parentSession?: string): Promise<Actor> {
     const user = await sessionUser(
       db,
-      auth ? Object.assign(Object.create(req) as FastifyRequest, { cookies: { cr_session: session } }) : req,
+      parentSession === undefined
+        ? req
+        : Object.assign(Object.create(req) as FastifyRequest, { cookies: { cr_session: parentSession } }),
     );
     if (!user) denied();
     const rows = (
@@ -79,10 +100,6 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
     ).rows;
     if (rows.length !== 1 || rows[0].status !== "active") denied();
     const { id: memberId, org_id: orgId } = rows[0];
-    if (auth) {
-      const device = devices.get(digest(auth.slice(7)));
-      if (device?.member !== memberId || device?.org !== orgId) denied();
-    }
     return { memberId, orgId, userName: user };
   }
   const scope = (a: Actor) => [a.orgId, a.memberId];
@@ -139,6 +156,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
   app.addHook("onClose", async () => {
     for (const ctrl of live.values()) ctrl.abort();
     devices.clear();
+    pairing.clear();
   });
   app.get("/capabilities", async (req) => {
     const a = await actor(req);
@@ -154,19 +172,42 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
   });
   app.post("/devices", async (req) => {
     const a = await actor(req, true);
+    if (req.body !== undefined && Object.keys(payload(req)).length) reject("Expected an empty object.");
     const token = randomBytes(32).toString("hex");
-    for (const [k, d] of devices) if (d.expires <= Date.now() || d.member === a.memberId) devices.delete(k);
-    devices.set(digest(token), {
+    revoke(a.memberId);
+    pairing.set(digest(token), {
       session: req.cookies.cr_session!,
       org: a.orgId,
       member: a.memberId,
-      expires: Date.now() + 600000,
+      expires: Date.now() + 120000,
     });
+    return { token, expiresIn: 120 };
+  });
+  app.post("/devices/exchange", async (req) => {
+    const auth = req.headers.authorization;
+    if (!auth || !/^Bearer [0-9a-f]{64}$/.test(auth) || req.headers.origin || req.headers.cookie) denied();
+    if (!validateExchange(payload(req))) reject("Expected an empty object.");
+    const key = digest(auth.slice(7));
+    const pending = pairing.get(key);
+    if (!pending || pending.expires <= Date.now()) denied();
+    const a = await principal(req, pending.session);
+    // No await between checking and consuming. New issuance, revocation or a concurrent
+    // exchange during validation must win over this stale request.
+    if (
+      a.memberId !== pending.member ||
+      a.orgId !== pending.org ||
+      pending.expires <= Date.now() ||
+      pairing.get(key) !== pending ||
+      !pairing.delete(key)
+    )
+      denied();
+    const token = randomBytes(32).toString("hex");
+    devices.set(digest(token), { ...pending, expires: Date.now() + 600000 });
     return { token, expiresIn: 600 };
   });
   app.delete("/devices", async (req) => {
     const a = await actor(req, true);
-    for (const [k, d] of devices) if (d.member === a.memberId) devices.delete(k);
+    revoke(a.memberId);
     return { revoked: true };
   });
   app.post("/threads", async (req) => {
@@ -252,7 +293,11 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
       await check();
       await emit({
         kind: "stage",
-        text: t.depth === "quick" ? "Waiting for local model" : "Checking selected passages",
+        text: t.lookup
+          ? "Reading selected cells"
+          : t.citations.length
+            ? "Checking selected passages"
+            : "Waiting for local model",
       });
       for (const citation of t.citations) await emit({ kind: "source", text: citation.title, citation });
       if (t.lookup) {
@@ -271,6 +316,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
         await check();
         for (const seat of t.seats ?? [t.model]) {
           await check();
+          if (t.seats)
+            await emit({ kind: "stage", text: "Council · " + seat + " · " + (t.seats.indexOf(seat) + 1) + " of 2" });
           let received = false;
           let buffer = "",
             last = 0;
@@ -315,9 +362,27 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
     const a = await actor(req),
       id = param(req),
       body = payload(req);
+    if (!validateStart(body)) reject("Invalid Chat request. Check the selected model, depth, message and sources.");
     const { question, key, depth, citations, lookup } = prepare(body);
+    const chosen = body.seat === "challenger" ? options.challenger : options.model;
+    if (body.seat === "challenger" && (!chosen?.trim() || chosen === options.model))
+      conflict("The second local model is unavailable.");
     if (!lookup && !options.model.trim()) conflict("Configure an installed local Chat model first.");
-    const fingerprint = digest(JSON.stringify(body));
+    // Canonical field order for equivalent JSON retries across the two clients.
+    // Request array order, absent parents and explicit nulls retain their semantics.
+    const fingerprint = digest(
+      JSON.stringify(body, [
+        "question",
+        "requestKey",
+        "parentTurnId",
+        "depth",
+        "sources",
+        "title",
+        "text",
+        "challengeOf",
+        "seat",
+      ]),
+    );
     const result = await write(async (c) => {
       await enterScramGate(c);
       await thread(c, a, id, true);
@@ -350,15 +415,17 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
       const t: Turn = {
         turnId: randomUUID(),
         parentTurnId: parent as string | null,
-        model: lookup ? "TSV lookup" : options.model,
+        model: lookup ? "TSV lookup" : chosen!,
         ...(lookup ? { lookup: true } : {}),
         question,
         depth,
         reason: lookup
           ? "Recorded table values. No model call."
           : depth === "quick"
-            ? "Conversation"
-            : "Selected text only",
+            ? "Conversation · no retrieval"
+            : depth === "research"
+              ? "Compare selected sources · no web"
+              : "Selected passages · no web",
         state: "running",
         seq: 0,
         answer: "",
@@ -377,9 +444,15 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
         const basis = past.find((p) => p.turnId === body.challengeOf);
         if (!basis || basis.lookup || basis.seats || basis.state !== "completed" || basis.question !== question)
           conflict("Challenge requires an unchanged question.");
-        if (!options.challenger || options.challenger === basis.model) conflict("Choose a separate local model.");
+        const alternate =
+          basis.model === options.model
+            ? options.challenger
+            : basis.model === options.challenger
+              ? options.model
+              : undefined;
+        if (basis.challengeOf || !alternate || alternate === basis.model) conflict("Choose a separate local model.");
         t.challengeOf = basis.turnId;
-        t.model = options.challenger;
+        t.model = alternate;
         t.citations = basis.citations;
         t.depth = basis.depth;
         t.reason = basis.parentTurnId
@@ -389,7 +462,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
         let next = parent;
         while (next && history.length < 12) {
           const p = past.find((x) => x.turnId === next);
-          if (!p || p.state !== "completed" || p.depth !== "quick" || p.challengeOf) break;
+          if (!p || p.state !== "completed" || p.depth !== "quick" || p.model !== t.model || p.challengeOf) break;
           history.unshift(
             { role: "user", content: p.question },
             { role: "assistant", content: p.answer.slice(0, 4096) },
@@ -405,7 +478,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
         "update chat_threads set touched=now(),title=case when title='New chat' then left($2,80) else title end where id=$1",
         [id, question],
       );
-      return { turnId: t.turnId, t, messages: prompt(question, t.citations, history) };
+      return { turnId: t.turnId, t, messages: prompt(question, t.citations, history, t.depth) };
     });
     if (result.t) {
       const ctrl = new AbortController();
@@ -436,7 +509,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
   app.get("/turns/:id/events", async (req, reply) => {
     const a = await actor(req),
       id = param(req);
-    let after = Number((req.query as Body).after ?? 0);
+    const raw = (req.query as Body).after;
+    if (raw !== undefined && (typeof raw !== "string" || !/^\d+$/.test(raw))) reject("Invalid cursor.");
+    let after = Number(raw ?? 0);
     let t = await turn(a, id);
     if (!Number.isSafeInteger(after) || after < 0 || after > t.seq) reject("Invalid cursor.");
     async function* frames() {
@@ -482,6 +557,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions) {
     const a = await actor(req),
       id = param(req),
       b = payload(req);
+    if (Object.keys(b).some((k) => !["title", "body", "turnId"].includes(k))) reject("Unexpected proposal field.");
     const title = checked(b.title, 256),
       body = checked(b.body, 65536),
       turnId = checked(b.turnId, 128);

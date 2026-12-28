@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createRootRoute, createRoute, createRouter, createMemoryHistory } from "@tanstack/react-router";
@@ -7,9 +7,21 @@ import { server } from "../../test/server.js";
 import { Chat } from "../../pages/Chat.js";
 import { ChatSession } from "./session.js";
 
-async function mount(enabled = true) {
+afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
+
+async function mount(enabled = true, marked = true) {
+  if (marked) {
+    const marker = document.createElement("meta");
+    marker.name = "controlrod-chat";
+    marker.content = "enabled";
+    document.head.append(marker);
+  }
+  const probe = vi.fn();
   server.use(
-    http.get("*/chat/capabilities", () => HttpResponse.json({ enabled, model: "first", challenger: "other", challenge: true })),
+    http.get("*/chat/capabilities", () => {
+      probe();
+      return HttpResponse.json({ enabled, model: "first", challenger: "other", challenge: true });
+    }),
     http.get("*/chat/threads/t", () => HttpResponse.json({ turns: [] })),
   );
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -23,9 +35,15 @@ async function mount(enabled = true) {
   });
   await router.load();
   render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
+  return probe;
 }
 
 describe("conversation", () => {
+  it("never probes a disabled installation, including stale thread URLs", async () => {
+    const probe = await mount(true, false);
+    expect(await screen.findByRole("link", { name: "Open the Board" })).toBeDefined();
+    expect(probe).not.toHaveBeenCalled();
+  });
   it("keeps disabled links on a safe path to the Board", async () => {
     await mount(false);
     expect(await screen.findByRole("link", { name: "Open the Board" })).toBeDefined();
@@ -61,7 +79,7 @@ describe("conversation", () => {
         cancel();
         return HttpResponse.json({ state: "stopping" });
       }),
-      http.get("*/chat/turns/a/events", () => new HttpResponse('data: {"kind":"delta","seq":1,"text":"A partial reply"}\n\ndata: {"kind":"finished","seq":2,"state":"cancelled","text":""}\n\n',
+      http.get("*/chat/turns/a/events", () => new HttpResponse('data: {"turnId":"a","kind":"delta","seq":1,"text":"A partial reply"}\n\ndata: {"turnId":"a","kind":"finished","seq":2,"state":"cancelled","text":""}\n\n',
         { headers: { "content-type": "text/event-stream" } })),
     );
     await mount();

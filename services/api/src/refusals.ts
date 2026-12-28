@@ -133,6 +133,7 @@ export const REASONS: Record<string, Reason> = {
   "not-an-issue": r("That number is not an open issue in this repository.", "Pick an issue from the list again."),
   "issue-not-open": r("The issue is closed on GitHub.", "Reopen it on GitHub if it still needs doing."),
   "branch-moved": r("The pull request's branch changed while the fix was being set up.", "Press again to start from the new commit."),
+  "bad-chat-input": r("Chat could not use the supplied input.", "Check the message, source text and selected depth before sending again."),
   "not-found": r("Nothing by that id exists here.", "Check the id, or reload to see what exists now."),
   "no-author-run": r("No agent has started on this card's folder yet.", "Wait for the author to start, then look again."),
   "no-card-git": r("This card's folder has no Git history of its own, so its changes cannot be shown.", "Open the card's terminal to see its files."),

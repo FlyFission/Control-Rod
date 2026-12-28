@@ -3,7 +3,6 @@ import { setupServer } from "msw/node";
 
 /** Mock control plane. Default handlers provide quiet fallbacks; each test overrides what it needs. */
 export const server = setupServer(
-  http.get("*/chat/capabilities", () => HttpResponse.json({ enabled: false })),
   http.get("*/control-room/summary", () =>
     HttpResponse.json({
       read_at: new Date().toISOString(),

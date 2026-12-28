@@ -2,9 +2,17 @@
 
 Draft only. No release, sign-off or migration of user data. Disable the feature and terminate active streams on rollback. Keep additive schema with its matching reader.
 
+Release decision: pending.
+
+Monitoring: check private stream errors, stale credential rejections, and unintended capture or run creation in the isolated pilot. Keep prompt bytes out of diagnostics.
+
 ## Signature
 
-Pending owner review. No approval recorded.
+| Decision | Question or request | Maintainer's words | When and where | Recorded by |
+|---|---|---|---|---|
+| Authorized publication and preparation of the protected API specification and CLI for the Chat-first draft, subsequently numbered #593. Final protected-diff review pending. | Control Rod’s AGENTS.md requires your recorded approval for protected edits. May I open a public issue and draft PR for Chat-first, then prepare the protected TypeSpec and CLI changes for your review? GitHub Actions may run. I’ll keep private research out of GitHub and leave merging to a separate decision. | Yes, publish the GitHub issue and draft PR. I approve the protected API specification and CLI changes. Continue executing all remaining stages with sub-agent-driven orchestration and work toward a clean merge. | Maintainer chat with Codex, 2026-12-27. Recorded 21:36 EST (UTC−05:00), exact send time unavailable. | Codex, agent transcription |
+
+Only `spec/` and `daemon/cmd/controlrod/` are in the authorized protected scope. The authorization predates the resulting changes. Record the decision on that diff separately before merge.
 
 ## Required links
 

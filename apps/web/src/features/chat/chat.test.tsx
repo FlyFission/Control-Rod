@@ -26,7 +26,7 @@ describe("private chat", () => {
     { kind: "finished", state: "running" },
     { kind: "delta", text: "x".repeat(65537) },
   ])("rejects untrusted stream metadata before painting", async frame => {
-    const payload = JSON.stringify({ seq: 1, text: "answer", ...frame });
+    const payload = JSON.stringify({ seq: 1, text: "answer", turnId: "turn", ...frame });
     const emit = vi.fn();
     await expect(readEvents(new Response("data: " + payload + "\n\n").body!, 0, emit, "turn")).rejects.toThrow();
     expect(emit).not.toHaveBeenCalled();

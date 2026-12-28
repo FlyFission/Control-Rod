@@ -980,6 +980,9 @@ func renderL3Decision(state AppState, w int) string {
 		open = state.Now.Sub(state.ReviewOpenedAt)
 	}
 	right := fmt.Sprintf("[ as you opened it · %d:%02d ago · Esc back ]", int(open.Minutes()), int(open.Seconds())%60)
+	if state.Snapshot.SampleData {
+		right = fmt.Sprintf("[SAMPLE DATA] %d:%02d ago · Esc back", int(open.Minutes()), int(open.Seconds())%60)
+	}
 	title := "[ DECIDE · " + TruncatePlain(fallbackText(item.Summary, item.ID), max(12, inner-VisibleWidth(right)-17)) + " ]"
 	lines := []string{buildTopBorder("┌", "┐", "─", title, p.Muted(right), w, p.Linework, p.BoldSlate)}
 	switch state.Review.Condition {

@@ -5,9 +5,9 @@ import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { chat, stream, type Depth, type Question, type Source, type Turn } from "./client.js";
 
-export type Draft = { pasted?: boolean; text: string; sources: Source[]; depth: Depth };
-export function blank(): Draft { return { text: "", sources: [], depth: "auto" }; }
-export const running = (t: Turn) => ["running", "accepted", "pending", "streaming", "queued"].includes(t.state);
+export type Draft = { seat: "primary" | "challenger"; pasted?: boolean; text: string; sources: Source[]; depth: Depth };
+export function blank(): Draft { return { text: "", sources: [], depth: "auto", seat: "primary" }; }
+export const running = (t: Turn) => t.state === "running" || t.state === "pending";
 export const threadKey = (id: string) => ["chat", "thread", id];
 
 interface Run {
@@ -71,7 +71,7 @@ function useChatRun() {
     };
     delete r.disconnected;
     delete r.error;
-    r.status = "Waiting for the local model";
+    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for the local model";
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
@@ -88,7 +88,7 @@ function useChatRun() {
             return;
           }
           if (event.kind === "stage") r.status = event.text;
-          if (event.kind === "source" && event.citation && !t.citations.some(c => c.digest === event.citation?.digest && c.locator === event.citation.locator)) t.citations = [...t.citations, event.citation];
+          if (event.kind === "source" && !t.citations.some(c => c.id === event.citation.id)) t.citations = [...t.citations, event.citation];
           if (event.kind === "finished") {
             t.state = event.state ?? "failed";
             r.status = event.text;
@@ -131,7 +131,9 @@ function useChatRun() {
     const r: Run = {
       thread, stopping: false, status: "Sending",
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
-        answer: "", depth: question.depth, seq: 0, citations: [], state: "pending" },
+        answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
+        ...(question.challengeOf ? { challengeOf: question.challengeOf } : {}),
+        ...(question.sources?.some(s => /\.tsv$/i.test(s.title)) ? { lookup: true } : {}) },
     };
     active.current = r;
     const current = () => stillCurrent(generation) && active.current === r;
@@ -182,14 +184,21 @@ function useChatRun() {
 }
 
 function useSession() {
-  const caps = useQuery({ queryKey: ["chat", "capabilities"], queryFn: chat.capabilities, retry: false, staleTime: 60000 });
+  // The boot marker only permits a capability probe. The authenticated API still
+  // decides which operations are available. Unmarked production pages stay silent.
+  const [probe] = useState(() => document.head.querySelector('meta[name="controlrod-chat"][content="enabled"]') !== null ||
+    (import.meta.env.DEV && import.meta.env.VITE_CONTROLROD_CHAT === "1"));
+  const caps = useQuery({
+    queryKey: ["chat", "capabilities"], queryFn: chat.capabilities, retry: false,
+    enabled: probe, staleTime: 60000,
+  });
   const [memory] = useState(() => ({
     drafts: new Map<string, Draft>(), scroll: new Map<string, number>(), branches: new Map<string, string>(),
     code: { to: "/" as "/", hash: "", search: {} }, chat: "/chat",
     cardTabs: new Map<string, string>(),
   }));
-  return useMemo(() => ({ caps: caps.isError ? undefined : caps.data, loading: caps.isPending, memory }),
-    [caps.isError, caps.data, caps.isPending, memory]);
+  return useMemo(() => ({ caps: probe && !caps.isError && caps.data?.enabled === true ? caps.data : undefined, loading: probe && caps.isPending, memory }),
+    [probe, caps.isError, caps.data, caps.isPending, memory]);
 }
 const DestinationContext = createContext<ReturnType<typeof useSession> | null>(null);
 const Context = createContext<(ReturnType<typeof useSession> & { run: ReturnType<typeof useChatRun> }) | null>(null);

@@ -19,19 +19,48 @@ import (
 // Only the pilot's pinned local endpoint is eligible for a device grant.
 type ChatClient struct {
 	base, grant string
+	expiresAt   time.Time
 	http        *http.Client
 }
+
+const defaultChatEndpoint = "http://127.0.0.1:7300"
 
 var deviceGrantPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
 
 func NewChatClient(base, grant string) *ChatClient {
-	if base != "http://127.0.0.1:7300" || !deviceGrantPattern.MatchString(grant) {
+	if base != defaultChatEndpoint || !deviceGrantPattern.MatchString(grant) {
 		return nil
 	}
 	return &ChatClient{base: base, grant: grant, http: &http.Client{
 		Transport:     &http.Transport{DisableCompression: true, IdleConnTimeout: 30 * time.Second, ResponseHeaderTimeout: 10 * time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
+}
+
+// exchange redeems the one-use code exactly once, on the pinned transport.
+// Never try capabilities with that code, retry it or persist either secret.
+// Measure expiry from the beginning of the exchange to avoid extending it
+// by the response latency.
+func (c *ChatClient) exchange(ctx context.Context, cliToken string) *ChatClient {
+	if c.grant == cliToken || !deviceGrantPattern.MatchString(c.grant) {
+		return nil
+	}
+	started := time.Now()
+	var result struct {
+		Token     string
+		ExpiresIn int
+	}
+	if err := c.json(ctx, "devices/exchange", struct{}{}, &result); err != nil ||
+		!deviceGrantPattern.MatchString(result.Token) || result.Token == c.grant || result.Token == cliToken ||
+		result.ExpiresIn <= 0 || result.ExpiresIn > 600 {
+		c.http.CloseIdleConnections()
+		return nil
+	}
+	return &ChatClient{base: c.base, http: c.http, grant: result.Token, expiresAt: started.Add(time.Duration(result.ExpiresIn) * time.Second)}
+}
+
+func (c *ChatClient) expired() bool {
+	return !c.expiresAt.IsZero() && !time.Now().Before(c.expiresAt)
 }
 
 type chatStatus int
@@ -42,6 +71,9 @@ var chatID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 var badChatResponse = errors.New("invalid Chat response")
 
 func (c *ChatClient) request(ctx context.Context, path string, body any) (io.ReadCloser, error) {
+	if c.expired() {
+		return nil, chatStatus(401)
+	}
 	var buf bytes.Buffer
 	method := "GET"
 	if body != nil {
@@ -205,7 +237,11 @@ func (c *ChatClient) perform(ctx context.Context, out chan<- chatResult, act Act
 		uuid[8] = (uuid[8] & 63) | 128
 		key := fmt.Sprintf("%x-%x-%x-%x-%x", uuid[:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:])
 		msg := map[string]any{"question": act.PromptText, "depth": act.Reason, "requestKey": key}
-		if parent := st.Turns[len(st.Turns)-1].ParentTurnID; parent != "" {
+		last := st.Turns[len(st.Turns)-1]
+		if last.useChallenger && st.ChallengeOf == "" && !st.Table && act.Reason != "council" {
+			msg["seat"] = "challenger"
+		}
+		if parent := last.ParentTurnID; parent != "" {
 			msg["parentTurnId"] = parent
 		} else {
 			msg["parentTurnId"] = nil
@@ -213,7 +249,11 @@ func (c *ChatClient) perform(ctx context.Context, out chan<- chatResult, act Act
 		if st.ChallengeOf != "" {
 			msg["challengeOf"] = st.ChallengeOf
 		} else if st.Source != "" {
-			msg["sources"] = []map[string]string{{"title": "Selected text", "text": st.Source}}
+			title := "Selected text"
+			if st.Table {
+				title = "Selected table.tsv"
+			}
+			msg["sources"] = []map[string]string{{"title": title, "text": st.Source}}
 		}
 		var res struct{ TurnID string }
 		prefix := "threads/" + r.thread
@@ -339,6 +379,10 @@ func (c *ChatClient) follow(ctx context.Context, out chan<- chatResult, b ChatBi
 // applyChat is called only by the input loop. A stop requested while waiting
 // for acknowledgement is delivered as soon as the server reveals the turn ID.
 func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *ChatState, r chatResult) {
+	if c.expired() {
+		s.revoke()
+		return
+	}
 	if s.Revoked {
 		return
 	}
@@ -350,20 +394,20 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		return
 	}
 	if r.op == "capabilities" {
-		if !s.Binding.ready() {
+		if !s.Binding.paired() {
 			s.Loading = false
 		}
 		if r.err != nil {
-			if !s.Binding.ready() {
+			if !s.Binding.paired() {
 				s.Notice = "Cannot verify the Chat device."
 			}
 			return
 		}
-		if s.Binding.ready() && r.binding != s.Binding {
+		if s.Binding.paired() && r.binding != s.Binding {
 			s.revoke()
 			return
 		}
-		if !s.Binding.ready() {
+		if !s.Binding.paired() {
 			s.Notice = ""
 		}
 		s.Binding = r.binding
@@ -447,6 +491,7 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		}
 		if s.ChallengeOf == "" && r.err == nil {
 			s.Source = ""
+			s.Table = false
 		}
 		s.ChallengeOf = ""
 		s.Fork = false
@@ -515,7 +560,7 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 	}
 	if !s.Busy {
 		s.Stopping = false
-		if s.Focus == 3 {
+		if s.Focus == focusStop {
 			s.Focus = 0
 		}
 	}

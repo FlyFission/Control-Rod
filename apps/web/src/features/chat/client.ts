@@ -1,56 +1,45 @@
 import { ApiError, call, openResponse } from "../../api/client.js";
 
-// Pilot endpoints, kept separate from generated Code contracts.
-export type Depth = "auto" | "quick" | "grounded" | "research" | "council";
-export interface Source { title: string; text: string }
-export interface Citation { authority?: string; date?: string | null; title: string; quote: string; locator: string; revision: string; digest: string }
-export interface Capabilities { enabled: boolean; model: string; challenge: boolean; challenger?: string }
-export interface Turn {
-  turnId: string;
-  parentTurnId: string | null;
-  question: string;
-  answer: string;
-  seq: number;
-  state: string;
-  citations: Citation[];
-  model: string;
+import type { components, operations } from "../../api/schema.js";
+
+type Schema = components["schemas"];
+type Success<K extends "Chat_list" | "Chat_create" | "Chat_pair" | "Chat_revoke" | "Chat_cancel"> =
+  operations[K]["responses"][200]["content"]["application/json"];
+
+export type Source = Schema["Chat.ChatSource"];
+export type Depth = NonNullable<Schema["Chat.ChatStart"]["depth"]>;
+export type Citation = Schema["Chat.ChatPassage"] | Schema["Chat.ChatCell"];
+export type Proposal = Schema["Chat.ChatProposal"];
+type ChatEvent = Schema["Chat.ChatFrame"];
+type SavedTurn = Schema["Chat.ChatTurn"];
+
+// Auto and a pending turn exist only during the optimistic local echo.
+export type Turn = Omit<SavedTurn, "depth" | "reason" | "state"> & {
   depth: Depth;
   reason?: string;
-  challengeOf?: string;
-}
-export interface Question {
-  question: string;
+  state: SavedTurn["state"] | "pending";
+};
+export type Question = Omit<Schema["Chat.ChatStart"], "requestKey" | "depth" | "parentTurnId"> & {
   depth: Depth;
   parentTurnId: string | null;
-  sources?: Source[];
-  challengeOf?: string;
-}
-export interface ChatEvent {
-  turnId?: string;
-  seq: number;
-  kind: "stage" | "delta" | "source" | "finished";
-  text: string;
-  citation?: Citation;
-  state?: string;
-}
-export interface Proposal { id: string; title: string; body: string; turnId: string; state: string }
-export interface Snapshot { turns: Turn[]; proposals?: Proposal[] }
+};
+
 const enc = encodeURIComponent;
 export const chat = {
-  capabilities: () => call<Capabilities>("GET", "/chat/capabilities"),
-  history: () => call<{ threads: { id: string; title: string }[] }>("GET", "/chat/threads"),
-  create: () => call<{ id: string }>("POST", "/chat/threads", {}),
-  read: (id: string) => call<Snapshot>("GET", "/chat/threads/" + enc(id)),
-  start: (id: string, body: Question & { requestKey: string }) =>
-    call<{ turnId: string }>("POST", "/chat/threads/" + enc(id) + "/turns", body),
+  capabilities: () => call<Schema["Chat.ChatCapabilities"]>("GET", "/chat/capabilities"),
+  history: () => call<Success<"Chat_list">>("GET", "/chat/threads"),
+  create: () => call<Success<"Chat_create">>("POST", "/chat/threads", {}),
+  read: (id: string) => call<Schema["Chat.ChatThread"]>("GET", "/chat/threads/" + enc(id)),
+  start: (id: string, body: Schema["Chat.ChatStart"]) =>
+    call<Schema["Chat.ChatAttempt"]>("POST", "/chat/threads/" + enc(id) + "/turns", body),
   attempt: (id: string, key: string) =>
-    call<{ turnId: string }>("GET", "/chat/threads/" + enc(id) + "/attempts/" + enc(key)),
-  stop: (id: string) => call("POST", "/chat/turns/" + enc(id) + "/cancel", {}),
+    call<Schema["Chat.ChatAttempt"]>("GET", "/chat/threads/" + enc(id) + "/attempts/" + enc(key)),
+  stop: (id: string) => call<Success<"Chat_cancel">>("POST", "/chat/turns/" + enc(id) + "/cancel", {}),
   hold: (thread: string, turnId: string, title: string, body: string) =>
-    call<{ id: string; state: string }>("POST", "/chat/briefs/" + enc(thread) + "/proposals", { turnId, title, body }),
-  withdraw: (id: string) => call("POST", "/chat/proposals/" + enc(id) + "/withdraw", {}),
-  pair: () => call<{ token: string }>("POST", "/chat/devices", {}),
-  revoke: () => call("DELETE", "/chat/devices"),
+    call<Schema["Chat.ChatHold"]>("POST", "/chat/briefs/" + enc(thread) + "/proposals", { turnId, title, body }),
+  withdraw: (id: string) => call<Schema["Chat.ChatHold"]>("POST", "/chat/proposals/" + enc(id) + "/withdraw", {}),
+  pair: () => call<Success<"Chat_pair">>("POST", "/chat/devices", {}),
+  revoke: () => call<Success<"Chat_revoke">>("DELETE", "/chat/devices"),
 };
 
 /** A read is replayable. A generation is never retried by the reader. */
@@ -63,7 +52,7 @@ export async function stream(id: string, after: number, signal: AbortSignal, emi
 
 export async function readEvents(body: ReadableStream<Uint8Array>, after: number, emit: (event: ChatEvent) => void, turnId?: string) {
   const reader = body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let buffer = "";
   let answerLength = 0;
   try {
@@ -79,7 +68,7 @@ export async function readEvents(body: ReadableStream<Uint8Array>, after: number
         if (!data) continue;
         const event: ChatEvent = JSON.parse(data);
         if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 ||
-          event.turnId !== undefined && event.turnId !== turnId ||
+          turnId !== undefined && event.turnId !== turnId ||
           !["stage", "source", "delta", "finished"].includes(event.kind) ||
           typeof event.text !== "string" || event.text.length > 65536 ||
           event.kind === "finished" && !["completed", "cancelled", "failed", "interrupted"].includes(event.state ?? "") ||

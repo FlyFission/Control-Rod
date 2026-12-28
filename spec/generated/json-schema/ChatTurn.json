@@ -1,0 +1,245 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ChatTurn.json",
+    "type": "object",
+    "properties": {
+        "turnId": {
+            "type": "string"
+        },
+        "parentTurnId": {
+            "type": [
+                "string",
+                "null"
+            ]
+        },
+        "question": {
+            "type": "string"
+        },
+        "model": {
+            "type": "string"
+        },
+        "depth": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "quick"
+                },
+                {
+                    "type": "string",
+                    "const": "grounded"
+                },
+                {
+                    "type": "string",
+                    "const": "research"
+                },
+                {
+                    "type": "string",
+                    "const": "council"
+                }
+            ]
+        },
+        "reason": {
+            "type": "string"
+        },
+        "state": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "running"
+                },
+                {
+                    "type": "string",
+                    "const": "completed"
+                },
+                {
+                    "type": "string",
+                    "const": "failed"
+                },
+                {
+                    "type": "string",
+                    "const": "cancelled"
+                },
+                {
+                    "type": "string",
+                    "const": "interrupted"
+                }
+            ]
+        },
+        "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "Last committed event. Resume strictly after this sequence."
+        },
+        "answer": {
+            "type": "string"
+        },
+        "citations": {
+            "type": "array",
+            "items": {
+                "anyOf": [
+                    {
+                        "$ref": "#/$defs/ChatPassage"
+                    },
+                    {
+                        "$ref": "#/$defs/ChatCell"
+                    }
+                ]
+            },
+            "maxItems": 6
+        },
+        "challengeOf": {
+            "type": "string"
+        },
+        "lookup": {
+            "type": "boolean",
+            "const": true
+        },
+        "seats": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2
+        }
+    },
+    "required": [
+        "turnId",
+        "parentTurnId",
+        "question",
+        "model",
+        "depth",
+        "reason",
+        "state",
+        "seq",
+        "answer",
+        "citations"
+    ],
+    "unevaluatedProperties": false,
+    "$defs": {
+        "ChatPassage": {
+            "type": "object",
+            "properties": {
+                "locator": {
+                    "type": "string",
+                    "pattern": "^L[1-9][0-9]*$"
+                }
+            },
+            "required": [
+                "locator"
+            ],
+            "allOf": [
+                {
+                    "$ref": "#/$defs/ChatCitation"
+                }
+            ]
+        },
+        "ChatCell": {
+            "type": "object",
+            "properties": {
+                "locator": {
+                    "type": "string",
+                    "pattern": "^R[1-9][0-9]*C[1-9][0-9]*$"
+                },
+                "row": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 2147483647
+                },
+                "column": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "maximum": 2147483647
+                },
+                "keyHeader": {
+                    "type": "string"
+                },
+                "rowKey": {
+                    "type": "string"
+                },
+                "header": {
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "unit": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                }
+            },
+            "required": [
+                "locator",
+                "row",
+                "column",
+                "keyHeader",
+                "rowKey",
+                "header",
+                "label",
+                "unit"
+            ],
+            "allOf": [
+                {
+                    "$ref": "#/$defs/ChatCitation"
+                }
+            ]
+        },
+        "ChatCitation": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "sourceId": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "authority": {
+                    "type": "string"
+                },
+                "date": {
+                    "type": [
+                        "string",
+                        "null"
+                    ]
+                },
+                "historical": {
+                    "type": "boolean"
+                },
+                "digest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "SHA-256 of the entire attached text."
+                },
+                "excerptDigest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "SHA-256 of the exact quote."
+                },
+                "quote": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "sourceId",
+                "revision",
+                "title",
+                "authority",
+                "date",
+                "historical",
+                "digest",
+                "excerptDigest",
+                "quote"
+            ]
+        }
+    }
+}

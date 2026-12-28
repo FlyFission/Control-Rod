@@ -1,5 +1,6 @@
 import "./records.tsp";
 import "./api.tsp";
+import "./chat.tsp";
 import "./governance.tsp";
 import "./preparation.tsp";
 

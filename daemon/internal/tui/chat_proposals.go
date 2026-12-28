@@ -81,22 +81,27 @@ func (c *ChatState) editDocument(k KeyEvent) {
 			c.Edit = ""
 		}
 	case KeyPaste:
-		if c.Dialog == "Source text" {
+		if c.Dialog == "Source text" || c.Dialog == "TSV table" {
 			lines := strings.Split(strings.ReplaceAll(k.Text, "\r\n", "\n"), "\n")
 			for i, line := range lines {
-				lines[i] = chatText(line)
+				fields := strings.Split(line, "\t")
+				for j := range fields {
+					fields[j] = chatText(fields[j])
+				}
+				lines[i] = strings.Join(fields, "\t")
 			}
 			c.Edit += strings.Join(lines, "\n")
 		} else {
 			c.Edit += chatText(cleanPaste(k.Text))
 		}
 	case KeyEnter:
-		if c.Dialog == "Source text" {
+		if c.Dialog == "Source text" || c.Dialog == "TSV table" {
 			if len(c.Edit) > 32768 {
 				c.Info = "Source too long. Limit 32768 bytes. Ctrl+U clears."
 				return
 			}
 			c.Source = c.Edit
+			c.Table = c.Dialog == "TSV table" && c.Source != ""
 		} else if c.Brief != c.Edit {
 			c.Brief, c.BriefRevision = c.Edit, c.BriefRevision+1
 		}

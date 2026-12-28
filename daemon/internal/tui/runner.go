@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/flyfission/control-rod/daemon/internal/runner"
 )
 
 // setupPollInterval is how often the room asks whether setup was confirmed, while it is not.
@@ -22,9 +24,12 @@ const DefaultRefreshInterval = 10 * time.Second
 
 // Config configures a Control Room TUI session.
 type Config struct {
-	APIURL string
-	Token  string
-	Demo   bool
+	InitialView string // "chat" or "code", empty selects the interactive default
+	ChatEnabled bool
+	ChatClient  *ChatClient
+	APIURL      string
+	Token       string
+	Demo        bool
 	// HistoryPath is where sent tasks are kept for Ctrl+R; empty means
 	// CONTROLROD_HOME/task-history (none in demo mode).
 	HistoryPath     string
@@ -161,7 +166,8 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	outTTY := outIsFile && isTTY(outFile)
 
 	// Detect color mode: disable ANSI if --no-color, NO_COLOR, or non-TTY stdout in --once mode unless explicitly requested.
-	colorMode := DetectColorMode(cfg.NoColor, os.Getenv)
+	accessible := os.Getenv("CONTROLROD_CHAT_ACCESSIBLE") == "1" && (cfg.ChatEnabled || os.Getenv("CONTROLROD_CHAT") == "1")
+	colorMode := DetectColorMode(cfg.NoColor || accessible, os.Getenv)
 	if outIsFile && !outTTY && !cfg.NoColor && os.Getenv("CLICOLOR_FORCE") == "" {
 		// Keep clean output when stdout is redirected to a file/pipe unless forced.
 		if os.Getenv("FORCE_COLOR") == "" {
@@ -173,14 +179,33 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	// An interactive room draws at once and reads in the background; a one-shot render
 	// (--once, a pipe, CI) reads first so it prints real figures.
 	interactive := !(cfg.Once || in == nil || (inIsFile && !inTTY))
+	enabled := cfg.ChatEnabled || os.Getenv("CONTROLROD_CHAT") == "1"
+	if cfg.InitialView != "" && cfg.InitialView != "code" && cfg.InitialView != "chat" {
+		return errors.New("unknown terminal view")
+	}
+	if !enabled && cfg.InitialView == "chat" {
+		return errors.New("Chat is disabled")
+	}
+	startChat := cfg.InitialView == "chat" || (enabled && interactive && cfg.InitialView == "" && level == Level2Fleet && cfg.QuitLabel == "")
 	var snap PlantSnapshot
-	if interactive {
+	if interactive || startChat {
 		snap = loadingSnapshot(nowFn())
 	} else {
 		snap = fetcher(ctx)
 	}
 	state := NewAppState(snap, pal)
+	if enabled && interactive && !cfg.Demo {
+		state.chatExportHome, _ = runner.Home(os.Getenv)
+	}
 	state.Level = level
+	state.Chat = ChatState{Enabled: enabled, Demo: cfg.Demo, Scroll: -1}
+	if startChat {
+		state.Destination = Chat
+		if !interactive {
+			_, err := fmt.Fprintln(out, "Chat · "+chatRoute(state.Chat)+" · read only")
+			return err
+		}
+	}
 	state.Width = width
 	state.Height = height
 	state.PromptRepo = cfg.DefaultRepo
@@ -219,7 +244,11 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	}
 	// The alternate screen and the clear before each frame are cursor control, not color: with
 	// NO_COLOR (or --no-color) every redraw used to print a whole new frame below the last.
-	screen := outTTY && os.Getenv("TERM") != "dumb"
+	screen := outTTY && os.Getenv("TERM") != "dumb" && !accessible
+	if outTTY && accessible {
+		_, _ = io.WriteString(out, "\x1b[?2004h")
+		defer io.WriteString(out, "\x1b[?2004l")
+	}
 	enterScreen := func() {
 		if screen {
 			// Alternate screen, cursor hidden, bracketed paste on (a paste arrives whole and never sends).
@@ -278,7 +307,13 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	}
 	fitWidth()
 
+	var reader chatReader
 	draw := func(st AppState) error {
+		if accessible && st.Destination == Chat {
+			_, err := io.WriteString(out, reader.announce(st))
+			return err
+		}
+		reader = chatReader{}
 		frame := Render(st)
 		if screen {
 			frame = "\x1b[H\x1b[2J" + frame
@@ -307,6 +342,31 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	// up by the network and an old result never overwrites a newer one.
 	pollCtx, stopPoll := context.WithCancel(ctx)
 	defer stopPoll()
+	var client *ChatClient
+	var chatCtx context.Context
+	var chatCh chan chatResult
+	stopChatReads := func() {}
+	defer func() { stopChatReads() }()
+	connectChat := func(c *ChatClient) {
+		stopChatReads()
+		ctx, cancel := context.WithCancel(pollCtx)
+		events := make(chan chatResult, 32)
+		stopChatReads = func() { cancel(); c.http.CloseIdleConnections() }
+		client, chatCtx, chatCh = c, ctx, events
+		go func() {
+			for {
+				c.check(ctx, events)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(DefaultRefreshInterval):
+				}
+			}
+		}()
+	}
+	if cfg.ChatClient != nil && enabled && !cfg.Demo {
+		connectChat(cfg.ChatClient)
+	}
 	snapCh := make(chan PlantSnapshot, 1)
 	refreshNow := make(chan struct{}, 1)
 	go func() {
@@ -542,6 +602,17 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		var act Action
 		state, act = Update(state, key)
 		switch act.Kind {
+		case ActionChatPair:
+			if c := NewChatClient(cfg.APIURL, act.deviceGrant); c != nil && act.deviceGrant != cfg.Token && enabled && !cfg.Demo {
+				state.Chat = ChatState{Enabled: true, Loading: true, Notice: "Verifying device…", Scroll: -1}
+				connectChat(c)
+			} else {
+				state.Chat.Notice = "Pairing requires a separate grant and the local API at 127.0.0.1:7300."
+			}
+		case ActionChatSend, ActionChatThreads, ActionChatRestore, ActionChatStop, ActionChatProposal, ActionChatExport:
+			if client != nil {
+				go client.perform(chatCtx, chatCh, act, state.Chat.requestCopy())
+			}
 		case ActionQuit:
 			return true, nil
 		case ActionRefresh:
@@ -682,7 +753,7 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				if act.Kind == ActionCode {
 					agent, ok := PickAgent(ctx, cfg.APIURL, cfg.Token, act.RepoPath, os.Getenv, exec.LookPath)
 					if !ok {
-						state.StatusToast = "No coding agent found. Install Claude Code, Codex or another, then press c"
+						state.StatusToast = "No coding agent found. Install Claude Code, Codex or another, then type /agent"
 						break
 					}
 					argv, dir, what = []string{agent.Bin}, gitTop(act.RepoPath), agent.Name
@@ -741,7 +812,12 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 				state.StatusToast = "Opened " + act.PackageID + " in the app: accept or return it there"
 			}
 		case ActionTriggerScram:
-			if err := openBrowser(cfg.AppURL); err != nil {
+			open := cfg.OpenURL
+			if open == nil {
+				open = openBrowser
+			}
+			state.ScramPending = "Complete SCRAM in the app. Waiting for confirmation."
+			if err := open(cfg.AppURL); err != nil {
 				state.StatusToast = "SCRAM is in the app: open " + cfg.AppURL
 			} else {
 				state.StatusToast = "Opened the app: press SCRAM there"
@@ -762,7 +838,16 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 	defer escTimer.Stop()
 	done := false
 	applyAll := func(evs []KeyEvent) error {
+		pasted := false
 		for i, ev := range evs {
+			// A trailing newline in the same paste read cannot confirm a
+			// selection or send anything. Wait for a fresh keystroke.
+			if pasted && ev.Kind == KeyEnter {
+				continue
+			}
+			if ev.Kind == KeyPaste {
+				pasted = true
+			}
 			// Keys after this one belong to a shell or agent if this one hands off.
 			var rest []byte
 			for _, later := range evs[i+1:] {
@@ -794,6 +879,21 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case r := <-chatCh:
+			client.applyChat(chatCtx, chatCh, &state.Chat, r)
+			// Coalesce only already-queued events. Never wait for a later
+			// fragment or drain indefinitely at the expense of input.
+			for n := len(chatCh); n > 0; n-- {
+				client.applyChat(chatCtx, chatCh, &state.Chat, <-chatCh)
+			}
+			if state.Chat.Revoked {
+				stopChatReads()
+			}
+			if !framed {
+				if err := redraw(); err != nil {
+					return err
+				}
+			}
 		case <-winch:
 			fitWidth()
 			if session != nil {
@@ -905,6 +1005,9 @@ func Run(ctx context.Context, cfg Config, in io.Reader, out io.Writer) error {
 			}
 		case s := <-snapCh:
 			receive(s)
+			if state.Chat.Revoked {
+				stopChatReads()
+			}
 			if err := redraw(); err != nil {
 				return err
 			}

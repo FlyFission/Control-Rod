@@ -43,12 +43,19 @@ func TestTypeFirstLettersAreText(t *testing.T) {
 
 // / commands run from the prompt; // starts a task with a slash; unknown commands keep the text.
 func TestSlashCommands(t *testing.T) {
-	cases := map[string]ActionKind{"/code": ActionCode, "/shell": ActionShell, "/sh": ActionShell, "/c": ActionCode}
+	cases := map[string]ActionKind{"/agent": ActionCode, "/shell": ActionShell, "/sh": ActionShell}
 	for in, want := range cases {
 		st := typeKeys(composeState(), runes(in)...)
 		st, act := Update(st, KeyEvent{Kind: KeyEnter})
 		if act.Kind != want || act.RepoPath != "/repos/acme" || st.PromptBuffer != "" {
 			t.Fatalf("%s: got %+v buffer %q", in, act, st.PromptBuffer)
+		}
+	}
+	for _, cmd := range []string{"/code", "/c", "/a", "/agen", "/agent now", "/code fix this", "/ch"} {
+		st := typeKeys(composeState(), runes(cmd)...)
+		st, a := Update(st, KeyEvent{Kind: KeyEnter})
+		if a.Kind != ActionNone || st.Destination != Code || (cmd != "/code" && st.PromptBuffer != cmd) {
+			t.Fatalf("unexpected action or mode for %s", cmd)
 		}
 	}
 	st := typeKeys(composeState(), runes("/scram")...)

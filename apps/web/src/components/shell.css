@@ -800,3 +800,27 @@
   text-transform: none;
   color: var(--muted);
 }
+
+.destinations {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--plant-linework);
+  border-radius: 7px;
+  padding: 3px;
+  gap: 3px;
+  grid-column: 1 / -1;
+}
+.destinations > a {
+  border-radius: 4px;
+  padding: 7px;
+  text-align: center;
+  font-weight: 600;
+  color: var(--text-2);
+  text-decoration: none;
+}
+.destinations > a:hover, .destinations > a[aria-current="page"] {
+  background: var(--panel);
+  color: var(--text);
+}
+.destinations > a[aria-current="page"] { box-shadow: inset 0 -2px var(--accent); }
+.destinations > span { grid-column: span 2; padding: 3px; font-size: var(--fs-small); overflow-wrap: anywhere; }

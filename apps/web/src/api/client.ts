@@ -156,7 +156,7 @@ function url(path: string): string {
   return new URL(path, window.location.origin).toString();
 }
 
-async function call<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}): Promise<T> {
+export async function call<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}): Promise<T> {
   return (await send<T>(method, path, body, headers)).data;
 }
 
@@ -171,17 +171,23 @@ export function setUnauthorizedHandler(fn?: () => void): void {
   onUnauthorized = fn;
 }
 
+/** Keep session invalidation identical for buffered JSON and streaming responses. */
+export async function openResponse(path: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(url(path), { credentials: "same-origin", ...init });
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    forgetRunLogs();
+    onUnauthorized?.();
+  }
+  return res;
+}
+
 async function send<T>(method: string, path: string, body?: unknown, headers: Record<string,string> = {}, extra: RequestInit = {}): Promise<{ data: T; etag: string | null; notModified?: true; logTotal?: number }> {
   const init: RequestInit = { method, credentials: "same-origin", headers: { ...headers }, ...extra };
   if (body !== undefined) {
     init.headers = { ...headers, "content-type": "application/json" };
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(url(path), init);
-  if (res.status === 401 && !path.startsWith("/auth/")) {
-    forgetRunLogs();
-    onUnauthorized?.();
-  }
+  const res = await openResponse(path, init);
   if (res.status === 304) return { data: undefined as T, etag: res.headers.get("etag"), notModified: true };
   if (res.status === 204) return { data: undefined as T, etag: res.headers.get("etag") };
   const text = await res.text();

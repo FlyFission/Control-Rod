@@ -20,6 +20,8 @@ export interface Place {
   group: PlaceGroup;
 }
 
+// The destination switch owns this link, so it never appears twice in Daily or More.
+export const CHAT_PLACE: Place = { to: "/chat", label: "Chat", purpose: "Ask a question or resume a conversation", group: "Daily" };
 export const PLACES: Place[] = [
   { to: "/today", label: "Today", purpose: "What needs you now, and what is still open", group: "Daily" },
   { to: "/", label: "Board", purpose: "Every card by step: what needs you and what is waiting", group: "Daily" },

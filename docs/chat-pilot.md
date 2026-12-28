@@ -1,0 +1,45 @@
+# Chat pilot for local development
+
+**Scope** · Opt-in development build for disposable synthetic data. The TypeSpec contract, installer and protected CLI flags still require review. This build does not start a job from a question or import a proposal. Keep normal Control Rod installations on their existing version.
+
+## Try the two clients
+
+Use a fresh development checkout and the repository's pinned prerequisites. Reserve port 7300 for this instance and use a separate browser profile. Never point this checkout at an existing data directory or database. Startup registers migration 033 even with Chat disabled. A previous reader may refuse that database. Use the same home in both terminals.
+
+After the normal workspace install, build the API, browser and Go CLI. These sample commands use a POSIX shell. Set the model name to an installed, local Ollama tag. For a second seat, set CONTROLROD_CHAT_CHALLENGER to a different local tag before starting. The adapter uses 127.0.0.1 on port 11434. It does not install weights. Use a trusted local service and block external access when testing offline.
+
+```sh
+export CONTROLROD_HOME="$(mktemp -d)"
+unset CONTROLROD_DATABASE_URL CONTROLROD_EXTERNAL_DATABASE CONTROLROD_PORT
+export CONTROLROD_CHAT=1
+export CONTROLROD_CHAT_MODEL='REPLACE_WITH_INSTALLED_MODEL_TAG'
+pnpm --filter @control-rod/api build
+pnpm --filter @control-rod/web build
+(cd daemon && go build -o "$CONTROLROD_HOME/controlrod-pilot" ./cmd/controlrod)
+node services/api/dist/server.js
+```
+
+Open http://localhost:7300 in the isolated browser and complete the normal first sign-in. Use **History → Connect a terminal**. In another shell set CONTROLROD_HOME to the exact temporary directory above, then run the following.
+
+```sh
+CONTROLROD_CHAT=1 "$CONTROLROD_HOME/controlrod-pilot" tui --api http://127.0.0.1:7300
+```
+
+Type `/pair` and press Enter first. Enter the temporary grant only at the masked prompt. Generating another grant replaces the prior grant. A grant is a bearer secret, valid for up to ten minutes within the issuing process and session. Use a private terminal. Normal Code authentication is separate. The development commands above do not start a coding worker.
+
+## Walkthrough
+
+1. Ask a simple question. Auto normally chooses Quick. The first available words appear as the model generates. Try Stop and check that a partial answer remains marked incomplete.
+2. Use `/threads` to resume that question in the terminal. Use `/code` to see work and `/chat` to return. Never paste a grant in a normal composer. An explicit task outside Chat retains existing Code semantics.
+3. Select Sources or `/sources` and supply text. Grounded retrieves up to six passages. Research is also limited to selected text. Check the passages against each claim yourself. A matching excerpt alone cannot prove a generated interpretation.
+4. For a deterministic table lookup in the browser, name a single pasted source `sample.tsv`. Use literal tabs, a header with units such as `Length [m]`, and unique keys in column one. Ask for the exact key and column label. The response copies cells directly with row and column references. Quoted fields and ambiguous row selection are refused.
+5. With two configured models, try Council. The passes use fresh contexts, in sequence on one local service. A requested challenge can reuse pinned passages. A second model on the same runtime carries correlated risk.
+6. Use `/brief` to edit a session note and `/export` to review a local text copy. Check it for secrets before saving. Private holds can be withdrawn. No approval, signature or Code import is available through Chat.
+
+## Operating limits and recovery
+
+Use one server process. State is stored as private thread, turn and hold rows. The database contains plaintext prompts and excerpts. The pilot retains a bounded replay journal per turn. No purge guarantee extends to backups or exported files. Limits include 200 turns per thread, two active turns per member, four per organization, one per thread, 120 seconds per turn and 4096 generated tokens per model request. These limits do not meter cost.
+
+Stop turns, revoke access and shut down the server before changing configuration. Unset CONTROLROD_CHAT and restart the same reader to disable the pilot. For rollback use the original installation with its untouched data. Never run a down migration against user data. Reopen the pilot with its matching reader to mark orphaned runs interrupted. No automatic resubmission occurs.
+
+See [synthetic evidence checks](../tests/chat/README.md). A single local provider, human inspection, isolated tests and synthetic inputs are the intended evaluation boundary. Connected providers, trusted classification, complete evidence checks, durable device identity and an approved Code import remain open.

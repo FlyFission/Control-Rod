@@ -1,0 +1,7 @@
+[
+  {"id":"maintenance","revision":"A","title":"Inspection policy","authority":"Synthetic policy","date":"2025-06-01","text":"Inspection is required quarterly.\nException: spare parts are exempt."},
+  {"id":"procedure","revision":"B","title":"Inspection procedure","text":"A missing inspection record requires supervisor review."},
+  {"id":"historical","revision":"PR-421","title":"Historical Ubuntu results","historical":true,"text":"The Ubuntu 24.04 builder passed."},
+  {"id":"copy","revision":"copy","title":"Copied procedure","text":"A missing inspection record requires supervisor review."},
+  {"id":"denied","revision":"C","title":"Another member","text":"Inspection is required monthly. Private canary."}
+]

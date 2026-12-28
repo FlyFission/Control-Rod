@@ -1,5 +1,5 @@
 import type { ActionDescriptor, AttentionItem, WorkPackage } from "../api/types.js";
-import type { Place } from "./places.js";
+import { CHAT_PLACE, type Place } from "./places.js";
 
 /** Where choosing a command takes the person. */
 export interface Target {
@@ -45,6 +45,7 @@ const fromDescriptor = (d: ActionDescriptor, group: Command["group"], target: Ta
  */
 export function buildCommands(input: {
   places: Place[];
+  chat?: boolean;
   next?: AttentionItem;
   packages?: WorkPackage[];
   packageId?: string;
@@ -70,8 +71,8 @@ export function buildCommands(input: {
       out.push(fromDescriptor(d, "This card", { to: "/packages/$id", params: { id }, hash }));
     }
   }
-  for (const p of input.places) {
-    out.push({ id: `place:${p.to}`, group: "Places", label: p.label, hint: p.purpose, allowed: true, target: { to: p.to } });
+  for (const p of input.chat ? [CHAT_PLACE, ...input.places] : input.places) {
+    out.push({ id: `place:${p.to}`, group: "Places", label: p.label, hint: input.chat && p.to === "/" ? "Code · " + p.purpose : p.purpose, allowed: true, target: { to: p.to } });
   }
   for (const d of input.adminActions ?? []) {
     // Administration is carried out on Policies, where each command has its own entry.

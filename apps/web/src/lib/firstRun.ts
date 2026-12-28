@@ -26,7 +26,7 @@ export function useFirstRunSetup(path: string) {
   const navigate = useNavigate();
   const setup = useQuery({ queryKey: ["setup"], queryFn: api.setup });
   const shouldCheck =
-    setup.data?.confirmed === false && path !== "/setup" && readSession(SETUP_SKIPPED_KEY) !== "1";
+    setup.data?.confirmed === false && !/^\/chat(?:\/|$)/.test(path) && path !== "/setup" && readSession(SETUP_SKIPPED_KEY) !== "1";
   const admin = useQuery({
     queryKey: ["admin"],
     queryFn: api.admin,

@@ -20,6 +20,7 @@ import { decisionLabel } from "../../lib/decide.js";
 import { projectDisplayName, useProjects } from "../../lib/projects.js";
 import { NextStep, stepFor, stepKey } from "../board/BoardReviewDrawer.js";
 import { Criteria, Decisions, Objective, PackagePage, PreCheck, Preparation } from "../../pages/PackagePage.js";
+import { useDestinationMemory } from "../chat/session.js";
 import { Activity } from "./Activity.js";
 import "./card.css";
 
@@ -57,7 +58,12 @@ export function CardView({ id }: { id: string }) {
 
 function CardBody({ id, hash }: { id: string; hash: string }) {
   const q = useQuery({ queryKey: ["package", id], queryFn: () => api.packageView(id) });
-  const [tab, setTab] = useState<CardTab>(() => tabForHash(hash) ?? "activity");
+  const chat = useDestinationMemory();
+  const [tab, setTab] = useState<CardTab>(() => tabForHash(hash) ??
+    TABS.find(t => t.id === chat?.memory.cardTabs.get(id))?.id ?? "activity");
+  useEffect(() => {
+    if (chat?.caps?.enabled) chat.memory.cardTabs.set(id, tab);
+  }, [chat, id, tab]);
   useEffect(() => {
     const t = tabForHash(hash);
     if (t) setTab(t);
@@ -128,6 +134,7 @@ function CardStep({ view, d, onEdit }: { view: PackageView; d: DecisionSigner; o
 }
 
 function CardHeader({ view }: { view: PackageView }) {
+  const chat = useDestinationMemory();
   const projects = useProjects();
   const pkg = view.package;
   const grade = pkg.grade ?? "general-service";
@@ -135,6 +142,7 @@ function CardHeader({ view }: { view: PackageView }) {
     <header className="panel pkg-head card-head">
       <nav aria-label="Card navigation" className="small">
         <Link to="/">← Board</Link>
+        {chat?.caps?.enabled && <> · <Link to="/chat" title="Opens Chat without attaching this card">Ask in Chat</Link></>}
       </nav>
       <h1>{pkg.title}</h1>
       <PullRequestLine pr={view.pull_request} packageId={pkg.id} />

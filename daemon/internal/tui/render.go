@@ -30,6 +30,9 @@ func Render(state AppState) string {
 	if tooSmall(state) {
 		return renderTooSmall(state)
 	}
+	if state.Destination == Chat {
+		return renderChat(state)
+	}
 	body, box := renderFrameParts(state)
 	frame := joinFrame(body, box)
 	if state.Height <= 0 {
@@ -145,14 +148,25 @@ func renderFrameParts(state AppState) (string, string) {
 		box = append(box, renderScramConfirm(state, w))
 	case state.QuitConfirm:
 		box = append(box, renderQuitConfirm(state, w))
-	case state.SetupHold:
-		box = append(box, renderSetupHold(state, w))
 	case state.Help:
 		box = append(box, renderHelp(state, w))
+	case state.CommandLine != "":
+		box = append(box, commandHint(state, w))
+	case state.chatDialogVisible():
+		box = append(box, renderChatDialog(state, w))
+	case state.SetupHold:
+		box = append(box, renderSetupHold(state, w))
+
 	case state.Hist.Open:
 		box = append(box, renderHistory(state, w))
 	case state.ReturnNote.ID != "":
 		box = append(box, renderReturnNote(state, w))
+	}
+	if state.Chat.Busy {
+		box = append(box, " Chat · "+chatStage(state.Chat)+" · Ctrl+C Stop")
+	}
+	if state.ScramPending != "" {
+		box = append(box, state.ScramPending)
 	}
 	if strings.TrimSpace(state.StatusToast) != "" {
 		box = append(box, renderToast(state, w))
@@ -2118,7 +2132,7 @@ func footerKeysFor(state AppState) []string {
 	case state.PromptMode && IsCommandDraft(state.PromptBuffer):
 		return []string{"Enter run the command", "Esc work list", "// starts a task with a slash"}
 	case state.PromptMode:
-		return []string{"Enter send", "Esc work list", "/ commands", "Ctrl+R past tasks", "F2 SCRAM", "F1 keys"}
+		return []string{"Code · Enter send task", "Esc work list", "/ commands", "Ctrl+R past tasks", "F2 SCRAM", "F1 keys"}
 	}
 	return []string{"Enter " + enterLabel(state), "↑↓ pick", "t its shell", "Tab type a task", "q " + strings.ToLower(quitLabel(state)),
 		"] next needing you", "/ filter", "S SCRAM", "? keys"}
@@ -2165,16 +2179,16 @@ func helpKeys(state AppState) [][2]string {
 	}
 	if state.PromptMode {
 		return [][2]string{
-			{"letters", "type the task (q, s, c are letters here)"},
 			{"Enter", "send it; a receipt follows the new work"},
-			{"/code /shell", "your coding agent or shell, here"},
+			{"/agent /shell", "your coding agent or shell, here"},
+			{"/chat /code", "switch views · Ctrl+P keeps a draft"},
+			{"/ask-card", "inspect the selected card revision"},
 			{"/open /retry", "open the app or restore a queued unsent task"},
 			{"/quit /scram", "leave the room, or open the SCRAM confirmation"},
 			{"//", "start a task with a slash"},
 			{"Ctrl+R", "past tasks (puts one in the prompt, never sends)"},
 			{"←→ Home End", "move; Option-←→ by word; Ctrl+A/E/U/K/W edit"},
 			{"Esc or Tab", "the work list (your draft stays)"},
-			{"↑↓", "the work list, when the prompt is empty"},
 			{"Ctrl+C", "clear the draft (never quits)"},
 			{"F2", "SCRAM confirmation (starts on Cancel)"},
 		}

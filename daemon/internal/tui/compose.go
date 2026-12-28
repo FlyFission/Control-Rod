@@ -19,7 +19,10 @@ type Command struct {
 
 // Commands is the / menu, in the order it is shown.
 var Commands = []Command{
-	{"/code", "start your coding agent here"},
+	{"/chat", "switch to Chat"},
+	{"/code", "stay in Code"},
+	{"/agent", "start your coding agent here"},
+	{"/ask-card", "inspect the selected revision before Chat"},
 	{"/shell", "open your own shell here"},
 	{"/open", "open Control Rod in your browser"},
 	{"/retry", "restore the next unsent task (does not send)"},
@@ -198,7 +201,13 @@ func quitSummary(state AppState) string {
 	if state.Receipt.Stage == "sending" {
 		keeps += " The task being sent finishes sending first."
 	}
+	if state.Chat.Busy {
+		keeps += " Chat detaches. Its answer may continue."
+	}
 	unsent := len(state.Unsent)
+	if state.Chat.Draft != "" {
+		unsent++
+	}
 	if strings.TrimSpace(state.PromptBuffer) != "" {
 		unsent++
 	}
@@ -219,6 +228,10 @@ func runCommand(state AppState, draft string) (AppState, Action) {
 	none := Action{Kind: ActionNone}
 	matches := MatchCommands(draft)
 	word := strings.Fields(draft)[0]
+	if word == "/c" {
+		state.StatusToast = "Choose /chat or /code"
+		return state, none
+	}
 	var cmd Command
 	for _, c := range matches {
 		if c.Name == strings.ToLower(word) {
@@ -236,9 +249,22 @@ func runCommand(state AppState, draft string) (AppState, Action) {
 		}
 		return state, none
 	}
+	switch cmd.Name {
+	case "/chat", "/code", "/agent", "/ask-card":
+		if draft != cmd.Name {
+			state.StatusToast = "Usage: " + cmd.Name + " (exact command, no arguments)"
+			return state, none
+		}
+	}
 	state.PromptBuffer, state.PromptCursor = "", 0
 	switch cmd.Name {
 	case "/code":
+		state.StatusToast = "Code · type a task or /agent"
+	case "/chat":
+		return enterChat(state), none
+	case "/ask-card":
+		return askCard(state), none
+	case "/agent":
 		return state, Action{Kind: ActionCode, RepoPath: state.PromptRepo}
 	case "/shell":
 		return state, Action{Kind: ActionShell, RepoPath: state.PromptRepo}

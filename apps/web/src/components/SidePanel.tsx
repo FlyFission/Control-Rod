@@ -239,7 +239,10 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([t
 
 /** The panel's keyboard stops, in page order, leaving out hidden ones. */
 function focusables(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => !x.closest("[hidden], [inert]"));
+  // On phones the full-width toggle is hidden by CSS. Focusing it would strand Tab at the end.
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (x) => !x.closest("[hidden], [inert]") && x.checkVisibility?.({ checkVisibilityCSS: true }) !== false,
+  );
 }
 
 /** While mounted, the panel takes its widest size (it returns to the person's width after). */

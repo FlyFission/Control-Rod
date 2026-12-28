@@ -15,6 +15,9 @@ const (
 
 func (c ChatState) controls() []string {
 	labels := []string{"Message", "Depth", "Sources", "Second opinion", "Model", "Commands", "Code"}
+	if c.onOpinion() {
+		labels[focusOpinion] = "Compare"
+	}
 	if c.Busy {
 		labels = append(labels, "Stop")
 	}
@@ -27,7 +30,7 @@ func (c ChatState) secondOpinionUnavailable() string {
 		return "Offline demo. No second model is connected."
 	case !c.Binding.ready():
 		return "Pair a device to request a second opinion."
-	case !c.Binding.Challenge || c.Binding.Challenger == "" || c.Binding.Challenger == c.Binding.Model:
+	case !c.twoModels():
 		return "A different approved local model is required."
 	case c.Busy || c.Loading:
 		return "Wait for the current request to finish."
@@ -36,18 +39,18 @@ func (c ChatState) secondOpinionUnavailable() string {
 	}
 	last := c.Turns[len(c.Turns)-1]
 	switch {
-	case last.State != "completed" || last.TurnID == "":
+	case last.State != "completed" || !chatID.MatchString(last.TurnID) || !chatID.MatchString(c.ThreadID) || last.Question == "":
 		return "Only a completed answer can be checked."
 	case last.Lookup:
 		return "A table lookup has no model answer to recheck."
-	case last.Model != "" && last.Model != c.Binding.Model && last.Model != c.Binding.Challenger:
+	case last.Model != c.Binding.Model && last.Model != c.Binding.Challenger:
 		return "The original model is no longer configured."
-	case last.Depth == "council" || last.ChallengeOf != "":
+	case last.Depth == "council" || last.Seats != nil || last.ChallengeOf != "":
 		return "This turn already has a second opinion."
 	case last.Depth == "auto":
 		return "Route unconfirmed. Use /refresh before requesting a second opinion."
-	case len(last.Citations) == 0 && last.Depth != "quick":
-		return "The last answer has no selected evidence to recheck."
+	case !last.soloAnswer() || !visibleScope(last.Question) || !last.frozenScope():
+		return "The saved question or evidence cannot be previewed safely. Use /refresh."
 	}
 	return ""
 }
@@ -59,6 +62,9 @@ func (c ChatState) focusHelp() string {
 	case focusSources:
 		return "Inspect citations or stage text for the next message."
 	case focusOpinion:
+		if c.onOpinion() {
+			return "Compare the two saved answers locally. No model call."
+		}
 		if reason := c.secondOpinionUnavailable(); reason != "" {
 			return reason
 		}
@@ -116,6 +122,9 @@ func selectChatControl(s AppState) (AppState, Action) {
 	case focusSources:
 		return chatCommand(s, "/sources", true)
 	case focusOpinion:
+		if s.Chat.onOpinion() {
+			return chatCommand(s, "/compare", true)
+		}
 		return chatCommand(s, "/challenge", true)
 	case focusModel:
 		return chatCommand(s, "/model", true)
@@ -137,7 +146,7 @@ func (c ChatState) alternateModel() string {
 }
 
 func (c ChatState) twoModels() bool {
-	return c.Binding.ready() && c.Binding.Challenge && c.Binding.Challenger != "" && c.Binding.Challenger != c.Binding.Model
+	return c.Binding.ready() && c.Binding.Challenge && chatModelTag(c.Binding.Challenger) != "" && chatModelTag(c.Binding.Challenger) != chatModelTag(c.Binding.Model)
 }
 
 func (c ChatState) nextModel() string {

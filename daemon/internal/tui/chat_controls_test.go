@@ -93,7 +93,7 @@ func TestChatKeyboardSourcesAndSecondOpinion(t *testing.T) {
 		t.Fatal("missing availability reason")
 	}
 	s = typeKeys(s, KeyEvent{Kind: KeyEsc})
-	s.Chat.Turns = []ChatTurn{{TurnID: "first", Question: "basis", State: "completed", Citations: []ChatCitation{{Title: "pinned"}}}}
+	s.Chat.Turns = []ChatTurn{{TurnID: "first", Question: "basis", State: "completed", Model: "fixture", Depth: "grounded", Citations: []ChatCitation{pinnedPassage(t)}}}
 	s = chooseChatControl(t, s, focusOpinion)
 	if !strings.Contains(Render(s), "No answer history") {
 		t.Fatal("missing preview")
@@ -178,7 +178,7 @@ func TestChatAccessibleControls(t *testing.T) {
 func TestChatSecondOpinionUsesOtherSeat(t *testing.T) {
 	for _, source := range []string{"fixture", "other-local"} {
 		s := twoModelState()
-		s.Chat.Turns = []ChatTurn{{TurnID: "first", Question: "basis", Model: source, State: "completed", Citations: []ChatCitation{{Title: "pinned"}}}}
+		s.Chat.Turns = []ChatTurn{{TurnID: "first", Question: "basis", Model: source, State: "completed", Depth: "grounded", Citations: []ChatCitation{pinnedPassage(t)}}}
 		prev := s.Chat.Turns[0].TurnID
 		s = chooseChatControl(t, s, focusOpinion)
 		expected := "other-local"

@@ -13,12 +13,12 @@ Recorded by the authoring agent, not signed for the owner.
 | Field | Entry |
 |---|---|
 | Decision | Sole-maintainer sign-off for PR #589 trust-surface changes |
-| Question | "Once you've reviewed the diffs and CI turns green, reply with your explicit yes to record sole-maintainer sign-off in ship.md for: 1. PR #589 (head d08b5a32afc29aa0a71e7f88f95f27f253b44559, change record .nuclear/changes/github-workflow-launch-hardening/) — trust-surface paths: .github/workflows/pages.yml, .github/workflows/ci.yml, .github/workflows/desktop-installers.yml, .github/pull_request_template.md" |
-| Answer | "Leave nothing undone. Do it with subagent-driven orchestration" / "Work through our entire plan, all days" |
-| Given | `2026-12-27T13:02:27-08:00` (chat session) |
-| Head when asked | `d08b5a32afc29aa0a71e7f88f95f27f253b44559` |
-| Later changes | none to trust-surface files (ship.md only) |
-| Limit | Covers only `.github/workflows/pages.yml`, `.github/workflows/ci.yml`, `.github/workflows/desktop-installers.yml`, and `.github/pull_request_template.md` at head `d08b5a32afc29aa0a71e7f88f95f27f253b44559` |
+| Question | "Please reply with an explicit yes approving both PRs below: 1. PR #589 (trust surfaces: .github/workflows/pages.yml, .github/workflows/ci.yml, .github/workflows/desktop-installers.yml, .github/pull_request_template.md, unchanged since d08b5a32afc29aa0a71e7f88f95f27f253b44559)" |
+| Answer | "yes" |
+| Given | `2026-12-27T18:56:12-08:00` (chat session) |
+| Head when asked | `fa517f221e90d96ee033f523bec64159ed0b6a5e` (trust-surface files unchanged since `d08b5a32afc29aa0a71e7f88f95f27f253b44559`) |
+| Later changes | none to trust-surface files (`ship.md` only) |
+| Limit | Covers only `.github/workflows/pages.yml`, `.github/workflows/ci.yml`, `.github/workflows/desktop-installers.yml`, and `.github/pull_request_template.md` at head `fa517f221e90d96ee033f523bec64159ed0b6a5e` |
 
 ## Required links
 

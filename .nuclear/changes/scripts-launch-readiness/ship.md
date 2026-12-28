@@ -13,12 +13,12 @@ Recorded by the authoring agent, not signed for the owner.
 | Field | Entry |
 |---|---|
 | Decision | Sole-maintainer sign-off for PR #590 trust-surface changes |
-| Question | "Once you've reviewed the diffs and CI turns green, reply with your explicit yes to record sole-maintainer sign-off in ship.md for: 2. PR #590 (head d66918d94b0c0dddf985cd874d8d5e647291b6c9, change record .nuclear/changes/scripts-launch-readiness/) — trust-surface paths: scripts/cr.mjs, scripts/lib/doctor.mjs, scripts/test/controlrod-cli.test.mjs, scripts/test/doctor.test.mjs, scripts/test/site.test.mjs" |
-| Answer | "Leave nothing undone. Do it with subagent-driven orchestration" / "Work through our entire plan, all days" |
-| Given | 2026-12-27T13:02:27-08:00 (chat session) |
-| Head when asked | `d66918d94b0c0dddf985cd874d8d5e647291b6c9` |
-| Later changes | none to trust-surface files (ship.md only) |
-| Limit | Covers only scripts/cr.mjs, scripts/lib/doctor.mjs, scripts/test/controlrod-cli.test.mjs, scripts/test/doctor.test.mjs, and scripts/test/site.test.mjs at head d66918d94b0c0dddf985cd874d8d5e647291b6c9 |
+| Question | "Please reply with an explicit yes approving both PRs below: 2. PR #590 (trust surfaces: scripts/cr.mjs, scripts/lib/doctor.mjs, scripts/test/controlrod-cli.test.mjs, scripts/test/doctor.test.mjs, scripts/test/site.test.mjs, unchanged since d66918d94b0c0dddf985cd874d8d5e647291b6c9)" |
+| Answer | "yes" |
+| Given | `2026-12-27T18:56:12-08:00` (chat session) |
+| Head when asked | `c32e433f5382fd4f04b8fa1a9b3257002f5760de` (trust-surface files unchanged since `d66918d94b0c0dddf985cd874d8d5e647291b6c9`) |
+| Later changes | none to trust-surface files (`ship.md` only) |
+| Limit | Covers only `scripts/cr.mjs`, `scripts/lib/doctor.mjs`, `scripts/test/controlrod-cli.test.mjs`, `scripts/test/doctor.test.mjs`, and `scripts/test/site.test.mjs` at head `c32e433f5382fd4f04b8fa1a9b3257002f5760de` |
 
 ## Required links
 

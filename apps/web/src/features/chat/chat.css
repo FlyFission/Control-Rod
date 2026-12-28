@@ -111,7 +111,6 @@
 .chat-popup h3 { margin: 4px 6px 12px; color: var(--text); }
 .chat-popup .chat-row { padding: 9px 7px; font-size: var(--fs-small); }
 .chat-popup .chat-row strong { text-transform: none; }
-.chat-popup .chat-row strong::first-letter { text-transform: uppercase; }
 .chat-popup .chat-row[aria-pressed=true], .chat-popup .chat-row:hover { background: var(--surface); }
 .chat-popup .chat-row[aria-pressed=true] strong::after { content: " ✓"; color: var(--accent); }
 .chat-popup .chat-row:disabled { opacity: 1; color: var(--muted); }

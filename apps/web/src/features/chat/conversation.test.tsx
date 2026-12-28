@@ -9,7 +9,7 @@ import { ChatSession } from "./session.js";
 
 afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
 
-async function mount(enabled = true, marked = true) {
+async function mount(enabled = true, marked = true, model = "first") {
   if (marked) {
     const marker = document.createElement("meta");
     marker.name = "controlrod-chat";
@@ -20,7 +20,7 @@ async function mount(enabled = true, marked = true) {
   server.use(
     http.get("*/chat/capabilities", () => {
       probe();
-      return HttpResponse.json({ enabled, model: "first", challenger: "other", challenge: true });
+      return HttpResponse.json({ enabled, model, challenger: "other", challenge: !!model });
     }),
     http.get("*/chat/threads/t", () => HttpResponse.json({ turns: [] })),
   );
@@ -49,6 +49,13 @@ describe("conversation", () => {
     expect(await screen.findByRole("link", { name: "Open the Board" })).toBeDefined();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
+  it("explains unavailable choices while keeping table lookup discoverable", async () => {
+    await mount(true, true, "");
+    fireEvent.click(await screen.findByRole("button", { name: /Depth · Auto/ }));
+    expect(screen.getByRole("button", { name: /Council.*Set up a local model first/ }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Model · No model/ }));
+    expect(screen.getByText(/You can still inspect sources and look up a TSV row/)).toBeDefined();
+  });
   it("handles pasted commands as text and never switches destinations", async () => {
     const submit = vi.fn();
     server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
@@ -62,6 +69,8 @@ describe("conversation", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ question: "/code" })));
     expect(screen.queryByText("Board")).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect((input as HTMLTextAreaElement).value).toBe("/code");
   });
 
   it("chooses two local seats explicitly and honours Stop before acknowledgement", async () => {
@@ -84,7 +93,7 @@ describe("conversation", () => {
     );
     await mount();
     const input = await screen.findByRole("textbox", { name: "Message" });
-    fireEvent.click(screen.getByRole("button", { name: /Auto/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Depth · Auto/ }));
     fireEvent.click(screen.getByRole("button", { name: /council/i }));
     expect(screen.getByText(/Two local passes · first and other/)).toBeDefined();
     fireEvent.change(input, { target: { value: "A question" } });
@@ -92,6 +101,7 @@ describe("conversation", () => {
     expect(submit).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ depth: "council", question: "A question" })));
+    expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("seat");
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(screen.getByRole("button", { name: /Stopping/ })).toBeDefined();
     accept();

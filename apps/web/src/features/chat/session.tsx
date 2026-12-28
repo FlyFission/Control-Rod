@@ -17,6 +17,7 @@ interface Run {
   stopping: boolean;
   error?: string;
   disconnected?: boolean;
+  retryDraft?: Draft;
 }
 
 // The observer lives above the route tree, so switching to Code leaves Stop available.
@@ -167,6 +168,10 @@ function useChatRun() {
       if (!current()) return;
       r.turn.state = "failed";
       r.stopping = false;
+      if (!question.challengeOf) {
+        r.retryDraft = { text: question.question, pasted: true, depth: question.depth,
+          seat: question.seat ?? "primary", sources: question.sources ?? [] };
+      }
       r.error = explain(error, "Send was not confirmed. Check history before trying again.");
       paint(r);
     }

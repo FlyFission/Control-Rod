@@ -48,3 +48,27 @@ The text ranker searches whole lines of at most 2,048 UTF-16 code units and pres
 The optional `text-export/v1` reader requires an independent project scope, pinned raw-byte digest and host-supplied read callback. It accepts only explicit text rows, grants no outbound permissions and performs no network or filesystem discovery. Forgetting removes a handle from the in-memory reader. Revoking persisted derivatives, withdrawing already copied text, active session invalidation and wiring this private adapter to production routes remain separate work.
 
 Run `node --test tests/chat/research.test.mjs` for the disconnected public-query consent experiment. Its hardcoded catalog and opaque document IDs cannot retrieve URLs. This exercises expiry, one-use approval, disclosure boundaries, refusal and caps against fixtures only. The application has no public search transport.
+
+## Optional local model qualification
+
+The default report makes **zero** requests. The fixture suite passes a fake HTTP transport to the actual Chat adapter and never contacts a server. No database, build, weights or new package is needed. Run from the repository root with the supported Node version.
+
+```sh
+node tests/chat/qualify.mjs
+node --test tests/chat/qualify.test.mjs
+```
+
+The lab loads the checkout's TypeScript adapter directly with Node's module hooks, so a stale compiled API cannot change the result. Node may print an experimental TypeScript transformation warning. The lab checks the exact serialized metadata and chat requests before opening a socket. It admits only POST requests to the loopback controller at `127.0.0.1:11434`, with one metadata check followed by at most one streaming request per probe. No tools, pull operation, redirect, discovery, fallback or automatic retry is admitted.
+
+Only opt in with a trusted, already running, isolated Ollama installation and preinstalled local weights. Replace the example tags with your installed tags. The second tag is optional and must be distinct. Each invocation is a separate run.
+
+```sh
+node tests/chat/qualify.mjs --live primary-tag
+node tests/chat/qualify.mjs --live primary-tag secondary-tag
+```
+
+The harness sends a synthetic quarterly inspection question, repeats it to request cancellation at the first useful fragment, then optionally sends a fresh copy of the same frozen evidence to the second tag. A failed cancellation prevents that final request. Each probe has a 30-second deadline, a 4,096-token generation request and a 65,536-character answer cap. The maximum is three generations and six HTTP requests. Only tags, digests, counts, timings and coarse outcomes are printed. The report omits prompts and raw model output.
+
+A pass requires multiple fragments and the literal frequency and citation markers for each completed answer. The abort probe requires the adapter to surface cancellation without yielding more content. Missing markers or a single fragment are inconclusive. An omitted secondary remains untested. Failures, unsupported options and inconclusive runs exit nonzero. The default no-argument status is `not-run` and exits zero.
+
+This measures the adapter boundary only. It cannot confirm service-side compute stopped, prove process-level network isolation, identify weights behind an alias, measure actual token cost, certify factual support or demonstrate browser first paint. The checkout environment had no Ollama executable or standard local model directory. Only the disconnected fixture tests and default no-call report were run here.

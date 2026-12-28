@@ -41,7 +41,8 @@ function Menu({ trigger, name, label, children }: {
 export function openMenu(trigger: Popup) {
   if (!trigger.current) return;
   trigger.current.open = true;
-  trigger.current.querySelector<HTMLButtonElement>("button[aria-pressed=true]:enabled,button:enabled")?.focus();
+  (trigger.current.querySelector<HTMLButtonElement>("button[aria-pressed=true]:enabled") ??
+    trigger.current.querySelector<HTMLButtonElement>("button:enabled"))?.focus();
 }
 
 export function ComposerMenus({ draft, update, focus, attach, setup, primary, second, depthMenu, modelMenu, table }: {
@@ -83,7 +84,7 @@ export function ComposerMenus({ draft, update, focus, attach, setup, primary, se
         const why = unavailable(depth);
         return <button type="button" className="chat-row" key={depth} disabled={!!why} aria-pressed={draft.depth === depth}
           onClick={() => choose({ ...draft, depth, seat: depth === "council" ? "primary" : draft.seat })}>
-          <strong>{depth}</strong>
+          <strong>{depth[0]!.toUpperCase() + depth.slice(1)}</strong>
           {why ?? depths[depth]}
         </button>;
       })}
@@ -99,6 +100,7 @@ export function ComposerMenus({ draft, update, focus, attach, setup, primary, se
           {second ? <button type="button" className="chat-row" aria-pressed={draft.seat === "challenger"} onClick={() => choose({ ...draft, seat: "challenger" })}>
             <strong>{second}</strong>Second local model · one answer
           </button> : <p>A second model is needed for Council and second opinions.</p>}
+          {second && <p className="small">Only earlier replies from the selected model can be used.</p>}
           <button className="link" type="button" onClick={() => { if (modelMenu.current) modelMenu.current.open = false; setup(); }}>Local model setup</button>
         </>}
       <p className="small">Only explicitly attached sources · No public search</p>

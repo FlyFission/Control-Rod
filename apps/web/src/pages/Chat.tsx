@@ -223,7 +223,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
               <Answer text={original.answer} complete={original.state === "completed"} /></details>}
             {!running(t) && <footer className="chat-actions">
               <button className="link" disabled={busy} onClick={() => {
-                update({ ...draft, text: t.question, pasted: true }); setEdit(t); input.current?.focus();
+                update(live?.retryDraft ?? { ...draft, text: t.question, pasted: true }); setEdit(t); input.current?.focus();
               }}>{complete ? "Edit or retry" : "Retry"}</button>
               {challengeable(t) && <button className="link" disabled={busy} onClick={() => inspect(t, "Second opinion")}>Second opinion</button>}
               {complete && <button className="link" onClick={() => inspect(t, "Private proposal")}>Private proposal</button>}
@@ -233,7 +233,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     </div>
     <div className="chat-bottom">
       {jump && <button className="btn small chat-jump" onClick={() => setJump(false)}>Jump to latest ↓</button>}
-      {edit && <p>New version · Reattach any sources for this answer. <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
+      {edit && <p>New version · {draft.sources.length ? "Check the selected sources." : "Reattach any sources for this answer."} <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
       {draft.depth === "council" && !table && <p className="small">Two local passes · {installed} and {second} · Same runtime, no history or formal review</p>}
       {notice && <p role="status">{notice}</p>}
       {!installed && !table && <p>No local model configured. <button className="link" onClick={() => show("Local model setup")}>Set up a model</button> or attach a TSV table.</p>}

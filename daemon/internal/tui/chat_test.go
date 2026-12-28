@@ -155,6 +155,8 @@ func TestChatReconcileStreamStopAndGap(t *testing.T) {
 		case r.URL.Path == "/chat/turns/tr/cancel":
 			stops.Add(1)
 			fmt.Fprint(w, `{"state":"stopping"}`)
+		case r.URL.Path == "/chat/turns/tr":
+			fmt.Fprint(w, `{"turnId":"tr","seq":2,"state":"completed","depth":"quick","reason":"Conversation","model":"fixture"}`)
 		case r.URL.Path == "/chat/turns/tr/events":
 			if r.URL.Query().Get("after") == "0" {
 				for _, seq := range []int{1, 1, 3} {

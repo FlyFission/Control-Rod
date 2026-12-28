@@ -14,6 +14,11 @@ beforeAll(async () => {
       challenger: "second",
       provider: async function* (_m, messages, signal) {
         packets.push(messages);
+        if (_m === "second" && messages.at(-1)?.content.includes("empty response probe")) {
+          yield " ";
+          yield "\n";
+          return;
+        }
         yield "First useful words";
         const q = messages.at(-1)?.content ?? "";
         if (q.includes("slow")) await held;
@@ -296,4 +301,28 @@ test("equivalent reordered requests replay and model switches leave earlier cont
   expect(packets.at(-1)).toHaveLength(2);
   expect(JSON.stringify(packets.at(-1))).not.toContain("primary context");
   expect((await read("turns/" + one.json().turnId + "/events?after=1.0")).statusCode).toBe(400);
+});
+
+test("an evidence miss is never attributed to a model or offered as a challenge", async () => {
+  const url = "threads/" + (await open()) + "/turns";
+  const question = "ziggurat";
+  const before = packets.length;
+  const sources = [{ title: "Memo", text: "Inspection frequency" }];
+  const result = await post(url, { question, requestKey: "miss", sources });
+  expect(result.statusCode).toBe(202);
+  const turnId = result.json().turnId;
+  expect((await read("turns/" + turnId + "/events")).body).not.toContain("Waiting for local model");
+  expect((await read("turns/" + turnId)).json()).toMatchObject({
+    state: "completed", model: "Source check", citations: [], reason: "No matching passages. No model call.",
+  });
+  expect((await post(url, { question, challengeOf: turnId, requestKey: "challenge" })).statusCode).toBe(409);
+  expect(packets).toHaveLength(before);
+});
+
+test("a completed Council requires actual text from both models", async () => {
+  const url = "threads/" + (await open()) + "/turns";
+  const result = await post(url, { question: "empty response probe", requestKey: "blank", depth: "council" });
+  const path = "turns/" + result.json().turnId;
+  await read(path + "/events");
+  expect((await read(path)).json()).toMatchObject({ state: "failed", answer: expect.stringContaining("First useful words") });
 });

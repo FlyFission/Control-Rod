@@ -66,7 +66,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
       for (const [k, d] of entries) if (d.expires <= Date.now() || d.member === member) entries.delete(k);
     }
   }
-  const write = <T>(fn: (c: Tx) => Promise<T>) => command(db, "chat.private", fn);
+  function writeChat<T>(fn: (c: Tx) => Promise<T>) {
+    return command(db, "chat.private", fn);
+  }
   async function actor(req: FastifyRequest, browser = false): Promise<Actor> {
     let session = req.cookies.cr_session;
     const auth = req.headers.authorization;
@@ -132,7 +134,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
     return current.memberId === a.memberId && current.orgId === a.orgId;
   }
   async function save(a: Actor, t: Turn) {
-    const result = await write((c) =>
+    const result = await writeChat((c) =>
       c.query("update chat_turns set payload=$4 where org=$1 and member=$2 and id=$3 and payload->>'state'='running'", [
         ...scope(a),
         t.turnId,
@@ -146,7 +148,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
   });
   app.addHook("onReady", async () => {
     // The pilot supports one local control plane. Never resubmit an interrupted paid or local run.
-    await write((c) =>
+    await writeChat((c) =>
       c.query(`update chat_turns set payload=payload || jsonb_build_object('state','interrupted',
       'seq',(payload->>'seq')::integer+1,
       'events',(payload->'events') || '[{"kind":"finished","state":"interrupted","text":"Interrupted"}]'::jsonb)
@@ -213,7 +215,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
   app.post("/threads", async (req) => {
     const a = await actor(req),
       id = randomUUID();
-    await write((c) => c.query("insert into chat_threads(org,member,id) values($1,$2,$3)", [...scope(a), id]));
+    await writeChat((c) => c.query("insert into chat_threads(org,member,id) values($1,$2,$3)", [...scope(a), id]));
     return { id };
   });
   app.get("/threads", async (req) => {
@@ -230,7 +232,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
   app.delete("/threads/:id", async (req) => {
     const a = await actor(req),
       id = param(req);
-    return write(async (c) => {
+    return writeChat(async (c) => {
       await thread(c, a, id, true);
       if ((await c.query("select id from chat_turns where thread=$1 and payload->>'state'='running'", [id])).rowCount)
         conflict("Stop the active turn first.");
@@ -295,7 +297,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
         kind: "stage",
         text: t.lookup
           ? "Reading selected cells"
-          : t.citations.length
+          : t.citations.length || t.depth === "grounded" || t.depth === "research"
             ? "Checking selected passages"
             : "Waiting for local model",
       });
@@ -324,7 +326,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
           for await (const part of generate(seat, structuredClone(messages), ctrl.signal)) {
             ctrl.signal.throwIfAborted();
             if (/[\u0000\p{Cs}]/u.test(part)) throw new Error("invalid output");
-            if (!part) continue;
+            if (!part || (!received && !part.trim())) continue;
             if (!received && t.seats)
               buffer += (t.answer ? "\n\n" : "") + "**" + seat + "** · shared local runtime\n\n";
             received = true;
@@ -383,7 +385,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
         "seat",
       ]),
     );
-    const result = await write(async (c) => {
+    const result = await writeChat(async (c) => {
       await enterScramGate(c);
       await thread(c, a, id, true);
       const old = (await c.query("select id,fingerprint from chat_turns where thread=$1 and request_key=$2", [id, key]))
@@ -444,6 +446,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
         const basis = past.find((p) => p.turnId === body.challengeOf);
         if (!basis || basis.lookup || basis.seats || basis.state !== "completed" || basis.question !== question)
           conflict("Challenge requires an unchanged question.");
+        if (basis.depth !== "quick" && !basis.citations.length) conflict("No model answer to challenge.");
         const alternate =
           basis.model === options.model
             ? options.challenger
@@ -458,6 +461,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
         t.reason = basis.parentTurnId
           ? "Fresh check without history. Context differs."
           : "Blind second pass on original question and passages only";
+      } else if (depth !== "quick" && !citations.length) {
+        t.model = "Source check";
+        t.reason = "No matching passages. No model call.";
       } else if (depth === "quick") {
         let next = parent;
         while (next && history.length < 12) {
@@ -491,7 +497,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
   app.post("/turns/:id/cancel", async (req) => {
     const a = await actor(req),
       t = await turn(a, param(req));
-    const changed = await write((c) =>
+    const changed = await writeChat((c) =>
       c.query(
         `update chat_turns set payload=payload || jsonb_build_object(
       'state','cancelled','seq',(payload->>'seq')::integer+1,
@@ -561,7 +567,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
     const title = checked(b.title, 256),
       body = checked(b.body, 65536),
       turnId = checked(b.turnId, 128);
-    return write(async (c) => {
+    return writeChat(async (c) => {
       await thread(c, a, id, true);
       if (
         !(
@@ -583,7 +589,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
   });
   app.post("/proposals/:id/withdraw", async (req) => {
     const a = await actor(req);
-    return write(
+    return writeChat(
       async (c) =>
         (
           await c.query(

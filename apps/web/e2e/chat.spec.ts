@@ -150,3 +150,56 @@ test("depth and model are explicit, one-turn choices on desktop and mobile", asy
   expect(contents).toEqual("Resolve the question\n\nAsk for the missing evidence.");
   expect(requests).toHaveLength(1);
 });
+
+for (const end of ["reopen", "stop"] as const) {
+  test(`a disconnected answer releases the composer after ${end}`, async ({ page }) => {
+    await mockChatApp(page);
+    let state: "running" | "completed" | "cancelled" = "running";
+    let reads = 0;
+    let snapshots = 0;
+    await page.route("**/chat/**", async route => {
+      const req = route.request();
+      if (req.resourceType() === "document") return route.fallback();
+      const path = new URL(req.url()).pathname;
+      if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "local-main", challenge: true, challenger: "local-second" }));
+      if (path === "/chat/threads/t") {
+        snapshots++;
+        const turn = { turnId: "one", parentTurnId: null, question: "Find the reference", depth: "grounded", model: "local-main",
+          seq: 1, state, citations: [], answer: state === "completed" ? "No matching passages" : "" };
+        return route.fulfill(json({ turns: [turn], proposals: [] }));
+      }
+      if (path === "/chat/turns/one/events") {
+        reads++;
+        return route.fulfill({ contentType: "text/event-stream", body: "" });
+      }
+      if (path === "/chat/turns/one/cancel" && end === "stop") {
+        state = "cancelled";
+        return route.fulfill(json({ state }));
+      }
+      throw new Error("Unexpected Chat request " + path);
+    });
+    await page.goto("/chat/t");
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const input = page.getByRole("textbox", { name: "Message" });
+    await expect(button("Reconnect")).toBeVisible();
+    expect(reads).toBe(3);
+    await expect.poll(() => snapshots).toBeGreaterThan(1);
+    const before = snapshots;
+    if (end === "reopen") {
+      await page.getByRole("link", { name: "Code", exact: true }).click();
+      await expect(page).toHaveURL(/\/$/);
+      state = "completed";
+      await page.getByRole("link", { name: "Chat", exact: true }).click();
+      await expect(page.getByText("No matching passages")).toBeVisible();
+      await expect(button("Second opinion")).toHaveCount(0);
+    } else {
+      await button("Stop").click();
+      await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+    }
+    await expect.poll(() => snapshots).toBeGreaterThan(before);
+    await expect(button("Reconnect")).toHaveCount(0);
+    await input.fill("Next question");
+    await expect(button("Send ↑")).toBeEnabled();
+    expect(reads).toBe(3);
+  });
+}

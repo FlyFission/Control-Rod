@@ -62,14 +62,16 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const model = table ? "TSV lookup" : alternate ? second : installed;
   const ready = !!model && !busy && !waiting;
   const challengeable = (t: Turn | undefined) =>
-    !!second && t?.state === "completed" && t.depth !== "council" && !t.challengeOf && !t.lookup && [installed, second].includes(t.model);
+    !!second && t?.state === "completed" && t.depth !== "council" &&
+    (t.depth === "quick" || t.citations.length > 0) && !t.challengeOf && !t.lookup && [installed, second].includes(t.model);
   const otherModel = (t: Turn) => t.model === second ? installed : second;
   const savedScroll = memory.scroll.get(scope);
   const restored = useRef(false);
 
   useEffect(() => {
-    if (!busy && !active && last && running(last)) run.resume(thread, last);
-  }, [active, busy, last, run, thread]);
+    if (persisted && active && running(active.turn)) run.reconcile(thread, persisted);
+    else if (!busy && !active && last && running(last)) run.resume(thread, last);
+  }, [active, busy, last, persisted, run, thread]);
   useLayoutEffect(() => {
     if (waiting || !feed.current) return;
     const el = feed.current;

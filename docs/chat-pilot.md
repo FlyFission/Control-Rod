@@ -2,6 +2,8 @@
 
 **Scope** · Opt-in development build for disposable synthetic data. The TypeSpec contract, installer and protected CLI flags still require review. This build does not start a job from a question or import a proposal. Keep normal Control Rod installations on their existing version.
 
+**Terminal command change** · In this build, even with Chat off, `/code` selects Code and `/c` no longer starts a coding agent. Use the exact `/agent` command in Code to launch one. In the pilot, select a view with the Chat and Code controls or type `/chat` and `/code`. Switching views does not move private conversation text into a task.
+
 ## Try the two clients
 
 Use a fresh development checkout and the repository's pinned prerequisites. Reserve port 7300 for this instance and use a separate browser profile. Never point this checkout at an existing data directory or database. Startup registers migration 033 even with Chat disabled. A previous reader may refuse that database. Use the same home in both terminals.
@@ -56,6 +58,8 @@ The browser places Sources, Depth and Model beside the message. In the terminal,
 | Research | Give multiple selected sources a chance to contribute before filling the remaining passage slots. Ask for differences, uncertainty and missing evidence. | Zero or one |
 | Council | Give two separately configured models the same question and selected passages in fresh contexts. Show each response separately, in sequence. | Two if both succeed |
 | Second opinion | Send a completed question and its frozen passages to the other configured model without answer history. | At most one more |
+
+If the selected text has no matching passage, Grounded and Research show a source check. No model ran, so there is no second opinion to request. Council requires actual answer text from both models to finish successfully.
 
 The server accepts only primary and challenger as solo choices. It resolves the names locally. An attachment named with the .tsv suffix uses direct lookup instead. Put a key containing spaces in double quotes. Model labels identify configured tags only. A shared process, related weights or equivalent tags can correlate the answers. Treat all answers as drafts. No selection changes the engineering mode, the signing policy, the official checker or the release gates.
 

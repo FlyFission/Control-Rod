@@ -42,7 +42,16 @@ type ChatTurn struct {
 	Citations                          []ChatCitation
 }
 type ChatThread struct{ ID, Title string }
+
+// Keep the submitted scope only until acknowledgement. The user may already
+// be drafting a different question by the time a refusal arrives.
+type submittedScope struct {
+	depth, source, forkParent string
+	alternate, table, fork    bool
+}
+
 type ChatState struct {
+	submitted                                       submittedScope
 	Table, UseChallenger                            bool
 	exportPlan                                      chatExportPlan
 	pairCode                                        string
@@ -443,8 +452,10 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 			if index == 1 && c.secondOpinionUnavailable() == "" {
 				prev := c.Turns[len(c.Turns)-1]
 				c.ChallengeOf = prev.TurnID
+				depth, alternate := c.Depth, c.UseChallenger
 				c.Depth = "Auto"
 				next, a := sendChat(s, prev.Question)
+				next.Chat.Depth, next.Chat.UseChallenger = depth, alternate
 				if a.Kind != ActionChatSend {
 					next.Chat.ChallengeOf = ""
 				}
@@ -479,6 +490,8 @@ func sendChat(s AppState, text string) (AppState, Action) {
 		c.dialog("Quick", "Switch to Auto or remove the selected text.")
 	default:
 		if c.ChallengeOf == "" {
+			c.submitted = submittedScope{depth: c.Depth, source: c.Source, table: c.Table, alternate: c.UseChallenger, fork: c.Fork, forkParent: c.ForkParent}
+			c.Fork, c.ForkParent = false, ""
 			c.Draft, c.Cursor = "", 0
 		}
 		parent := ""
@@ -488,8 +501,8 @@ func sendChat(s AppState, text string) (AppState, Action) {
 				break
 			}
 		}
-		if c.Fork {
-			parent = c.ForkParent
+		if c.submitted.fork {
+			parent = c.submitted.forkParent
 		}
 		if c.ChallengeOf != "" {
 			parent = c.Turns[len(c.Turns)-1].ParentTurnID

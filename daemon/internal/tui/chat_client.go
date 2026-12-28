@@ -331,6 +331,15 @@ func (c *ChatClient) read(ctx context.Context, r chatResult, cursor *int, out ch
 		}
 		*cursor = e.Seq
 		if e.Kind == "finished" {
+			// The acknowledgement and SSE frames omit the resolved Auto depth
+			// and rationale. Publish completion first, then read metadata only.
+			if e.State == "completed" {
+				var saved ChatTurn
+				r.op = "route"
+				r.err = c.json(ctx, "turns/"+r.turn, nil, &saved)
+				r.turns = []ChatTurn{saved}
+				emitChat(ctx, out, r)
+			}
 			return nil
 		}
 	}
@@ -481,6 +490,16 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		}
 		return
 	}
+	if r.op == "route" {
+		if r.err != nil || r.thread != s.ThreadID || len(s.Turns) == 0 || len(r.turns) != 1 {
+			return
+		}
+		saved, last := r.turns[0], &s.Turns[len(s.Turns)-1]
+		if last.TurnID == r.turn && saved.TurnID == r.turn && last.Seq == saved.Seq && last.State == "completed" && saved.State == last.State {
+			last.Depth, last.Reason, last.Model = saved.Depth, saved.Reason, saved.Model
+		}
+		return
+	}
 	if !s.Busy || len(s.Turns) == 0 {
 		return
 	}
@@ -489,20 +508,31 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		if last.TurnID != "" {
 			return
 		}
-		if s.ChallengeOf == "" && r.err == nil {
+		scope := s.submitted
+		s.submitted = submittedScope{}
+		sameSource := s.Source == scope.source && s.Table == scope.table
+		if last.ChallengeOf == "" && sameSource && r.err == nil {
 			s.Source = ""
 			s.Table = false
 		}
 		s.ChallengeOf = ""
-		s.Fork = false
 		if r.err != nil {
 			last.State = "unconfirmed"
 			if r.err == chatStatus(400) || r.err == chatStatus(409) || r.err == chatStatus(429) {
 				last.State = "declined"
-				if s.Draft == "" {
+				if last.ChallengeOf != "" {
+					// A challenge is never an ordinary question. Keep any staged
+					// draft separate, including its sources and model.
+					s.Turns = s.Turns[:len(s.Turns)-1]
+				} else if s.Draft == "" && s.Depth == "" && !s.UseChallenger && sameSource && s.Dialog == "" {
+					s.Depth, s.UseChallenger = scope.depth, scope.alternate
+					s.Fork, s.ForkParent = scope.fork, scope.forkParent
 					s.Draft = DraftOf(last.Question)
 					s.Cursor = len([]rune(s.Draft))
 					s.Turns = s.Turns[:len(s.Turns)-1]
+				} else if sameSource {
+					// Do not attach the prior selection to a newer draft.
+					s.Source, s.Table = "", false
 				}
 				s.Busy, s.Stopping = false, false
 				s.Notice = "Request declined. Check depth, selected text and model readiness."

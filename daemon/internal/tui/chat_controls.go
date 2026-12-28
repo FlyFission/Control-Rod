@@ -44,7 +44,9 @@ func (c ChatState) secondOpinionUnavailable() string {
 		return "The original model is no longer configured."
 	case last.Depth == "council" || last.ChallengeOf != "":
 		return "This turn already has a second opinion."
-	case len(last.Citations) == 0 && last.Depth != "quick" && last.Depth != "auto":
+	case last.Depth == "auto":
+		return "Route unconfirmed. Use /refresh before requesting a second opinion."
+	case len(last.Citations) == 0 && last.Depth != "quick":
 		return "The last answer has no selected evidence to recheck."
 	}
 	return ""

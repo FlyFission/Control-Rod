@@ -37,6 +37,21 @@ function useChatRun() {
     if (active.current === r) setView({ ...r, turn: { ...r.turn } });
   };
 
+  // A refetched snapshot or Stop acknowledgement can finish a turn even if
+  // its SSE reader never receives the last frame. Ignore older threads and turns.
+  function reconcile(thread: string, saved: Turn) {
+    const r = active.current;
+    if (!r || r.thread !== thread || !saved.turnId || r.turn.turnId !== saved.turnId ||
+        !running(r.turn) || running(saved)) return;
+    reader.current?.abort();
+    r.turn = saved;
+    r.stopping = false;
+    delete r.disconnected;
+    delete r.error;
+    paint(r);
+    void qc.invalidateQueries({ queryKey: ["chat", "history"] });
+  }
+
   async function stop() {
     const r = active.current;
     if (!r || !running(r.turn) || r.stopping) return;
@@ -48,7 +63,12 @@ function useChatRun() {
   async function cancel(r: Run) {
     const generation = sessionGeneration();
     try {
-      await chat.stop(r.turn.turnId);
+      const { state } = await chat.stop(r.turn.turnId);
+      if (!stillCurrent(generation) || active.current !== r || !running(r.turn)) return;
+      if (state === "completed" || state === "cancelled" || state === "failed" || state === "interrupted") {
+        reconcile(r.thread, { ...r.turn, state });
+        void qc.invalidateQueries({ queryKey: threadKey(r.thread) });
+      }
     } catch (error) {
       if (stillCurrent(generation) && active.current === r && running(r.turn)) {
         r.stopping = false;
@@ -113,7 +133,11 @@ function useChatRun() {
         r.disconnected = attempt >= 2;
         r.status = r.disconnected ? "Connection lost · Partial answer" : "Reconnecting";
         flush();
-        if (r.disconnected) break;
+        if (r.disconnected) {
+          // The last committed answer may already be available over ordinary HTTP.
+          void qc.invalidateQueries({ queryKey: threadKey(r.thread) });
+          break;
+        }
         await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
       }
     }
@@ -178,7 +202,7 @@ function useChatRun() {
   }
 
   return {
-    view, submit, resume, stop,
+    view, submit, resume, stop, reconcile,
     reconnect() { if (active.current?.disconnected) void observe(active.current); },
     clear() {
       if (active.current && running(active.current.turn)) return;

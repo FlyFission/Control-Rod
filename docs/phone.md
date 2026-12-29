@@ -10,16 +10,16 @@ On a phone, Chat fills the screen. The top row also shows how many cards wait on
 2. On the computer, give Control Rod a private HTTPS address:
 
    ```sh
-   tailscale serve --bg 7300
+   tailscale serve --bg --https=8443 7300
    ```
 
    On a Mac, `tailscale` works in the terminal once you install it from the app's **Settings**, under **CLI integration**. With the App Store version, use `/Applications/Tailscale.app/Contents/MacOS/Tailscale` in its place.
 
-   It prints the address, for example `https://studio.example.ts.net`. The first time, it may ask you to turn on HTTPS certificates for your network. Only devices on your Tailscale network can open the address.
+   It prints the address, for example `https://studio.example.ts.net:8443`. Port 8443 leaves anything you already serve on the main address alone; `tailscale serve status` lists what is in use. The first time, it may ask you to turn on HTTPS certificates for your network. Only devices on your Tailscale network can open the address.
 3. Save the address, restart, and add a passkey for it:
 
    ```sh
-   controlrod team https://studio.example.ts.net
+   controlrod team https://studio.example.ts.net:8443
    controlrod restart
    controlrod passkey add
    ```
@@ -42,4 +42,4 @@ Chat is an opt-in pilot: read [chat-pilot.md](chat-pilot.md) first for its setup
 - **"Your Control Rod computer can't be reached"** means Tailscale is off on the phone, the computer is asleep, or Control Rod is stopped. The app stores only that page on the phone, never your conversations.
 - **Lost phone:** remove it from your Tailscale network, then use **Sign out everywhere** in Control Rod.
 
-To undo the setup, run `controlrod team --off`, `tailscale serve reset` and `controlrod restart`. `tailscale serve reset` clears everything this computer serves through Tailscale.
+To undo the setup, run `controlrod team --off`, `tailscale serve --https=8443 off` and `controlrod restart`.

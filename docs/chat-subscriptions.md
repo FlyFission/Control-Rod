@@ -29,7 +29,17 @@ Choose the providers before starting. The first is the default. A single ID enab
 | claude | Sign in to the native [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) before startup. Use the standard login directory and a current release supporting restricted mode. | The existing runner verifies the native binary. Requires a first-party Pro, Max or Team login. A managed configuration or unexpected stream can cause refusal. Check Team policy before testing. |
 | opencode-go/kimi-k3 | For your own interactive coding questions, turn off **Use balance** in [OpenCode Go](https://opencode.ai/docs/console/go/). Enter your Go key at the hidden terminal prompt. | Key is held in memory. One approved Go model at a time. The first request tests plan access. No other OpenCode endpoints. See the model list in services/api/src/chat/go-plan.ts. |
 
-Gemini stays disabled. The existing Antigravity task runner requires tools. A successful CLI login alone does not establish a subscription-only billing route. Do not substitute an API key.
+Gemini stays disabled for subscription Chat, second opinions and Council. The existing macOS Antigravity runner is for Code tasks and requires tools. It cannot be used as a text-only seat.
+
+## Gemini eligibility
+
+The first candidate is an owner-operated [official Antigravity CLI subagent](https://antigravity.google/docs/faq/) for a single, explicitly requested second opinion. Keep authentication in Google's unmodified runtime. Do not copy tokens, proxy inference, share accounts, or fall back to API keys. Require all of the following before enabling any external send.
+
+- **Account and cost.** Confirm the personal Google AI Pro plan and disabled credit overages in the same session that would receive the question. Reject Cloud, business, unknown and pay-as-you-go routes. [CLI usage](https://antigravity.google/docs/cli/commands/usage/) reports quota. The [status line](https://antigravity.google/docs/cli/statusline/) can include an optional plan tier. Neither proves how a separate headless turn will be billed. The [credit setting](https://antigravity.google/docs/plans/) alone cannot establish the account type.
+- **No tools.** Use a separate [custom agent](https://antigravity.google/docs/subagents/?tab=cli) with `excludeDefaultComponents: true` and `tools: []` in a fresh isolated directory. Require the [headless initialization event](https://antigravity.google/docs/cli/headless/) to confirm the selected agent, Gemini model, directory and empty tool list before writing any conversation bytes. If initialization needs input first, stop. Configuration alone is insufficient.
+- **No implicit consent.** Preview the named destination, original public sample question and frozen excerpts. Exclude the original answer and history. Refuse the entire panel before calling any provider if any requested seat is unavailable. Stop on cancellation, quota exhaustion, or identity drift. Never reroute.
+
+These are admission requirements, not a connection procedure. No documented same-session billing proof has been established. Keep the route disabled until a signed-in owner can confirm both isolation and plan-only use in a controlled sample.
 
 ## Try a small question
 
@@ -40,7 +50,7 @@ Gemini stays disabled. The existing Antigravity task runner requires tools. A su
 5. Try Stop during a response. An already submitted request can still count toward provider usage. Refresh before continuing a disconnected conversation. A failed seat ends that panel. Earlier text can remain visible on a failed turn.
 
 ```bash
-CONTROLROD_CHAT=1 "$HOME/.controlrod-subscription-pilot/controlrod" tui --view chat --api http://127.0.0.1:7300
+CONTROLROD_HOME="$HOME/.controlrod-subscription-pilot" CONTROLROD_CHAT=1 "$HOME/.controlrod-subscription-pilot/controlrod" tui --view chat --api http://127.0.0.1:7300
 ```
 
 ## Disclosure and rollback

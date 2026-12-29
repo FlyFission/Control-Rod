@@ -190,3 +190,32 @@ test("a different Go model after restart cannot act as a separate provider", asy
     await updated.close();
   }
 });
+
+test("a Gemini alias cannot start a panel, receive evidence or trigger a partial dispatch", async () => {
+  const basis = await send({
+    ...solo,
+    requestKey: "gemini-basis",
+    question: "What does the checklist require?",
+    depth: "grounded",
+    sources: [{ title: "checklist.txt", text: "The checklist requires a signed release record." }],
+  });
+  expect(basis.state).toBe("completed");
+  expect(basis.citations.length).toBeGreaterThan(0);
+  const count = calls.length;
+  for (const alias of ["agy", "antigravity", "gemini-cli", "gemini"]) {
+    const attempt = { question: basis.question, parentTurnId: basis.parentTurnId };
+    await post(
+      thread + "/turns",
+      { ...attempt, requestKey: "panel-" + alias, depth: "council", destinations: ["codex", alias] },
+      400,
+    );
+    await post(
+      thread + "/turns",
+      { ...attempt, requestKey: "challenge-" + alias, challengeOf: basis.turnId, destinations: [alias] },
+      400,
+    );
+  }
+  expect(calls).toHaveLength(count);
+  const turns = (await get(thread)).json().turns;
+  expect(turns.at(-1).turnId).toBe(basis.turnId);
+});

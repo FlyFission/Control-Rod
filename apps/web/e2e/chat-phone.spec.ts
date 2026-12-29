@@ -4,6 +4,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { json, mockApi } from "./mock-api.js";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+// Playwright cannot emulate a phone in Firefox: it refuses isMobile when the page opens.
+test.skip(({ browserName }) => browserName === "firefox", "phone emulation needs Chromium or WebKit");
 
 const answer = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of a long answer about the pump test.`).join("\n\n");
 const turn = { turnId: "first", parentTurnId: null, question: "What did the pump test show?", answer, model: "test-model", depth: "quick", seq: 3, citations: [], state: "completed" };

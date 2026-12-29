@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
-import { useActiveProject } from "../lib/projects.js";
 import { useMedia } from "../lib/useMedia.js";
+import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn } from "../features/chat/client.js";
 import { ComposerMenus, depths, openMenu } from "../features/chat/ComposerMenus.js";
@@ -86,16 +86,12 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       }
     }
     if (!jump) el.scrollTop = el.scrollHeight;
-  }, [waiting, head?.answer, head?.state, head?.citations.length, savedScroll, jump, leaf]);
-
-  // The keyboard opening on a phone shortens the feed: someone reading the end stays at the end.
-  useEffect(() => {
-    const el = feed.current;
-    if (!el || jump || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => { if (restored.current) el.scrollTop = el.scrollHeight; });
+    // The keyboard opening on a phone shortens the feed: someone reading the end stays at the end.
+    if (jump || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { el.scrollTop = el.scrollHeight; });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [jump, waiting]);
+  }, [waiting, head?.answer, head?.state, head?.citations.length, savedScroll, jump, leaf]);
 
   function update(d: Draft) {
     memory.drafts.set(scope + (leaf ?? ""), d);

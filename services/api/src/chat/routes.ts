@@ -49,7 +49,13 @@ function conflict(reason: string): never {
 }
 const view = ({ events, ...turn }: Turn) => turn;
 
-export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, schemas: Ajv2020) {
+const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
+
+export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions, schemas: Ajv2020) {
+  // Keep the live routes and the qualification probe consistent about implicit tags.
+  const options = { ...configured };
+  if (!options.challenger?.trim() || modelTag(options.challenger) === modelTag(options.model))
+    delete options.challenger;
   const validateStart = schemas.getSchema("ChatStart.json");
   const validateExchange = schemas.getSchema("ChatExchange.json");
   if (!validateStart || !validateExchange) throw new Error("Regenerate the Chat API contract before starting.");

@@ -46,6 +46,7 @@ test("default and unsupported invocations cannot contact a service", async () =>
     ["--live", "host/model"],
     ["--live", "tag:cloud"],
     ["--live", "alpha", "alpha:latest"],
+    ["--live", "Alpha:latest", "alpha"],
     ["--live", "alpha", "beta", "extra"],
     ["--other", "alpha"],
   ]) {

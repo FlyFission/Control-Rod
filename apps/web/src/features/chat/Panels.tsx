@@ -129,8 +129,13 @@ export function Sources({ sources, change, close }: { sources: Source[]; change:
   </>;
 }
 
-export function Passage({ citation: c }: { citation: Citation }) {
+export function Passage({ citation: c, showVersion = false }: { citation: Citation; showVersion?: boolean }) {
   const cell = "row" in c ? c : undefined;
+  const version = <>
+      <p>Revision <code>{c.revision}</code></p>
+      {c.revision !== c.digest && <p>Source SHA-256 <code>{c.digest}</code></p>}
+      <p>Excerpt SHA-256 <code>{c.excerptDigest}</code></p>
+  </>;
   return <article>
     <h3>{c.title}</h3>
     {c.historical && <p>Historical record · Check the relevant revision before relying on it.</p>}
@@ -139,11 +144,7 @@ export function Passage({ citation: c }: { citation: Citation }) {
     <blockquote className="chat-plain"><mark>{c.quote}</mark></blockquote>
     <p>{cell ? "This value comes directly from the recorded cell. No model or unit conversion was used." :
       "This passage locates the words used as context. It does not verify the answer."}</p>
-    <details><summary>Source version</summary>
-      <p>Revision <code>{c.revision}</code></p>
-      {c.revision !== c.digest && <p>Source SHA-256 <code>{c.digest}</code></p>}
-      <p>Excerpt SHA-256 <code>{c.excerptDigest}</code></p>
-    </details>
+    {showVersion ? version : <details><summary tabIndex={0}>Source version</summary>{version}</details>}
   </article>;
 }
 
@@ -154,7 +155,7 @@ export function Challenge({ turn, confirm, disabled }: { turn: Turn; confirm: ()
     <p>{challenger ?? "A second local model"} receives the original question and these passages without prior answers or chat history. Both models use the same local runtime. This is not a formal review and cannot approve work.</p>
     <h3>Question</h3><p className="chat-plain">{turn.question}</p>
     {turn.citations.map((c, i) => <Passage key={i} citation={c} />)}
-    <button className="btn primary" disabled={disabled} onClick={confirm}>Ask for an independent check</button>
+    <button className="btn primary" disabled={disabled} onClick={confirm}>Request second opinion</button>
   </>;
 }
 

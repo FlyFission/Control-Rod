@@ -51,7 +51,7 @@ export async function qualify(args, transport) {
     mode !== "--live" ||
     ![2, 3].includes(args.length) ||
     !args.slice(1).every(valid) ||
-    (secondary && primary.replace(/:latest$/, "") === secondary.replace(/:latest$/, ""))
+    (secondary && primary.toLowerCase().replace(/:latest$/, "") === secondary.toLowerCase().replace(/:latest$/, ""))
   ) {
     return {
       status: "unsupported",

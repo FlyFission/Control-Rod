@@ -2884,6 +2884,7 @@ export interface components {
             body: string;
         } & components["schemas"]["Chat.ChatHold"];
         "Chat.ChatReply": {
+            /** @description A seat ID in Council, or a track ID in Deep research. Unique within the turn. */
             seat: string;
             name: string;
             /** @enum {string} */
@@ -2981,7 +2982,7 @@ export interface components {
              * @enum {boolean}
              */
             web?: true;
-            /** @description Each seat's own answer. The turn's answer field then holds the combined reading. */
+            /** @description Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them. */
             replies?: components["schemas"]["Chat.ChatReply"][];
             /** @description Pages the seats opened or cited, in the order found. */
             links?: components["schemas"]["Chat.ChatLink"][];

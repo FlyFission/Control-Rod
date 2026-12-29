@@ -15024,7 +15024,8 @@
         ],
         "properties": {
           "seat": {
-            "type": "string"
+            "type": "string",
+            "description": "A seat ID in Council, or a track ID in Deep research. Unique within the turn."
           },
           "name": {
             "type": "string"
@@ -15349,8 +15350,8 @@
             "items": {
               "$ref": "#/components/schemas/Chat.ChatReply"
             },
-            "maxItems": 4,
-            "description": "Each seat's own answer. The turn's answer field then holds the combined reading."
+            "maxItems": 8,
+            "description": "Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them."
           },
           "links": {
             "type": "array",

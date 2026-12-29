@@ -1,0 +1,63 @@
+import type { components } from "../../api/schema.js";
+import { readString, writeString } from "../../lib/storage.js";
+
+export type Seat = components["schemas"]["Chat.ChatSeat"];
+export type Mode = "chat" | "council" | "deep";
+export type Caps = components["schemas"]["Chat.ChatCapabilities"];
+/** Who a person last asked, kept on this device. Never what they asked. */
+export type Choice = { chat?: string; council?: string[]; deep?: string[]; web: boolean; challenge: boolean };
+
+export const MODES: Record<Mode, { name: string; hint: string }> = {
+  chat: { name: "Chat", hint: "One assistant answers." },
+  council: { name: "Council", hint: "Several assistants answer on their own, side by side. One then sets out where they agree and differ." },
+  deep: { name: "Deep research", hint: "Assistants read the web in parallel, check the main claims and write a cited report. Takes several minutes." },
+};
+
+export function seatsOf(caps: Caps | undefined): Seat[] {
+  if (!caps?.enabled) return [];
+  if (caps.seats) return caps.seats;
+  const model = caps.model.trim();
+  return model ? [{ id: "local", name: model, by: "This computer", place: "local", ready: true, web: false }] : [];
+}
+
+const KEY = "cr.chat-choice";
+const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 4) : undefined);
+export function loadChoice(): Choice {
+  try {
+    const v = JSON.parse(readString(KEY) ?? "{}") as Record<string, unknown>;
+    const council = list(v.council);
+    const deep = list(v.deep);
+    return {
+      ...(typeof v.chat === "string" ? { chat: v.chat } : {}),
+      ...(council ? { council } : {}),
+      ...(deep ? { deep } : {}),
+      web: v.web !== false,
+      challenge: v.challenge === true,
+    };
+  } catch {
+    return { web: true, challenge: false };
+  }
+}
+export const saveChoice = (c: Choice) => writeString(KEY, JSON.stringify(c));
+
+/** Who will be asked: the saved choice where it is still ready, otherwise a sensible start. */
+export function chosen(mode: Mode, choice: Choice, seats: Seat[]): Seat[] {
+  const ready = seats.filter(s => s.ready);
+  if (mode === "chat") return ready.filter(s => s.id === choice.chat).concat(ready).slice(0, 1);
+  const usual = ready.filter(s => s.place === "cloud");
+  const wanted = choice[mode];
+  const picked = wanted ? wanted.flatMap(id => ready.filter(s => s.id === id)) : usual.length > 1 ? usual : ready;
+  return (mode === "deep" ? picked.filter(s => s.web) : picked).slice(0, 4);
+}
+
+export function names(seats: Seat[], key: "name" | "by" = "name") {
+  return new Intl.ListFormat("en-US", { type: "conjunction" }).format([...new Set(seats.map(s => s[key]))]);
+}
+
+/** Where a question goes, in one line beside Send. */
+export function destination(mode: Mode, seats: Seat[], web: boolean) {
+  if (!seats.length) return "";
+  const cloud = seats.filter(s => s.place === "cloud");
+  const search = mode === "deep" ? " · searches the web" : web && seats.some(s => s.web) ? " · can search the web" : "";
+  return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") : "Stays on this computer") + search;
+}

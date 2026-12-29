@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { explain, findProgram, instructions, jsonLines, workFolder } from "./cli.js";
 import { ChatFailure, type Message } from "./local.js";
-import { webLink, type Part, type Seat } from "./seats.js";
+import { publicPage, webLink, type Part, type Seat } from "./seats.js";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const NAME = "ChatGPT";
@@ -14,6 +14,8 @@ const OFF = [
 ];
 /** What a chat turn is made of. Any other kind of item means the program tried to act, so the turn ends. */
 const ITEMS = new Set(["userMessage", "agentMessage", "reasoning", "webSearch", "plan", "contextCompaction"]);
+
+const LISTS = new Set(["list_mcp_resources", "list_mcp_resource_templates"]);
 
 /** One conversation with the program: numbered requests out, replies and notices back. */
 class Line {
@@ -196,12 +198,20 @@ export function chatGptSeat(home: string, model?: string): Seat {
             yield { text: String(p.delta) };
           } else if (m.method === "item/started" || m.method === "item/completed") {
             const kind = String(p.item?.type);
+            // The program's own look at an empty list of helpers. It reads nothing and changes nothing.
+            if (kind === "mcpToolCall" && p.item.server === "codex" && LISTS.has(String(p.item.tool))) continue;
             if (!ITEMS.has(kind) || (kind === "webSearch" && !web))
               throw new ChatFailure("ChatGPT tried to use a tool Chat does not allow, so the answer was stopped.");
             if (kind === "webSearch") {
               const link = webLink(p.item.action?.url);
               yield { stage: link ? "ChatGPT is reading a page" : "ChatGPT is searching the web" };
-              if (link && m.method === "item/completed") yield { link };
+              // One step can hold several pages. An opened page reports its length; a search hit or a failure does not.
+              if (m.method === "item/completed")
+                for (const r of Array.isArray(p.item.results) ? (p.item.results as Json[]) : []) {
+                  const opened = r?.title !== "Internal Error" && /^Total lines/.test(String(r?.snippet));
+                  const page = opened ? webLink(r.url, r.title) : undefined;
+                  if (page && publicPage(page.url)) yield { link: page };
+                }
             }
           } else if (m.method === "error" && p.willRetry !== true) {
             throw new ChatFailure(explain(NAME, String(p.error?.message ?? "")));

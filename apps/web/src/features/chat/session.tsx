@@ -3,10 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import type { Mode } from "./seats.js";
 import { chat, stream, type Depth, type Question, type Source, type Turn } from "./client.js";
 
-export type Draft = { seat: "primary" | "challenger"; pasted?: boolean; text: string; sources: Source[]; depth: Depth };
-export function blank(): Draft { return { text: "", sources: [], depth: "auto", seat: "primary" }; }
+export type Draft = { pasted?: boolean; text: string; sources: Source[]; mode: Mode };
+export function blank(): Draft { return { text: "", sources: [], mode: "chat" }; }
+const modeOf = (depth: Depth): Mode => depth === "council" || depth === "deep" ? depth : "chat";
 export const running = (t: Turn) => t.state === "running" || t.state === "pending";
 export const threadKey = (id: string) => ["chat", "thread", id];
 
@@ -92,7 +94,7 @@ function useChatRun() {
     };
     delete r.disconnected;
     delete r.error;
-    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for the local model";
+    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
@@ -100,10 +102,24 @@ function useChatRun() {
           if (!current()) return;
           const t = r.turn;
           t.seq = event.seq;
+          if (event.kind === "reply") {
+            const rest = (t.replies ?? []).filter(x => x.seat !== event.seat);
+            const known = t.replies?.find(x => x.seat === event.seat);
+            const failed = event.state === "failed";
+            const next = { ...(known ?? { seat: event.seat, name: event.text, text: "" }), state: event.state, ...(failed ? { reason: event.text } : {}) };
+            t.replies = known ? t.replies!.map(x => x === known ? next : x) : [...rest, next];
+          }
+          if (event.kind === "challenge") t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, challenge: event.text } : x);
+          if (event.kind === "link" && !t.links?.some(l => l.url === event.link.url)) t.links = [...(t.links ?? []), event.link];
+          if (event.kind === "delta" && event.seat !== undefined) {
+            t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, text: x.text + event.text } : x);
+            frame ??= requestAnimationFrame(flush);
+            return;
+          }
           if (event.kind === "delta") {
             const first = !t.answer;
             t.answer += event.text;
-            r.status = "Answering";
+            r.status = "Writing";
             if (first) flush();
             else frame ??= requestAnimationFrame(flush);
             return;
@@ -217,8 +233,7 @@ function useChatRun() {
       r.turn.state = "failed";
       r.stopping = false;
       if (!question.challengeOf) {
-        r.retryDraft = { text: question.question, pasted: true, depth: question.depth,
-          seat: question.seat ?? "primary", sources: question.sources ?? [] };
+        r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [] };
       }
       r.error = explain(error, "Send was not confirmed. Check history before trying again.");
       paint(r);

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { explain, findProgram, instructions, jsonLines, output, transcript, workFolder } from "./cli.js";
 import { ChatFailure } from "./local.js";
-import { publicPage, webLink, type Part, type Seat } from "./seats.js";
+import { publicPage, webLink, type Link, type Part, type Seat } from "./seats.js";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const NAME = "Claude";
@@ -51,6 +51,7 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
       const stop = new AbortController();
       let opened = false;
       let wrote = false;
+      const opening = new Map<string, Link>();
       let finished = false;
       try {
         const events = jsonLines(
@@ -107,7 +108,13 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
               // A second guard behind the settings above: an address that is not a public name ends the answer.
               if (link && !publicPage(link.url))
                 throw new ChatFailure("Claude tried to open a private address, so the answer was stopped.");
-              if (link) yield { link };
+              if (link) opening.set(String(part.id), link);
+            }
+          } else if (e.type === "user") {
+            // A page counts as a source once it has opened.
+            for (const part of Array.isArray(e.message?.content) ? (e.message.content as Json[]) : []) {
+              const link = part.type === "tool_result" ? opening.get(String(part.tool_use_id)) : undefined;
+              if (link && part.is_error !== true && e.tool_use_result?.code === 200) yield { link };
             }
           } else if (e.type === "result") {
             if (e.subtype !== "success" || e.is_error === true) throw new ChatFailure(explain(NAME, String(e.result ?? e.subtype)));

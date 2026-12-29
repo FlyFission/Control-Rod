@@ -10,7 +10,7 @@ import { sessionUser, terminalOwner } from "../auth.js";
 import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
 import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, seatPrompt, type Message, type Provider } from "./local.js";
-import { council, listen, research, type Reply, type Step } from "./panel.js";
+import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
 import { linksIn, type Link, type Seat, type Status } from "./seats.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
@@ -498,11 +498,13 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         else if (t.depth === "deep")
           await research(at, panel.seats, { question: t.question, history: panel.history, citations: t.citations });
         else {
-          await listen(panel.seats[0]!, messages, !!t.web, ctrl.signal, {
+          const answer = await listen(panel.seats[0]!, messages, !!t.web, ctrl.signal, {
             text: (text) => emit({ kind: "delta", text }),
             stage: (text) => emit({ kind: "stage", text }),
             link: (link) => emit({ kind: "link", text: link.title, link }),
           });
+          const note = unopened(panel.seats[0]!, !!t.web, answer);
+          if (note) await emit({ kind: "delta", text: note });
         }
         // Sources are the pages reported by the seat, and any it linked in its answer.
         if (t.web || t.depth === "deep")
@@ -569,7 +571,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       id = param(req),
       body = payload(req);
     if (!validateStart(body)) reject("Invalid Chat request. Check the selected model, depth, message and sources.");
-    const { question, key, depth, citations, lookup } = prepare(body);
+    const { question, key, depth, citations, lookup } = prepare(body, table.length > 0);
     const seats = table.length && !lookup ? await chooseSeats(a, body, depth) : undefined;
     if (!table.length && (body.seats !== undefined || body.web || body.challenge || depth === "deep"))
       conflict("Set up a seat for this first.");

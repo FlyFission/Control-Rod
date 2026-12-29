@@ -33,7 +33,8 @@ export function checked(s: unknown, max: number): string {
 const aboutWholeText =
   /\b(?:summar\w*|tl;?dr|overview|outline|gist|key (?:points?|takeaways?)|main (?:points?|ideas?)|action items|proofread|rewrite|translate|critique|feedback|what (?:is|does) (?:this|it)\b|(?:explain|review|read) (?:this|it|the (?:file|text|document|report|attachment)))/i;
 
-export function prepare(body: Record<string, unknown>) {
+/** `whole` sends attached text in full where it fits, for assistants that read long passages well. */
+export function prepare(body: Record<string, unknown>, whole = false) {
   const question = checked(body.question, 8192);
   const key = checked(body.requestKey, 128);
   if (
@@ -89,8 +90,8 @@ export function prepare(body: Record<string, unknown>) {
     if (citations.length > 6) reject("Name the column to narrow this lookup.");
     return { question, key, depth, citations, lookup: true };
   }
-  const whole = aboutWholeText.test(question) ? wholeText(sources, 6) : [];
-  const citations = whole.length ? whole : retrieveEvidence(question, sources, 6, depth !== "grounded");
+  const full = whole || aboutWholeText.test(question) ? wholeText(sources, 6) : [];
+  const citations = full.length ? full : retrieveEvidence(question, sources, 6, depth !== "grounded");
   return { question, key, depth, citations };
 }
 

@@ -1,0 +1,100 @@
+/** Chat with several assistants: who is asked, answers side by side, and a cited research report. */
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { json, mockApi } from "./mock-api.js";
+
+const seats = [
+  { id: "chatgpt", name: "ChatGPT", by: "OpenAI", model: "GPT-6", place: "cloud", ready: true, web: true },
+  { id: "claude", name: "Claude", by: "Anthropic", model: "Sonnet", place: "cloud", ready: true, web: true },
+  { id: "gemini", name: "Gemini", by: "Google", model: "gemini-4", place: "cloud", ready: true, web: true },
+  { id: "local", name: "On this computer", by: "This computer", place: "local", ready: false, note: "Start a model server on this computer.", web: false },
+];
+const words = "A hosted service handles spam, delivery and backups. Running your own server gives control, and it costs steady attention that a small firm rarely has.\n\n- Deliverability is the main risk\n- Backups need testing\n\nSee [the guide](https://example.org/guide).";
+const council = {
+  turnId: "c", parentTurnId: null, question: "Should a two-person firm run its own email server?", depth: "council", reason: "Council", state: "completed", seq: 9,
+  model: "ChatGPT, Claude, Gemini", seats: ["chatgpt", "claude", "gemini"], web: true, citations: [],
+  answer: "**All three say no.** A hosted service fits a two-person firm better.\n\n**Where they differ**\n\nClaude allows an exception for firms with strict data rules.\n\n*Combined by ChatGPT.*",
+  links: [{ url: "https://example.org/guide", title: "Mail guide" }],
+  replies: [
+    { seat: "chatgpt", name: "ChatGPT", state: "answered", text: words, challenge: "- Cost claim **Holds**" },
+    { seat: "claude", name: "Claude", state: "answered", text: words + "\n\n" + words },
+    { seat: "gemini", name: "Gemini", state: "failed", text: "", reason: "Gemini has reached its plan limit for now. Try again later or ask another assistant." },
+  ],
+};
+const deep = {
+  ...council, turnId: "d", parentTurnId: null, depth: "deep", question: "What changed in NQA-1 in 2022?", reason: "Deep research", model: "ChatGPT, Claude",
+  answer: "The 2022 edition [reorganised the subparts](https://example.org/nqa) and kept the 18 requirements.\n\n## What this does not cover\n\nState rules.",
+  replies: [
+    { seat: "track-1", name: "Edition changes · ChatGPT", state: "answered", text: "- Finding [page](https://example.org/nqa)" },
+    { seat: "track-2", name: "Evidence against · Claude", state: "answered", text: "- None found" },
+    { seat: "check", name: "Claim check · Claude", state: "answered", text: "- **Confirmed**" },
+  ],
+};
+
+async function open(page: Page, turns: unknown[], path = "/chat/t") {
+  await mockApi(page);
+  await page.route("**/*", async route => {
+    if (route.request().resourceType() !== "document") return route.fallback();
+    const response = await route.fetch();
+    const body = (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">');
+    return route.fulfill({ response, body });
+  });
+  await page.route("**/chat/**", route => {
+    if (route.request().resourceType() === "document") return route.fallback();
+    const at = new URL(route.request().url()).pathname;
+    if (at === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "ChatGPT", challenge: true, cost: "subscription", seats }));
+    if (at === "/chat/threads") return route.fulfill(json({ threads: [{ id: "t", title: council.question }, { id: "u", title: "Explain a pinch point" }] }));
+    if (at === "/chat/threads/t") return route.fulfill(json({ id: "t", turns, proposals: [] }));
+    throw new Error("Unexpected Chat request " + at);
+  });
+  await page.goto(path);
+}
+const clean = async (page: Page) => {
+  const scan = await new AxeBuilder({ page }).analyze();
+  expect(scan.violations.filter(v => v.impact === "critical" || v.impact === "serious").map(v => v.id + " " + v.nodes[0]?.html)).toEqual([]);
+};
+const shot = (page: Page, name: string) => page.screenshot({ animations: "disabled", path: test.info().outputPath(name + ".png") });
+
+test("a new chat shows who answers, where the question goes and what each way of answering does", async ({ page }) => {
+  await open(page, [], "/chat");
+  await expect(page.getByText("Goes to OpenAI on your plan · can search the web")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Conversations" }).getByRole("button", { name: "Explain a pinch point", exact: true })).toBeVisible();
+  await shot(page, "new-chat");
+  await clean(page);
+  await page.getByRole("button", { name: "Council", exact: true }).click();
+  await page.getByRole("button", { name: /^Assistant · ChatGPT, Claude, and Gemini/ }).click();
+  await page.getByRole("checkbox", { name: /Gemini/ }).uncheck();
+  await page.getByRole("checkbox", { name: /Second round/ }).check();
+  await expect(page.getByRole("checkbox", { name: /On this computer/ })).toBeDisabled();
+  await shot(page, "council-menu");
+  await clean(page);
+  await expect(page.getByText(/Goes to OpenAI and Anthropic on your plans/)).toBeVisible();
+});
+
+test("council answers stand side by side, and stack on a phone", async ({ page }) => {
+  await open(page, [council]);
+  const one = page.getByRole("article", { name: "ChatGPT" });
+  const two = page.getByRole("article", { name: "Claude" });
+  await expect(one).toBeVisible();
+  await expect(page.getByText("Gemini has reached its plan limit")).toBeVisible();
+  await shot(page, "council");
+  await clean(page);
+  expect((await one.boundingBox())!.y).toBe((await two.boundingBox())!.y);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await two.boundingBox())!.y > (await one.boundingBox())!.y).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await shot(page, "council-phone");
+  await clean(page);
+});
+
+test("a research report opens with the answer, with its notes and pages folded beneath", async ({ page }) => {
+  await open(page, [deep]);
+  const link = page.getByRole("link", { name: "reorganised the subparts" });
+  await expect(link).toHaveAttribute("rel", /noreferrer/);
+  await page.getByText("Claim check · Claude").click();
+  await expect(page.getByText("Confirmed")).toBeVisible();
+  await page.getByText("1 web page").click();
+  await expect(page.getByRole("link", { name: "Mail guide" })).toBeVisible();
+  await shot(page, "deep");
+  await clean(page);
+});

@@ -23,6 +23,8 @@ describe("private chat", () => {
   it.each([
     { kind: "delta", turnId: "wrong" },
     { kind: "hidden" },
+    { kind: "link", link: { url: "javascript:alert(1)", title: "x" } },
+    { kind: "reply", state: "running" },
     { kind: "finished", state: "running" },
     { kind: "delta", text: "x".repeat(65537) },
   ])("rejects untrusted stream metadata before painting", async frame => {
@@ -44,7 +46,8 @@ describe("private chat", () => {
     // Every prefix is what a streaming answer looks like at some moment.
     for (let end = 1; end <= text.length; end++) {
       const { container, unmount } = render(<Answer text={text.slice(0, end)} />);
-      expect(container.querySelector("img,a,script,iframe")).toBeNull();
+      expect(container.querySelector("img,script,iframe")).toBeNull();
+      for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^https?:/);
       expect(container.textContent).not.toContain("javascript:alert(1) ");
       unmount();
     }

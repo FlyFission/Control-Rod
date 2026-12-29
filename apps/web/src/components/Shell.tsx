@@ -24,6 +24,7 @@ import {
   useProjects,
   WorkspaceProjectUser,
 } from "../lib/projects.js";
+import { ChatRail } from "../features/chat/Panels.js";
 import { ChatSession, Destinations, useDestinations } from "../features/chat/session.js";
 import { CHAT_PLACE, MORE_GROUPS, PLACES, type Place } from "../places/places.js";
 import { ActiveRuns } from "./ActiveRuns.js";
@@ -670,6 +671,8 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   // On a phone, Chat has the whole screen: one top row, the conversation and the composer. Code is one
   // tap away and brings back the bottom bar.
   const phoneChat = phone && onChat && chatEnabled;
+  // With room for it, Chat keeps its own list of conversations where the Board's places are.
+  const chatRail = !phone && onChat && chatEnabled;
   usePhoneViewport(shellRef, phoneChat);
   // A card's terminal on a page of its own belongs to Terminals, not to Packages.
   const placePath = /^\/packages\/[^/]+\/terminal\/?$/.test(path) ? "/terminals" : path;
@@ -777,6 +780,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
         </div>
 
         <Destinations onChat={onChat} />
+        {chatRail ? <ChatRail /> : <>
         <button
           type="button"
           className="places-cta"
@@ -841,6 +845,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
             })}
           </div>
         </nav>
+        </>}
 
         <div className="rail-foot">
           <div className="user-chip" title={session.user ?? "Signed in"}>
@@ -864,8 +869,8 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
 
   const workspace = (
       <div className="main">
-        {!phoneChat && <AgentUpdates />}
-        {!phoneChat && <UpdateNotice />}
+        {!phoneChat && !chatRail && <AgentUpdates />}
+        {!phoneChat && !chatRail && <UpdateNotice />}
         <header className="topbar">
           {phone && !phoneChat && (
             <div className="phone-top">
@@ -920,7 +925,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
             )}
             <span className={`console-live-dot${live.status === "unknown" ? " is-unknown" : ""}`} aria-hidden="true" />
             <span className="crumb">{activePlace?.label ?? "Control Rod"}</span>
-            <details className="workspace-options" ref={workspaceOptions}>
+            {!chatRail && <details className="workspace-options" ref={workspaceOptions}>
               <summary className="stream-pill" aria-label={`${modeCopy.label} workspace options`}>
                 {modeCopy.label}
               </summary>
@@ -940,7 +945,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                   ))}
                 </div>
               </div>
-            </details>
+            </details>}
           </div>}
 
           <div className="top-right">
@@ -954,8 +959,8 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 Not live
               </span>
             )}
-            {!phone && <ControlRoomToggle active={onControlRoom} keysOn={keysOn} onToggle={toggleControlRoom} waiting={inbox.data ? needs : undefined} scrams={scrams} />}
-            {!phone && <ActiveRuns />}
+            {!phone && !chatRail && <ControlRoomToggle active={onControlRoom} keysOn={keysOn} onToggle={toggleControlRoom} waiting={inbox.data ? needs : undefined} scrams={scrams} />}
+            {!phone && !chatRail && <ActiveRuns />}
             {!phone && (
               <button
                 type="button"

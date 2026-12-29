@@ -83,13 +83,16 @@ test("Claude answers on the plan, with no tools, no metered key and the conversa
 });
 
 test("Claude's web answer reports the pages it opened and keeps paragraphs apart", async () => {
-  const fetch = `{ type: "tool_use", name: "WebFetch", input: { url: "https://example.org/a" } }`;
+  const fetch = `{ type: "tool_use", id: "1", name: "WebFetch", input: { url: "https://example.org/a" } }`;
+  const lost = fetch.replace('"1"', '"2"').replace("org/a", "org/lost");
   program(
     "claude",
     claude(
       plain,
       block(`{ type: "text" }`) + delta("Looking.") + block(fetch) +
-        `say({ type: "assistant", message: { content: [${fetch}] } });` +
+        `say({ type: "assistant", message: { content: [${fetch}, ${lost}] } });` +
+        `say({ type: "user", tool_use_result: { code: 200 }, message: { content: [{ type: "tool_result", tool_use_id: "1" }] } });` +
+        `say({ type: "user", tool_use_result: { code: 403 }, message: { content: [{ type: "tool_result", tool_use_id: "2" }] } });` +
         block(`{ type: "text" }`) + delta("Found.") + `say({ type: "result", subtype: "success" });`,
     ),
   );
@@ -174,6 +177,25 @@ test.each([
   program("codex", codex(over));
   await expect(gather(chatGptSeat(dir))).rejects.toThrow(message);
   expect(leftovers()).toEqual([]);
+});
+
+test("ChatGPT's sources are the public pages it opened", async () => {
+  const page = (title: string, url: string, snippet: string) => JSON.stringify({ title, url, snippet });
+  program(
+    "codex",
+    codex({
+      turn: `say({ method: "item/completed", params: { item: { type: "webSearch", action: null, results: [${[
+        page("Opened", "https://example.org/a", "Total lines: 40"),
+        page("Only found", "https://example.org/b", "A page about"),
+        page("Internal Error", "https://example.org/c", "Total lines: 1"),
+        page("Private", "https://x.tail1.ts.net/", "Total lines: 9"),
+      ].join()}] } } });
+      say({ method: "item/started", params: { item: { type: "mcpToolCall", server: "codex", tool: "list_mcp_resources" } } });
+      say({ method: "item/agentMessage/delta", params: { itemId: "1", delta: "Yes." } });
+      say({ method: "turn/completed", params: { turn: { status: "completed" } } });`,
+    }),
+  );
+  expect(await gather(chatGptSeat(dir), true)).toMatchObject({ text: "Yes.", links: ["https://example.org/a"] });
 });
 
 test("ChatGPT on a metered key is not ready", async () => {

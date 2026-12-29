@@ -66,11 +66,15 @@ export function publicPage(url: string): boolean {
   );
 }
 
+// A Markdown link, plain or in angle brackets, or a bare address. Addresses may hold (bracketed) parts.
+const LINK =
+  /\[([^\]\n]{1,300})\]\((?:<(https?:\/\/[^\s>]+)>|(https?:\/\/(?:[^\s()]|\([^\s()]*\))+))\)|(https?:\/\/(?:[^\s<>()\]"'`]|\([^\s<>()]*\))+)/g;
+
 /** The links written in an answer, in order, once each. */
 export function linksIn(text: string): Link[] {
   const found = new Map<string, Link>();
-  for (const m of text.matchAll(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()\]"'`]+)/g)) {
-    const link = webLink(m[2] ?? m[3]!.replace(/[.,;:!?]+$/, ""), m[1]);
+  for (const m of text.matchAll(LINK)) {
+    const link = webLink(m[2] ?? m[3] ?? m[4]!.replace(/[.,;:!?]+$/, ""), m[1]);
     if (link && !found.has(link.url)) found.set(link.url, link);
   }
   return [...found.values()];

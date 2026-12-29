@@ -1,109 +1,92 @@
-import type { ReactNode, RefObject } from "react";
+import { useRef, type ReactNode, type RefObject } from "react";
 import { usePopover } from "../../lib/popover.js";
-import type { Depth } from "./client.js";
 import type { Draft } from "./session.js";
-
-export const depths: Record<Depth, string> = {
-  auto: "Choose from the question and attached sources.",
-  quick: "Reply directly, without looking up sources.",
-  grounded: "Find passages in the text you attach.",
-  research: "Compare attached texts. No public search.",
-  council: "Two fresh answers on the same local runtime. No history, synthesis or formal review.",
-};
+import { chosen, MODES, names, type Choice, type Mode, type Seat } from "./seats.js";
 
 type Popup = RefObject<HTMLDetailsElement | null>;
-function Menu({ trigger, name, label, children }: {
-  trigger: Popup;
-  name: string;
-  label: string;
-  children: ReactNode;
-}) {
+function Menu({ trigger, name, label, children }: { trigger: Popup; name: string; label: string; children: ReactNode }) {
   usePopover(trigger);
   return <details ref={trigger} className="chat-menu" onKeyDown={e => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
     const el = e.currentTarget;
     el.open = true;
-    const items = [...el.querySelectorAll<HTMLButtonElement>("button:enabled")];
+    const items = [...el.querySelectorAll<HTMLElement>("button:enabled, input:enabled")];
     if (!items.length) return;
     const i = items.findIndex(item => item === document.activeElement);
     if (e.key === "End" || (i < 0 && e.key === "ArrowUp")) items.at(-1)?.focus();
     else if (e.key === "Home") items[0]?.focus();
     else items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
   }}>
-    <summary role="button" aria-label={name + " · " + label} title={name + " · " + label}>
+    <summary role="button" aria-label={name + " · " + label} title={label}>
       <span>{label}</span><span aria-hidden="true">▾</span>
     </summary>
     <div className="chat-popup" role="group" aria-label={name}>{children}</div>
   </details>;
 }
 
-export function openMenu(trigger: Popup) {
-  if (!trigger.current) return;
-  trigger.current.open = true;
-  (trigger.current.querySelector<HTMLButtonElement>("button[aria-pressed=true]:enabled") ??
-    trigger.current.querySelector<HTMLButtonElement>("button:enabled"))?.focus();
-}
+const place = (s: Seat) => s.place === "local" ? s.model ?? "Private, on this computer" : s.by + (s.model ? " · " + s.model : "");
 
-export function ComposerMenus({ draft, update, focus, attach, setup, primary, second, depthMenu, modelMenu, table }: {
+export function ComposerMenus({ draft, update, focus, attach, setup, seats, choice, choose, table }: {
   draft: Draft;
   update: (next: Draft) => void;
   focus: () => void;
   attach: () => void;
   setup: () => void;
-  primary: string;
-  second: string | undefined;
-  depthMenu: Popup;
-  modelMenu: Popup;
+  seats: Seat[];
+  choice: Choice;
+  choose: (next: Choice) => void;
   table: boolean;
 }) {
+  const menu = useRef<HTMLDetailsElement>(null);
   const count = draft.sources.length;
-  const council = draft.depth === "council";
-  const route = table ? "TSV · No model" : council ? "2 local models" :
-    primary ? "Local · " + (draft.seat === "challenger" && second ? second : primary) : "No model";
-  const choose = (next: Draft) => {
-    if (depthMenu.current) depthMenu.current.open = false;
-    if (modelMenu.current) modelMenu.current.open = false;
-    update(next);
-    focus();
-  };
-  function unavailable(d: Depth) {
-    if (d === "auto") return;
-    if (table) return "A TSV uses Auto for a direct lookup.";
-    if (!primary) return "Set up a local model first.";
-    if (d === "quick" && count) return "Remove sources to use Quick.";
-    if (d === "council" && !second) return "Requires two different local models.";
+  const asked = chosen(draft.mode, choice, seats);
+  const ready = seats.filter(s => s.ready);
+  const blocked = (m: Mode) =>
+    m === "council" && ready.length < 2 ? "Needs two assistants that are ready." :
+      m === "deep" && !ready.some(s => s.web) ? "Needs an assistant that can search the web." :
+        m !== "chat" && table ? "A table lookup answers by itself." : undefined;
+  const label = table ? "Table lookup" : asked.length ? names(asked) : "Set up an assistant";
+  function toggle(s: Seat) {
+    if (draft.mode === "chat") return;
+    const ids = asked.map(a => a.id);
+    choose({ ...choice, [draft.mode]: ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id].slice(0, 4) });
   }
   return <>
-    <button type="button" className="chat-attach" onClick={attach}>
-      <span aria-hidden="true">＋</span>{count ? count + (count === 1 ? " source" : " sources") : "Sources"}
+    <button type="button" className="chat-attach" onClick={attach} aria-label={count ? count + (count === 1 ? " file" : " files") : "Add text or a file"}>
+      <span aria-hidden="true">＋</span>{count || ""}
     </button>
-    <Menu trigger={depthMenu} name="Depth" label={draft.depth[0]!.toUpperCase() + draft.depth.slice(1)}>
-      <h3>Depth for the next message</h3>
-      {(Object.keys(depths) as Depth[]).map(depth => {
-        const why = unavailable(depth);
-        return <button type="button" className="chat-row" key={depth} disabled={!!why} aria-pressed={draft.depth === depth}
-          onClick={() => choose({ ...draft, depth, seat: depth === "council" ? "primary" : draft.seat })}>
-          <strong>{depth[0]!.toUpperCase() + depth.slice(1)}</strong>
-          {why ?? depths[depth]}
-        </button>;
+    <div className="chat-modes" role="group" aria-label="How to answer">
+      {(Object.keys(MODES) as Mode[]).map(m => {
+        const why = blocked(m);
+        return <button type="button" key={m} aria-pressed={draft.mode === m} disabled={!!why} title={why ?? MODES[m].hint}
+          onClick={() => { update({ ...draft, mode: m }); focus(); }}>{MODES[m].name}</button>;
       })}
-    </Menu>
-    <Menu trigger={modelMenu} name="Model" label={route}>
-      <h3>Model for the next message</h3>
-      {table ? <p>Direct lookup on the server. No model receives the table.</p> :
-        council ? <p>{primary} and {second} answer separately using the same local runtime. Choose a different depth for a single answer.</p> :
+    </div>
+    <Menu trigger={menu} name="Assistant" label={label}>
+      {draft.mode === "chat" ? seats.map(s =>
+        <button type="button" className="chat-row" key={s.id} disabled={!s.ready} aria-pressed={asked[0]?.id === s.id}
+          onClick={() => {
+            choose({ ...choice, chat: s.id });
+            if (menu.current) menu.current.open = false;
+            focus();
+          }}><strong>{s.name}</strong>{s.ready ? place(s) : s.note ?? "Not ready"}</button>) :
         <>
-          {primary ? <button type="button" className="chat-row" aria-pressed={!second || draft.seat !== "challenger"} onClick={() => choose({ ...draft, seat: "primary" })}>
-            <strong>{primary}</strong>Default local model
-          </button> : <p>No local model configured. You can still inspect sources and look up a TSV row.</p>}
-          {second ? <button type="button" className="chat-row" aria-pressed={draft.seat === "challenger"} onClick={() => choose({ ...draft, seat: "challenger" })}>
-            <strong>{second}</strong>Second local model · one answer
-          </button> : <p>A second model is needed for Council and second opinions.</p>}
-          {second && <p className="small">Only earlier replies from the selected model can be used.</p>}
-          <button className="link" type="button" onClick={() => { if (modelMenu.current) modelMenu.current.open = false; setup(); }}>Local model setup</button>
+          <p>{MODES[draft.mode].hint}</p>
+          {seats.filter(s => draft.mode !== "deep" || s.web).map(s => <label className="chat-row chat-pick" key={s.id}>
+            <input type="checkbox" checked={asked.some(a => a.id === s.id)} disabled={!s.ready} onChange={() => toggle(s)} />
+            <span><strong>{s.name}</strong>{s.ready ? place(s) : s.note ?? "Not ready"}</span>
+          </label>)}
+          {draft.mode === "council" && <label className="chat-row chat-pick">
+            <input type="checkbox" checked={choice.challenge} onChange={() => choose({ ...choice, challenge: !choice.challenge })} />
+            <span><strong>Second round</strong>Each one tests the other answers, with names hidden. Takes about twice as long.</span>
+          </label>}
+          {draft.mode === "deep" && !!asked.length && <p>{asked[0]!.name} leads and writes the report.</p>}
         </>}
-      <p className="small">Only explicitly attached sources · No public search</p>
+      <button className="link" type="button" onClick={() => { if (menu.current) menu.current.open = false; setup(); }}>Set up assistants</button>
     </Menu>
+    {draft.mode !== "deep" && !table && asked.some(s => s.web) &&
+      <button type="button" className="chat-web" aria-pressed={choice.web} title={choice.web ? "Web search is on" : "Web search is off"}
+        onClick={() => choose({ ...choice, web: !choice.web })}>Web</button>}
   </>;
 }

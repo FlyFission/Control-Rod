@@ -148,7 +148,7 @@ test("deep research plans, reads in parallel, checks claims with another company
   expect(turn.replies.map((r: any) => [r.seat, r.name])).toEqual([
     ["track-1", "For · Alpha"],
     ["track-2", "Against · Beta"],
-    ["track-3", "Gap · Alpha"],
+    ["track-3", "Gap · Beta"],
     ["check", "Claim check · Beta"],
   ]);
   expect(turn.answer).toContain("Check these links yourself. They are not in the research notes: https://made-up.example/");
@@ -179,4 +179,7 @@ test("plans and links are read from untidy text", () => {
     "https://a.example/x",
     "https://a.example/y",
   ]);
+  // A real address that holds brackets, written the three ways models write it.
+  const form = "https://a.example/QA-(NQA-1-2022)-rev-8.pdf";
+  for (const text of [`[T](${form}).`, `[T](<${form}>)`, `see ${form}.`]) expect(linksIn(text).map((l) => l.url)).toEqual([form]);
 });

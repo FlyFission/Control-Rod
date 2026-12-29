@@ -3,7 +3,7 @@ import { ChatFailure } from "./local.js";
 
 export type Link = { url: string; title: string };
 /** What a seat sends back while it works. */
-export type Part = { text: string } | { link: Link } | { stage: string };
+export type Part = { text: string } | { link: Link } | { stage: string } | { moved: string };
 export type Ask = { messages: Message[]; web: boolean; signal: AbortSignal };
 export type Status = { ready: boolean; model?: string; note?: string };
 
@@ -53,6 +53,30 @@ export function webLink(url: unknown, title?: unknown): Link | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** One page under several spellings: a section of it, another letter case, with or without www. */
+export function samePage(url: string): string {
+  const at = new URL(url);
+  return (at.host.replace(/^www\./, "") + at.pathname.replace(/\/$/, "") + at.search).toLowerCase();
+}
+
+/** Services whose whole purpose is to pass a reader on to the page itself. */
+const RESOLVERS = /^(dx\.)?doi\.org$|^hdl\.handle\.net$|^purl\.org$/;
+/** Whether an address now leads to a different site, as an abandoned or sold name does. */
+export function leadsAway(from: string, to: string): boolean {
+  const [a, b] = [new URL(from).hostname, new URL(to).hostname];
+  const site = (host: string) => host.split(".").slice(-2).join(".");
+  return !RESOLVERS.test(a) && site(a) !== site(b);
+}
+
+/** Takes the links to given pages out of a text and keeps the words. */
+export function unlink(text: string, pages: Set<string>): string {
+  if (!pages.size) return text;
+  return text.replace(LINK, (all, label: string | undefined, angled: string | undefined, plain: string | undefined, bare: string | undefined) => {
+    const link = webLink(angled ?? plain ?? bare!.replace(/[.,;:!?]+$/, ""));
+    return link && pages.has(samePage(link.url)) ? `${label ?? "a page"} (this address now leads to another site)` : all;
+  });
 }
 
 /** Whether an address is a public name, not a machine on this computer's own network. */

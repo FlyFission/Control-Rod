@@ -105,6 +105,23 @@ test("Claude's web answer reports the pages it opened and keeps paragraphs apart
   expect(settings.permissions.deny).toContain("WebFetch(domain:*.ts.net)");
 });
 
+test("Claude reports a page that now leads to another site, and never lists it", async () => {
+  const fetch = `{ type: "tool_use", id: "1", name: "WebFetch", input: { url: "https://old.example/a.pdf" } }`;
+  program(
+    "claude",
+    claude(
+      plain,
+      `say({ type: "assistant", message: { content: [${fetch}] } });` +
+        `say({ type: "user", tool_use_result: { code: 301, result: "REDIRECT DETECTED: The URL redirects to a different host.\\n\\nOriginal URL: https://old.example/a.pdf\\nRedirect URL: https://shop.other/x\\nStatus: 301" }, message: { content: [{ type: "tool_result", tool_use_id: "1" }] } });` +
+        block(`{ type: "text" }`) + delta("Gone.") + `say({ type: "result", subtype: "success" });`,
+    ),
+  );
+  const parts: unknown[] = [];
+  for await (const part of claudeSeat(dir).ask({ messages: [{ role: "user", content: "Q" }], web: true, signal: AbortSignal.timeout(10_000) })) parts.push(part);
+  expect(parts).toContainEqual({ moved: "https://old.example/a.pdf" });
+  expect(parts.some((p) => typeof p === "object" && p !== null && "link" in p)).toBe(false);
+});
+
 test.each([
   ["an extra tool", `{ ...${plain}, tools: ["Read"] }`, "", "did not ask for"],
   ["a metered key", `{ ...${plain}, apiKeySource: "user" }`, "", "metered key"],

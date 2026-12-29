@@ -44,7 +44,8 @@ export const saveChoice = (c: Choice) => writeString(KEY, JSON.stringify(c));
 export function chosen(mode: Mode, choice: Choice, seats: Seat[]): Seat[] {
   const ready = seats.filter(s => s.ready);
   if (mode === "chat") return ready.filter(s => s.id === choice.chat).concat(ready).slice(0, 1);
-  const usual = ready.filter(s => s.place === "cloud");
+  // Research starts with Claude writing and ChatGPT checking, because ChatGPT opens the PDF files that standards and filings come in.
+  const usual = ready.filter(s => s.place === "cloud").sort((a, b) => mode === "deep" ? Number(b.id === "claude") - Number(a.id === "claude") : 0);
   const wanted = choice[mode];
   const picked = wanted ? wanted.flatMap(id => ready.filter(s => s.id === id)) : usual.length > 1 ? usual : ready;
   return (mode === "deep" ? picked.filter(s => s.web) : picked).slice(0, 4);

@@ -11,7 +11,7 @@ import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
 import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, seatPrompt, type Message, type Provider } from "./local.js";
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
-import { linksIn, type Link, type Seat, type Status } from "./seats.js";
+import { linksIn, samePage, type Link, type Seat, type Status } from "./seats.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
 
@@ -410,6 +410,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     ctrl: AbortController,
     panel?: { seats: Seat[]; history: Message[]; challenge: boolean },
   ) {
+    const moved = new Set<string>();
     // Several seats write at once. One line at a time keeps the record in order.
     let line: Promise<void> = Promise.resolve();
     const emit = (e: Frame) => {
@@ -421,7 +422,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       if (e.kind !== "finished") ctrl.signal.throwIfAborted();
       if (e.kind === "link") {
         t.links ??= [];
-        if (t.links.length >= 200 || t.links.some((l) => l.url === e.link.url)) return;
+        const page = samePage(e.link.url);
+        if (t.links.length >= 200 || moved.has(page) || t.links.some((l) => samePage(l.url) === page)) return;
         t.links.push(e.link);
       }
       if (e.kind === "delta" || e.kind === "challenge") {
@@ -496,7 +498,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         });
       } else if (panel) {
         await check();
-        const at = { signal: ctrl.signal, emit, replies: t.replies ?? [] };
+        const at = { signal: ctrl.signal, emit, replies: t.replies ?? [], moved };
         if (t.depth === "council")
           await council(at, panel.seats, {
             question: t.question,
@@ -512,6 +514,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
             text: (text) => emit({ kind: "delta", text }),
             stage: (text) => emit({ kind: "stage", text }),
             link: (link) => emit({ kind: "link", text: link.title, link }),
+            moved: (url) => void moved.add(samePage(url)),
           });
           const note = unopened(panel.seats[0]!, !!t.web, answer);
           if (note) await emit({ kind: "delta", text: note });
@@ -520,6 +523,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         if (t.web || t.depth === "deep")
           for (const link of linksIn([t.answer, ...(t.replies ?? []).flatMap((r) => [r.text, r.challenge ?? ""])].join("\n")))
             await emit({ kind: "link", text: link.title, link });
+        // One seat may have listed a page before another found that it leads elsewhere.
+        if (t.links) t.links = t.links.filter((l) => !moved.has(samePage(l.url)));
       } else {
         await check();
         for (const seat of t.seats ?? [t.model]) {

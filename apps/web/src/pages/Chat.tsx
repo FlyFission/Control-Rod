@@ -303,7 +303,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         })}
     </div>
     <div className="chat-bottom">
-      {jump && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
+      {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
       {edit && <p>New version · {draft.sources.length ? "Check the attached text." : "Attach any text again for this answer."} <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
       {notice && <p role="status">{notice}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}

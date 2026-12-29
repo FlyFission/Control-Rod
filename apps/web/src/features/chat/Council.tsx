@@ -44,8 +44,12 @@ function site(url: string) {
 
 export function Links({ links }: { links: Turn["links"] }) {
   if (!links?.length) return null;
+  // Google's forwarding addresses stay linked in the text. In this list they would only bury the named pages.
+  const named = links.filter(l => !site(l.url).startsWith("through"));
+  const shown = named.length ? named : links;
+  const more = links.length - shown.length;
   return <details className="chat-links">
-    <summary>{links.length} {links.length === 1 ? "web page" : "web pages"}</summary>
-    <ol>{links.map(l => <li key={l.url}><a href={l.url} target="_blank" rel="noopener noreferrer nofollow">{l.title}</a> <small>{site(l.url)}</small></li>)}</ol>
+    <summary>{shown.length} {shown.length === 1 ? "web page" : "web pages"}{more ? `, and ${more} found through Google Search` : ""}</summary>
+    <ol>{shown.map(l => <li key={l.url}><a href={l.url} target="_blank" rel="noopener noreferrer nofollow">{l.title}</a> <small>{site(l.url)}</small></li>)}</ol>
   </details>;
 }

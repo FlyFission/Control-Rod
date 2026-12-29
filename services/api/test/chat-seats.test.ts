@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
 import { ChatFailure } from "../src/chat/local.js";
-import { firstObject, linksIn, type Ask, type Part, type Seat } from "../src/chat/seats.js";
+import { firstObject, leadsAway, linksIn, samePage, unlink, type Ask, type Part, type Seat } from "../src/chat/seats.js";
 import { tracksFrom } from "../src/chat/panel.js";
 
 let h: Harness, cookie: string;
@@ -154,6 +154,12 @@ test("deep research plans, reads in parallel, checks claims with another company
     else if (s.includes("Check each claim")) yield { text: "- It is so. **Confirmed** [page](https://example.org/for)" };
     else yield { text: "It is so ([page](https://example.org/for)), and also ([x](https://made-up.example/))." };
   };
+  const all = script;
+  // One reader finds that a page now belongs to someone else.
+  script = async function* (a) {
+    if (system(a).includes("Check each claim")) yield { moved: "http://www.example.org/Against#top" };
+    yield* all(a);
+  };
   const { turn } = await ask({ depth: "deep", seats: ["alpha", "beta"] });
   expect(turn.state).toBe("completed");
   expect(together).toBe(2);
@@ -166,6 +172,8 @@ test("deep research plans, reads in parallel, checks claims with another company
   expect(turn.answer).toContain("Check these links yourself. They are not in the research notes: https://made-up.example/");
   expect(turn.answer).toContain("Main claims checked by Beta");
   expect(turn.links.map((l: any) => l.url)).toContain("https://example.org/gap");
+  expect(turn.links.map((l: any) => l.url)).not.toContain("https://example.org/against");
+  expect(user(asked.at(-1)!)).toContain("page (this address now leads to another site)");
 });
 
 test("Stop ends every seat at once", async () => {
@@ -232,4 +240,14 @@ test("three answers may run at once, and a fourth is told what to do", async () 
   expect(fourth.json().message).toBe("Three answers are already running. Wait for one or stop it.");
   release();
   await Promise.all(going.map((r) => read(`turns/${r.json().turnId}/events?after=0`)));
+});
+
+test("one page under several spellings counts once, and a page that leads to another site loses its link", () => {
+  expect(samePage("https://www.nrc.gov/docs/A.pdf#page=3")).toBe(samePage("https://nrc.gov/Docs/a.pdf"));
+  expect(samePage("https://nrc.gov/a?n=1")).not.toBe(samePage("https://nrc.gov/a?n=2"));
+  expect(leadsAway("https://old.example/a.pdf", "https://shop.other/")).toBe(true);
+  expect(leadsAway("https://example.org/a", "https://www.example.org/b")).toBe(false);
+  expect(leadsAway("https://doi.org/10.1/x", "https://publisher.example/x")).toBe(false);
+  expect(unlink("See [the preview](https://old.example/a.pdf) and [B](https://b.example/).", new Set([samePage("https://old.example/a.pdf")])))
+    .toBe("See the preview (this address now leads to another site) and [B](https://b.example/).");
 });

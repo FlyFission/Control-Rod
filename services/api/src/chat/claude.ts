@@ -116,7 +116,7 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
               const link = part.type === "tool_result" ? opening.get(String(part.tool_use_id)) : undefined;
               if (!link || part.is_error === true) continue;
               if (e.tool_use_result?.code === 200) yield { link };
-              const to = webLink(/^Redirect URL:\s*(\S+)/m.exec(String(e.tool_use_result?.result ?? ""))?.[1]);
+              const to = webLink(/^\s*Redirect URL[^\n]*?:\s*(https?:\/\/\S+)/m.exec(String(e.tool_use_result?.result ?? ""))?.[1]);
               if (to && leadsAway(link.url, to.url)) yield { moved: link.url };
             }
           } else if (e.type === "result") {

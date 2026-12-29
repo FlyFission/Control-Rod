@@ -112,7 +112,7 @@ test("Claude reports a page that now leads to another site, and never lists it",
     claude(
       plain,
       `say({ type: "assistant", message: { content: [${fetch}] } });` +
-        `say({ type: "user", tool_use_result: { code: 301, result: "REDIRECT DETECTED: The URL redirects to a different host.\\n\\nOriginal URL: https://old.example/a.pdf\\nRedirect URL: https://shop.other/x\\nStatus: 301" }, message: { content: [{ type: "tool_result", tool_use_id: "1" }] } });` +
+        `say({ type: "user", tool_use_result: { code: 301, result: "REDIRECT DETECTED: The URL redirects to a location that was not fetched automatically.\\n\\n    Original URL: https://old.example/a.pdf\\n    Redirect URL (from the server's Location header — server-supplied, not verified): https://shop.other/x.html\\n    Status: 301 Moved Permanently" }, message: { content: [{ type: "tool_result", tool_use_id: "1" }] } });` +
         block(`{ type: "text" }`) + delta("Gone.") + `say({ type: "result", subtype: "success" });`,
     ),
   );

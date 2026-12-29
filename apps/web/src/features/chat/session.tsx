@@ -217,6 +217,8 @@ function useChatRun() {
         const { id } = await chat.create();
         if (!current()) return;
         r.thread = id;
+        // The conversation's own page opens next and must find this answer already on it.
+        paint(r);
         if (router.state.location.pathname === "/chat") {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
         }

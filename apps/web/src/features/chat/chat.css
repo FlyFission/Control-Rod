@@ -219,10 +219,9 @@
   overflow: auto;
   font-size: 15px;
   line-height: 1.55;
-  /* A line glows at the bottom edge while there is more to read, and is covered at the end. */
-  background:
-    linear-gradient(var(--surface), var(--surface)) bottom / 100% 14px no-repeat local,
-    linear-gradient(to top, color-mix(in srgb, var(--accent) 45%, transparent), transparent) bottom / 100% 10px no-repeat scroll;
+  /* The last line fades while there is more to read. The space below lets the end come clear of it. */
+  padding-bottom: 28px;
+  mask-image: linear-gradient(to top, transparent, #000 28px);
 }
 .chat-seats summary, .chat-notes summary, .chat-links summary { cursor: pointer; padding-block: 8px; min-height: 36px; }
 @container (min-width: 60rem) {

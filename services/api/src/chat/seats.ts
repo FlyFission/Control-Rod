@@ -42,7 +42,8 @@ export function localSeat(id: string, model: () => Promise<string>, provider: Pr
 
 /** Only web pages count as sources. Anything else a program reports is dropped. */
 export function webLink(url: unknown, title?: unknown): Link | undefined {
-  if (typeof url !== "string" || url.length > 2048) return undefined;
+  // An address shortened with dots leads nowhere.
+  if (typeof url !== "string" || url.length > 2048 || /\.\.\.|…/.test(url)) return undefined;
   try {
     const at = new URL(url);
     if (at.protocol !== "https:" && at.protocol !== "http:") return undefined;

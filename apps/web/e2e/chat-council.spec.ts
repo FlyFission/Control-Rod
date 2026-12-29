@@ -121,3 +121,25 @@ test("a running council says what each one does, and leaves room to ask somethin
   await page.getByRole("textbox", { name: "Message" }).fill("Something small");
   await expect(page.getByRole("button", { name: "Send ↑" })).toBeEnabled();
 });
+
+test("the first council in a new chat stays on its question while the answers arrive", async ({ page }) => {
+  const long = Array.from({ length: 60 }, (_, i) => "Point " + (i + 1) + " of the combined answer.").join("\n\n");
+  const events = [
+    { kind: "reply", seat: "chatgpt", text: "ChatGPT", state: "running" }, { kind: "delta", seat: "chatgpt", text: words },
+    { kind: "reply", seat: "claude", text: "Claude", state: "running" }, { kind: "delta", seat: "claude", text: words },
+    { kind: "delta", text: long }, { kind: "finished", text: "Done", state: "completed" },
+  ].map((e, i) => "data: " + JSON.stringify({ ...e, turnId: "c", seq: i + 1 }) + "\n\n").join("");
+  const turns: unknown[] = [];
+  await open(page, turns, "/chat", events);
+  await page.route("**/chat/threads", route => route.request().method() === "POST" ? route.fulfill(json({ id: "t" })) : route.fallback());
+  await page.route("**/chat/threads/t/turns", route => {
+    turns.push({ ...council, seq: 6, answer: long });
+    return route.fulfill({ ...json({ turnId: "c" }), status: 202 });
+  });
+  await page.getByRole("button", { name: "Council", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message" }).fill(council.question);
+  await page.getByRole("button", { name: "Send ↑" }).click();
+  await expect(page.getByText("Point 60 of")).toBeAttached();
+  await expect(page.getByRole("button", { name: "Write a brief" })).toBeAttached();
+  await expect(page.getByText("Point 1 of")).toBeInViewport();
+});

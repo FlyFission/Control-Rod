@@ -23,7 +23,7 @@ type ChatBinding struct {
 }
 
 func (b ChatBinding) paired() bool {
-	return b.Enabled && b.Actor != "" && b.Org != "" && b.Cost == "local"
+	return b.Enabled && b.Actor != "" && b.Org != "" && (b.Cost == "local" || b.Cost == "subscription")
 }
 func (b ChatBinding) ready() bool {
 	return b.paired() && strings.TrimSpace(b.Model) != ""
@@ -42,6 +42,7 @@ type ChatTurn struct {
 	opinionThread                      string
 	original                           *ChatTurn
 	Seats                              []string
+	Replies                            []ChatReply
 	Lookup                             bool
 	useChallenger                      bool
 	ChallengeOf                        string
@@ -50,6 +51,43 @@ type ChatTurn struct {
 	Seq                                int
 	Citations                          []ChatCitation
 }
+
+// ChatReply is one assistant's own answer in a council, or one track's notes in a report.
+type ChatReply struct{ Seat, Name, State, Text, Challenge, Reason string }
+
+func (t *ChatTurn) reply(seat string) *ChatReply {
+	for i := range t.Replies {
+		if t.Replies[i].Seat == seat {
+			return &t.Replies[i]
+		}
+	}
+	return nil
+}
+
+// full is the turn's answer followed by what each assistant said for itself.
+func (t ChatTurn) full() string {
+	var b strings.Builder
+	b.WriteString(t.Answer)
+	for _, r := range t.Replies {
+		fmt.Fprintf(&b, "\n\n%s\n", r.Name)
+		switch {
+		case r.Text != "":
+			b.WriteString(r.Text)
+			if r.State == "failed" {
+				b.WriteString("\n[" + r.Reason + "]")
+			}
+		case r.State == "failed":
+			b.WriteString(r.Reason)
+		default:
+			b.WriteString("Working")
+		}
+		if r.Challenge != "" {
+			b.WriteString("\nAfter reading the others: " + r.Challenge)
+		}
+	}
+	return strings.TrimLeft(b.String(), "\n")
+}
+
 type ChatThread struct{ ID, Title string }
 
 // Keep the submitted scope only until acknowledgement. The user may already
@@ -90,7 +128,21 @@ type ChatState struct {
 	ChallengeOf                                     string
 }
 
+func (b ChatBinding) local() bool { return b.Cost != "subscription" }
+
+// place says where a question goes.
+func (b ChatBinding) place() string {
+	if b.local() {
+		return "Local"
+	}
+	return "On your plans"
+}
+
 func (c ChatState) councilRoute() string {
+	b := c.Binding
+	if !b.local() {
+		return "Every assistant that is ready answers on its own, then one sets out where they agree and differ. " + b.place() + "."
+	}
 	return "Two local answers · " + c.Binding.Model + " and " + c.Binding.Challenger + ". No history or synthesis."
 }
 
@@ -248,7 +300,7 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 				why = last.Depth + " · " + last.Reason + " · " + last.Model
 			}
 		}
-		c.dialog("Route", chatRoute(*c)+"\nPrivate thread · local only · no web or tools.\n"+why)
+		c.dialog("Route", chatRoute(*c)+"\nPrivate thread · "+strings.ToLower(c.Binding.place()[:1])+c.Binding.place()[1:]+" only · no web or tools.\n"+why)
 	case "/sources":
 		var lines []string
 		if n := len(c.Turns); n > 0 {
@@ -283,7 +335,7 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 		} else {
 			last := c.Turns[len(c.Turns)-1]
 			var preview strings.Builder
-			fmt.Fprintf(&preview, "Local · %s\n", c.alternateModel())
+			fmt.Fprintf(&preview, "%s · %s\n", c.Binding.place(), c.alternateModel())
 			if len(last.Citations) == 0 {
 				preview.WriteString("No sources. ")
 			}

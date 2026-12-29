@@ -71,7 +71,7 @@ test("one question goes to the chosen seat only, and the next one carries the co
     yield { text: `${says(a.id)} says yes, see [B](https://example.org/b).` };
   };
   const first = await ask({ seats: ["beta"], web: true });
-  expect(first.turn).toMatchObject({ state: "completed", model: "Beta", seats: ["beta"], web: true });
+  expect(first.turn).toMatchObject({ state: "completed", model: "Beta", web: true });
   expect(asked.map((a) => [a.id, a.web])).toEqual([["beta", true]]);
   expect(first.turn.links.map((l: any) => l.url)).toEqual(["https://example.org/a", "https://example.org/b"]);
   expect(first.events).toContain("Reading a page");
@@ -113,6 +113,18 @@ test("council answers are blind, a failed seat is shown, and the second round hi
   expect(secondRound.map(user).join()).not.toMatch(/Alpha|Beta/);
   expect(turn.answer).toContain("The council agrees.");
   expect(turn.answer).toContain("Combined by Alpha. Gamma did not finish.");
+});
+
+test("the terminal's second opinion goes to the other assistant without the first answer", async () => {
+  script = async function* (a) {
+    yield { text: a.id + " says" };
+  };
+  const first = await ask({ seat: "challenger" });
+  expect(first.turn.model).toBe("Beta");
+  const second = await ask({ challengeOf: first.turn.turnId }, first.thread);
+  expect(second.turn).toMatchObject({ model: "Alpha", challengeOf: first.turn.turnId, answer: "alpha says" });
+  expect(asked[0]!.messages).toHaveLength(2);
+  expect((await ask({ challengeOf: second.turn.turnId }, first.thread)).status).toBe(409);
 });
 
 test("a council of one says so instead of claiming agreement", async () => {

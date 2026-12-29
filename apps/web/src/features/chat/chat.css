@@ -148,7 +148,6 @@
   .chat-controls { gap: 5px; }
   .chat-menu summary, .chat-attach { gap: 3px; padding-inline: 6px; }
   .chat-controls > .btn { padding-inline: 9px; }
-  .chat-hint span:last-child { display: none; }
   .chat-hint { justify-content: center; }
 }
 @container (max-width: 390px) {
@@ -198,7 +197,7 @@
 .chat-menu { max-width: 16rem; }
 .chat-menu .chat-popup { width: min(100%, 370px); }
 .chat-pick { display: flex; gap: 10px; align-items: flex-start; }
-.chat-pick input { margin-top: 3px; accent-color: var(--accent); }
+.chat-popup .chat-pick input { flex: none; width: auto; margin-top: 3px; accent-color: var(--accent); }
 .chat-popup > .link { margin: 10px 6px 2px; }
 
 .chat-starters { display: grid; gap: 8px; margin-top: 18px; }
@@ -212,8 +211,8 @@
 .chat-feed { container-type: inline-size; }
 .chat-seats { display: grid; gap: 14px; margin-top: 20px; }
 .chat-seats article { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--surface); }
-.chat-seats article > header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
-.chat-seats h3 { font-size: var(--fs-ui); margin: 0; }
+.chat-seats article > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
+.chat-seats h3 { font-size: var(--fs-ui); margin: 0; white-space: nowrap; }
 .chat-seats header span, .chat-notes summary span { color: var(--text-2); font-size: var(--fs-small); }
 .chat-seat-text { max-height: 26rem; overflow: auto; font-size: 15px; line-height: 1.55; }
 .chat-seats summary, .chat-notes summary, .chat-links summary { cursor: pointer; padding-block: 8px; min-height: 36px; }
@@ -241,7 +240,9 @@
 .chat-rail .link { background: none; border: 0; font: inherit; font-size: var(--fs-small); color: var(--text-2); cursor: pointer; }
 .chat-rail .chat-saved > .link { opacity: 0; }
 .chat-rail .chat-saved:is(:hover, :focus-within) > .link { opacity: 1; }
-.shell:not([data-phone]) .chat-toolbar .btn { display: none; }
+/* The list beside the chat already names the conversation. */
+.shell:not([data-phone]) .chat-toolbar { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; }
+.shell:not([data-phone]) .chat-page { grid-template-rows: minmax(0, 1fr) auto; }
 .shell[data-phone] .chat-toolbar h1 { font-size: var(--fs-small); }
 @container (max-width: 530px) {
   .chat-modes { order: -1; width: 100%; }

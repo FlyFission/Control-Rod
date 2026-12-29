@@ -131,10 +131,20 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
   }
   /** Exactly the seats that were asked for, in order. A seat that is missing or signed out is never swapped. */
   async function chooseSeats(a: Actor, body: Body, depth: string): Promise<Seat[]> {
-    if (body.challengeOf !== undefined || body.seat !== undefined)
-      conflict("Choose Council to compare answers.");
     const allowed = await seatsFor(a);
     const ready = await readySeats(a);
+    // The terminal knows the first two that are ready as its own model and the other one.
+    const pair = ready.slice(0, 2);
+    if (body.challengeOf !== undefined) {
+      if (body.seats || body.web || body.challenge) conflict("A second opinion takes no other choices.");
+      const basis = await turn(a, checked(body.challengeOf, 128));
+      const other = pair.some((s) => s.name === basis.model) ? pair.find((s) => s.name !== basis.model) : undefined;
+      return [other ?? conflict("A second opinion needs another assistant that is ready.")];
+    }
+    if (body.seat !== undefined) {
+      if (body.seats) conflict("Choose assistants one way.");
+      return [pair[body.seat === "challenger" ? 1 : 0] ?? conflict("That assistant is not ready.")];
+    }
     const wanted = body.seats as string[] | undefined;
     let seats: Seat[];
     if (wanted) {
@@ -648,8 +658,17 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         events: [],
       };
       const history: Message[] = [];
-      if (seats) {
-        t.seats = seats.map((s) => s.id);
+      if (seats && body.challengeOf !== undefined) {
+        const basis = past.find((p) => p.turnId === body.challengeOf);
+        if (!basis || basis.lookup || basis.seats || basis.challengeOf || basis.state !== "completed" || basis.question !== question)
+          conflict("A second opinion needs a finished answer to the same question.");
+        t.challengeOf = basis.turnId;
+        t.citations = basis.citations;
+        t.depth = basis.depth;
+        t.reason = "Second opinion, without the first answer";
+      } else if (seats) {
+        // One assistant is named by the model field. More than one is a panel.
+        if (depth === "council" || depth === "deep") t.seats = seats.map((s) => s.id);
         const web = depth === "deep" || (body.web === true && seats.some((s) => s.web));
         if (web) t.web = true;
         if (depth === "council" || depth === "deep") t.replies = [];

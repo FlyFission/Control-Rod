@@ -93,7 +93,7 @@ func (c *ChatState) openDepthPicker() {
 		"Quick     Conversation without attached text",
 		"Grounded  Answer from selected text with citations",
 		"Research  Examine selected passages only, no web search",
-		"Council   Two independent local answers, no synthesis",
+		"Council   Several assistants answer, side by side",
 	}
 	if c.Source == "" {
 		entries[2] = "Grounded  Add text in Sources before sending"

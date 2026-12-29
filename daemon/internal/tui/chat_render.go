@@ -27,7 +27,7 @@ func chatRoute(c ChatState) string {
 		return "TSV only · " + c.Binding.Actor + " / " + c.Binding.Org + " · no connected model"
 	}
 	b := c.Binding
-	return c.nextModel() + " · Local · " + b.Actor + " / " + b.Org + " · private"
+	return c.nextModel() + " · " + b.place() + " · " + b.Actor + " / " + b.Org + " · private"
 }
 func chatStage(c ChatState) string {
 	if c.Stopping {
@@ -61,8 +61,8 @@ func chatWindow(s AppState, tail bool) []string {
 		rest := rows
 		rows = nil
 		rows = append(rows, chatLines("You  › "+t.Question, chatWidth(s))...)
-		if t.Answer != "" {
-			rows = append(rows, chatLines(t.Answer, chatWidth(s))...)
+		if text := t.full(); text != "" {
+			rows = append(rows, chatLines(text, chatWidth(s))...)
 		}
 		if t.State != "completed" {
 			rows = append(rows, chatText("["+t.State+" · incomplete]"))
@@ -133,7 +133,7 @@ const chatHelp = `Chat commands
 /challenge         Preview a second opinion.
 /compare           Inspect the latest second opinion in this branch.
 /fork · /refresh   Branch or reload a saved thread.
-/council · /research   Two local models or selected text.
+/council · /research   Several answers, or selected text.
 /stop · Ctrl+C     Request cancellation.
 /scram · F2        Open SCRAM confirmation.
 /quit              Review active work before quitting.
@@ -278,15 +278,20 @@ func (a *chatReader) announce(s AppState) string {
 		if !c.Busy {
 			status += " " + t.State
 		}
-		end := len(t.Answer)
+		// A council's answers grow side by side, so a reader hears them once they are complete.
+		text := t.Answer
+		if !c.Busy {
+			text = t.full()
+		}
+		end := len(text)
 		if c.Busy {
-			end = strings.LastIndex(t.Answer, "\n\n") + 2
+			end = strings.LastIndex(text, "\n\n") + 2
 			if end == 1 {
 				end = 0
 			}
 		}
 		if end > a.offset {
-			b.WriteString(strings.Join(chatLines(t.Answer[a.offset:end], chatWidth(s)), "\n") + "\n")
+			b.WriteString(strings.Join(chatLines(text[a.offset:end], chatWidth(s)), "\n") + "\n")
 			a.offset = end
 		}
 	} else {

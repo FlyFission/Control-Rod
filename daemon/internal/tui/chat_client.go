@@ -617,7 +617,10 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		last.Seq = e.Seq
 		switch e.Kind {
 		case "stage":
-			s.Stage = e.Text
+			// One assistant's own step leaves the overall line alone.
+			if e.Seat == "" {
+				s.Stage = e.Text
+			}
 		case "delta":
 			// An assistant's own words belong to its own answer, not the combined one.
 			if e.Seat == "" {

@@ -19,6 +19,8 @@ interface Run {
   stopping: boolean;
   error?: string;
   disconnected?: boolean;
+  /** What each assistant is doing right now. */
+  steps?: Record<string, string>;
   retryDraft?: Draft;
 }
 
@@ -124,7 +126,8 @@ function useChatRun() {
             else frame ??= requestAnimationFrame(flush);
             return;
           }
-          if (event.kind === "stage") r.status = event.text;
+          if (event.kind === "stage" && event.seat === undefined) r.status = event.text;
+          if (event.kind === "stage" && event.seat !== undefined) r.steps = { ...r.steps, [event.seat]: event.text };
           if (event.kind === "source" && !t.citations.some(c => c.id === event.citation.id)) t.citations = [...t.citations, event.citation];
           if (event.kind === "finished") {
             t.state = event.state ?? "failed";
@@ -183,15 +186,20 @@ function useChatRun() {
     };
   }, []);
 
+  // The server keeps every answer going. This screen follows the one being looked at, and only a
+  // question still on its way to the server holds it in place.
+  const sending = () => !!active.current && running(active.current.turn) && !active.current.turn.turnId;
+
   function resume(thread: string, turn: Turn) {
-    if (active.current && running(active.current.turn)) return;
+    if (sending() || active.current?.turn.turnId === turn.turnId) return;
     const r = { thread, turn: { ...turn }, status: "Reconnecting", stopping: false };
     active.current = r;
     void observe(r);
   }
 
   async function submit(thread: string, question: Question, model: string) {
-    if (active.current && running(active.current.turn)) return;
+    if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
+    reader.current?.abort();
     const generation = sessionGeneration();
     const r: Run = {
       thread, stopping: false, status: "Sending",
@@ -227,6 +235,7 @@ function useChatRun() {
       if (!current()) return;
       r.turn.turnId = turnId;
       if (r.stopping) void cancel(r);
+      void qc.invalidateQueries({ queryKey: ["chat", "history"] });
       void observe(r);
     } catch (error) {
       if (!current()) return;
@@ -235,7 +244,9 @@ function useChatRun() {
       if (!question.challengeOf) {
         r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [] };
       }
-      r.error = explain(error, "Send was not confirmed. Check history before trying again.");
+      const refused = error instanceof ApiError && error.status === 409;
+      r.status = refused ? "Not sent" : "Send not confirmed";
+      r.error = refused ? error.message : explain(error, "Send was not confirmed. Check history before trying again.");
       paint(r);
     }
   }

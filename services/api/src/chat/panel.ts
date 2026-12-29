@@ -4,7 +4,7 @@ import { firstObject, linksIn, type Link, type Part, type Seat } from "./seats.j
 
 /** One line in a turn's record. Text with a seat belongs to that seat's own answer. */
 export type Step =
-  | { kind: "stage"; text: string }
+  | { kind: "stage"; text: string; seat?: string }
   | { kind: "delta"; text: string; seat?: string }
   | { kind: "reply"; seat: string; text: string; state: "running" | "answered" | "failed" }
   | { kind: "challenge"; seat: string; text: string }
@@ -104,8 +104,16 @@ async function reply(table: Table, seat: Seat, id: string, name: string, message
   const entry: Reply = { seat: id, name, state: "running", text: "" };
   table.replies.push(entry);
   await table.emit({ kind: "reply", seat: id, text: name, state: "running" });
+  let doing = "";
   try {
     const answer = await listen(seat, messages, web, table.signal, {
+      stage: async (text) => {
+        // The answer already carries the name, so "Claude is reading a page" becomes "Reading a page".
+        const step = text.replace(`${seat.name} is `, "").replace(/^./, (c) => c.toUpperCase());
+        if (step === doing) return;
+        doing = step;
+        await table.emit({ kind: "stage", seat: id, text: step });
+      },
       text: (text) => table.emit({ kind: "delta", seat: id, text }),
       link: (link) => table.emit({ kind: "link", text: link.title, link }),
     });
@@ -138,12 +146,12 @@ export async function council(
   seats: Seat[],
   ask: { question: string; messages: Message[]; citations: Citation[]; web: boolean; challenge: boolean },
 ) {
-  await table.emit({ kind: "stage", text: "Each seat is answering on its own" });
+  await table.emit({ kind: "stage", text: "Each assistant is answering on its own" });
   await Promise.all(seats.map((seat) => reply(table, seat, seat.id, seat.name, ask.messages, ask.web)));
   const answered = seats.filter((s) => table.replies.find((r) => r.seat === s.id)?.state === "answered");
   const text = (s: Seat) => table.replies.find((r) => r.seat === s.id)!.text;
   const missing = table.replies.filter((r) => r.state === "failed").map((r) => r.name);
-  if (!answered.length) throw new ChatFailure(table.replies.map((r) => r.reason).find(Boolean) ?? "No seat answered. Try again.");
+  if (!answered.length) throw new ChatFailure(table.replies.map((r) => r.reason).find(Boolean) ?? "No assistant answered. Try again.");
   if (answered.length === 1) {
     await table.emit({
       kind: "delta",
@@ -152,7 +160,7 @@ export async function council(
     return;
   }
   if (ask.challenge) {
-    await table.emit({ kind: "stage", text: "Each seat is testing the other answers" });
+    await table.emit({ kind: "stage", text: "Each assistant is testing the other answers" });
     await Promise.all(
       answered.map(async (seat) => {
         const others = answered.filter((s) => s !== seat);
@@ -269,7 +277,7 @@ export async function research(
   const lead = team[0]!;
   // Seats that open pages come first. One that only searches adds reach, and its findings are marked.
   const readers = team.filter((s) => s.web).sort((a, b) => Number(!!a.searchOnly) - Number(!!b.searchOnly));
-  if (!readers.length) throw new ChatFailure("Deep research needs a seat that can search the web.");
+  if (!readers.length) throw new ChatFailure("Deep research needs an assistant that can search the web.");
   const link = (l: Link) => table.emit({ kind: "link", text: l.title, link: l });
   const context =
     `Question:\n${ask.question}` +

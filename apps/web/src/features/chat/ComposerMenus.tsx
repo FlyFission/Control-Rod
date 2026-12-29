@@ -1,7 +1,7 @@
 import { useRef, type ReactNode, type RefObject } from "react";
 import { usePopover } from "../../lib/popover.js";
 import type { Draft } from "./session.js";
-import { chosen, MODES, names, type Choice, type Mode, type Seat } from "./seats.js";
+import { chosen, modelName, MODES, names, type Choice, type Mode, type Seat } from "./seats.js";
 
 type Popup = RefObject<HTMLDetailsElement | null>;
 function Menu({ trigger, name, label, children }: { trigger: Popup; name: string; label: string; children: ReactNode }) {
@@ -25,7 +25,7 @@ function Menu({ trigger, name, label, children }: { trigger: Popup; name: string
   </details>;
 }
 
-const place = (s: Seat) => s.place === "local" ? s.model ?? "Private, on this computer" : s.by + (s.model ? " · " + s.model : "");
+const place = (s: Seat) => s.place === "local" ? s.model ?? "Private, on this computer" : s.by + (s.model ? " · " + modelName(s.model) : "");
 
 export function ComposerMenus({ draft, update, focus, attach, setup, seats, choice, choose, table }: {
   draft: Draft;

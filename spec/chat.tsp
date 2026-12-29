@@ -331,6 +331,9 @@ namespace Chat {
     stage: {
       ...ChatEventBase,
       kind: "stage",
+
+      /** Present when one assistant's own step changed, while the others work on. */
+      seat?: string,
     },
     delta: {
       ...ChatEventBase,

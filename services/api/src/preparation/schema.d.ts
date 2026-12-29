@@ -2813,6 +2813,8 @@ export interface components {
             text: string;
             /** @enum {string} */
             kind: "stage";
+            /** @description Present when one assistant's own step changed, while the others work on. */
+            seat?: string;
         } | {
             turnId: string;
             /** Format: int32 */

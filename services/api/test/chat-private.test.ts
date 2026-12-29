@@ -198,10 +198,10 @@ test("startup retains a partial answer, invalidates grants and never repeats wor
   }
 });
 
-test("one actor cannot overrun the two-turn limit under concurrent submissions", async () => {
-  const urls = (await Promise.all([open(), open(), open()])).map((id) => "threads/" + id + "/turns");
+test("one actor cannot overrun the three-turn limit under concurrent submissions", async () => {
+  const urls = (await Promise.all([open(), open(), open(), open()])).map((id) => "threads/" + id + "/turns");
   const attempts = await Promise.all(urls.map((url) => post(url, { question: "cancel", requestKey: "contend" })));
-  expect(attempts.map((r) => r.statusCode).sort()).toEqual([202, 202, 409]);
+  expect(attempts.map((r) => r.statusCode).sort()).toEqual([202, 202, 202, 409]);
   await Promise.all(
     attempts.filter((r) => r.statusCode === 202).map((r) => post("turns/" + r.json().turnId + "/cancel")),
   );

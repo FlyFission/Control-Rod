@@ -195,3 +195,41 @@ test("plans and links are read from untidy text", () => {
   const form = "https://a.example/QA-(NQA-1-2022)-rev-8.pdf";
   for (const text of [`[T](${form}).`, `[T](<${form}>)`, `see ${form}.`]) expect(linksIn(text).map((l) => l.url)).toEqual([form]);
 });
+
+test("each council answer carries its own step, and an unused conversation is not listed", async () => {
+  script = async function* (a) {
+    yield { stage: `${says(a.id)} is reading a page` };
+    yield { stage: `${says(a.id)} is reading a page` };
+    yield { text: "Yes." };
+  };
+  const r = await ask({ seats: ["alpha", "beta"], depth: "council" });
+  const steps = [...r.events.matchAll(/^data: (.*)$/gm)].map((m) => JSON.parse(m[1]!)).filter((e) => e.kind === "stage" && e.seat);
+  expect(steps.map((e) => [e.seat, e.text]).sort()).toEqual([
+    ["alpha", "Reading a page"],
+    ["beta", "Reading a page"],
+  ]);
+  const empty = (await post("threads")).json().id;
+  const listed = (await read("threads")).json().threads.map((t: any) => t.id);
+  expect(listed).toContain(r.thread);
+  expect(listed).not.toContain(empty);
+});
+
+test("three answers may run at once, and a fourth is told what to do", async () => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  script = async function* () {
+    await held;
+    yield { text: "Done." };
+  };
+  const start = async () => {
+    const id = (await post("threads")).json().id as string;
+    return post(`threads/${id}/turns`, { requestKey: "k" + n++, question: "Wait?", seats: ["alpha"] });
+  };
+  const going = [await start(), await start(), await start()];
+  expect(going.map((r) => r.statusCode)).toEqual([202, 202, 202]);
+  const fourth = await start();
+  expect(fourth.statusCode).toBe(409);
+  expect(fourth.json().message).toBe("Three answers are already running. Wait for one or stop it.");
+  release();
+  await Promise.all(going.map((r) => read(`turns/${r.json().turnId}/events?after=0`)));
+});

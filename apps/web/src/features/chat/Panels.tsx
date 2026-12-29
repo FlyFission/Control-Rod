@@ -6,7 +6,7 @@ import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
-import type { Seat } from "./seats.js";
+import { modelName, type Seat } from "./seats.js";
 import { threadKey, useChat } from "./session.js";
 
 export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -194,7 +194,7 @@ export function Assistants({ seats, check, checking }: { seats: Seat[]; check: (
     <p>Chat uses the assistants you are already signed in to on the Control Rod computer, on your own plans.</p>
     {seats.map(s => <div className="chat-assistant" key={s.id} data-ready={s.ready}>
       <strong>{s.name}</strong><span>{s.ready ? "Ready" : "Not ready"}</span>
-      <p>{s.ready ? [s.by, s.model].filter(Boolean).join(" · ") : s.note}</p>
+      <p>{s.ready ? [s.by, s.place === "cloud" && s.model ? modelName(s.model) : s.model].filter(Boolean).join(" · ") : s.note}</p>
     </div>)}
     <button className="btn" disabled={checking} onClick={check}>{checking ? "Checking…" : "Check again"}</button>
     <details><summary>Choose models</summary>

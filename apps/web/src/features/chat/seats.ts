@@ -50,6 +50,11 @@ export function chosen(mode: Mode, choice: Choice, seats: Seat[]): Seat[] {
   return (mode === "deep" ? picked.filter(s => s.web) : picked).slice(0, 4);
 }
 
+/** A maker's model ID in readable words: gemini-4-neon-medium is Gemini 4 Neon Medium. */
+export function modelName(id: string) {
+  return id.replace(/-\d{8}$/, "").replace(/(\d)-(?=\d)/g, "$1.").replace(/-/g, " ").replace(/(^| )[a-z]/g, c => c.toUpperCase());
+}
+
 export function names(seats: Seat[], key: "name" | "by" = "name") {
   return new Intl.ListFormat("en-US", { type: "conjunction" }).format([...new Set(seats.map(s => s[key]))]);
 }

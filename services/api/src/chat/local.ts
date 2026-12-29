@@ -151,7 +151,7 @@ export function seatPrompt(question: string, citations: Citation[], history: Mes
         `Today is ${new Date().toLocaleDateString("en-US", { dateStyle: "full" })}. ` +
         "You are answering in a private chat. Answer directly in Markdown, at the length the question calls for. " +
         (mode.web
-          ? "You can search the web. Search when the answer may have changed or needs a source, open the pages you rely on, and link each on the exact claim it supports, in Markdown. "
+          ? "You can search the web. Settled knowledge, such as textbook explanations, writing help and reasoning, needs no search: answer it at once. Search when the answer depends on current or disputed facts, on a specific document, or when a source is asked for. Then open the pages you rely on and link each on the exact claim it supports, in Markdown. "
           : "You have no web access and no tools for this question. If the answer may have changed recently, say so and give what you know. ") +
         "Never claim to have done something you did not do. Do not invent engineering values: give a value only with its source. " +
         (citations.length

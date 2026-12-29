@@ -214,11 +214,21 @@
 .chat-seats article > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
 .chat-seats h3 { font-size: var(--fs-ui); margin: 0; white-space: nowrap; }
 .chat-seats header span, .chat-notes summary span { color: var(--text-2); font-size: var(--fs-small); }
-.chat-seat-text { max-height: 26rem; overflow: auto; font-size: 15px; line-height: 1.55; }
+.chat-seat-text {
+  max-height: 26rem;
+  overflow: auto;
+  font-size: 15px;
+  line-height: 1.55;
+  /* A line glows at the bottom edge while there is more to read, and is covered at the end. */
+  background:
+    linear-gradient(var(--surface), var(--surface)) bottom / 100% 14px no-repeat local,
+    linear-gradient(to top, color-mix(in srgb, var(--accent) 45%, transparent), transparent) bottom / 100% 10px no-repeat scroll;
+}
 .chat-seats summary, .chat-notes summary, .chat-links summary { cursor: pointer; padding-block: 8px; min-height: 36px; }
 @container (min-width: 60rem) {
   .chat-turn:has(.chat-seats) { max-width: 74rem; }
-  .chat-turn:has(.chat-seats) > :not(.chat-seats) { max-width: var(--read-width); }
+  /* The words keep the same column as every other answer. Only the row of cards goes wide. */
+  .chat-turn:has(.chat-seats) > :not(.chat-seats) { width: 100%; max-width: var(--read-width); margin-inline: auto; }
   .chat-seats { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
 }
 .chat-notes { margin-top: 18px; border-top: 1px solid var(--line); }

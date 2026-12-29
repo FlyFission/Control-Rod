@@ -31,7 +31,7 @@ const deep = {
   ],
 };
 
-async function open(page: Page, turns: unknown[], path = "/chat/t") {
+async function open(page: Page, turns: unknown[], path = "/chat/t", events = "") {
   await mockApi(page);
   await page.route("**/*", async route => {
     if (route.request().resourceType() !== "document") return route.fallback();
@@ -45,6 +45,7 @@ async function open(page: Page, turns: unknown[], path = "/chat/t") {
     if (at === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "ChatGPT", challenge: true, cost: "subscription", seats }));
     if (at === "/chat/threads") return route.fulfill(json({ threads: [{ id: "t", title: council.question }, { id: "u", title: "Explain a pinch point" }] }));
     if (at === "/chat/threads/t") return route.fulfill(json({ id: "t", turns, proposals: [] }));
+    if (at === "/chat/turns/c/events") return route.fulfill({ contentType: "text/event-stream", body: events });
     throw new Error("Unexpected Chat request " + at);
   });
   await page.goto(path);
@@ -80,6 +81,10 @@ test("council answers stand side by side, and stack on a phone", async ({ page }
   await shot(page, "council");
   await clean(page);
   expect((await one.boundingBox())!.y).toBe((await two.boundingBox())!.y);
+  // It opens on the question and the combined answer, in the same column as the message box.
+  await expect(page.getByText("All three say no.")).toBeInViewport();
+  const words = (await page.getByText("All three say no.").boundingBox())!.x;
+  expect(Math.abs(words - (await page.locator(".chat-compose").boundingBox())!.x)).toBeLessThan(4);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(async () => (await two.boundingBox())!.y > (await one.boundingBox())!.y).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -97,4 +102,22 @@ test("a research report opens with the answer, with its notes and pages folded b
   await expect(page.getByRole("link", { name: "Mail guide" })).toBeVisible();
   await shot(page, "deep");
   await clean(page);
+});
+
+test("a running council says what each one does, and leaves room to ask something else", async ({ page }) => {
+  const live = { ...council, state: "running", answer: "", links: [], seq: 1, replies: [
+    { seat: "chatgpt", name: "ChatGPT", state: "running", text: "" },
+    { seat: "claude", name: "Claude", state: "running", text: "" }] };
+  await open(page, [live], "/chat/t", [
+    { kind: "stage", text: "Each assistant is answering on its own" },
+    { kind: "stage", seat: "claude", text: "Reading a page" },
+  ].map((e, i) => "data: " + JSON.stringify({ ...e, turnId: "c", seq: i + 2 }) + "\n\n").join(""));
+  await expect(page.getByRole("article", { name: "Claude" }).getByRole("status")).toHaveText("Reading a page");
+  await expect(page.getByRole("article", { name: "ChatGPT" }).getByRole("status")).toHaveText("Thinking");
+  await expect(page.getByText(/^Goes to/)).toHaveCount(0);
+  await page.getByRole("button", { name: "+ New chat" }).first().click();
+  await expect(page.getByText("Another chat is still being answered")).toBeVisible();
+  await expect(page.getByText(/^Goes to OpenAI/)).toBeVisible();
+  await page.getByRole("textbox", { name: "Message" }).fill("Something small");
+  await expect(page.getByRole("button", { name: "Send ↑" })).toBeEnabled();
 });

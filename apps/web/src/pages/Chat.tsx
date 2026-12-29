@@ -43,7 +43,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const touch = useMedia("(pointer: coarse)");
   const [choice, setChoice] = useState(loadChoice);
   const choose = (next: typeof choice) => { saveChoice(next); setChoice(next); setNotice(""); };
-  // After sending, the question stays at the top and the answer is read from its start.
+  // A new answer, a council or a report is read from its start. A saved chat opens where it ended.
   const follow = useRef<"end" | "question">("end");
   const feed = useRef<HTMLDivElement>(null);
   const [panel, show] = useState<View | null>(null);
@@ -59,7 +59,9 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     staleTime: 0, refetchOnWindowFocus: true,
   });
   const active = run.view && run.view.thread === thread ? run.view : undefined;
-  const busy = !!run.view && running(run.view.turn);
+  // Another conversation may still be answering. That holds nothing up here, except while its question is being sent.
+  const elsewhere = run.view && !active && running(run.view.turn) ? run.view : undefined;
+  const busy = active ? running(active.turn) : !!elsewhere && !elsewhere.turn.turnId;
   // A failed refresh keeps the saved conversation on screen, unless access to it was refused.
   const lost = snapshot.isError && (!snapshot.data ||
     snapshot.error instanceof ApiError && [401, 403, 404].includes(snapshot.error.status));
@@ -106,7 +108,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
 
   useEffect(() => {
     if (persisted && active && running(active.turn)) run.reconcile(thread, persisted);
-    else if (!busy && !active && last && running(last)) run.resume(thread, last);
+    else if (!busy && !active && last?.turnId && running(last)) run.resume(thread, last);
   }, [active, busy, last, persisted, run, thread]);
   // On acceptance follow the new sibling. An unsaved rejection stays on the old version.
   useEffect(() => {
@@ -119,6 +121,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     const el = feed.current;
     if (!restored.current) {
       restored.current = true;
+      if (active || head?.depth === "council" || head?.depth === "deep") follow.current = "question";
       if (savedScroll !== undefined) {
         el.scrollTop = savedScroll;
         setJump(el.scrollHeight - el.clientHeight - el.scrollTop > 64);
@@ -284,7 +287,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             {t.state === "failed" && !live?.error && !t.lookup && <button className="link" onClick={() => show("Assistants")}>Check assistants</button>}
             {live?.disconnected && <button className="btn" onClick={run.reconnect}>Reconnect</button>}
             <References citations={t.citations} open={c => { setCitation(c); show("Source passage"); }} />
-            {council ? <SeatAnswers turn={t} /> : <ResearchNotes turn={t} />}
+            {council ? <SeatAnswers turn={t} steps={live?.steps} /> : <ResearchNotes turn={t} steps={live?.steps} />}
             <Links links={t.links} />
             {!running(t) && <footer className="chat-actions">
               {t.answer && <CopyAnswer text={t.answer} />}
@@ -304,7 +307,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       {edit && <p>New version · {draft.sources.length ? "Check the attached text." : "Attach any text again for this answer."} <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
       {notice && <p role="status">{notice}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
-      {busy && !active && <p><Link to={"/chat/" + run.view!.thread as "/chat"}>Another chat is active</Link></p>}
+      {elsewhere && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
       {!!draft.sources.length && <button type="button" className="link chat-scope" onClick={() => show("Attach text")}>
         {draft.sources.map(s => s.title).join(" · ")}
       </button>}
@@ -328,7 +331,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         </div>
       </form>
       <div className="chat-hint">
-        <span>{table ? "Looks up the table, no assistant" : destination(mode, asked, web)}</span>
+        {/* The answer above says who is being asked. This line is about the next question. */}
+        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web)}</span>
       </div>
     </div>
 

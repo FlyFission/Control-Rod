@@ -3,19 +3,20 @@ import { running } from "./session.js";
 import type { Turn } from "./client.js";
 
 type Reply = NonNullable<Turn["replies"]>[number];
-function state(r: Reply, live: boolean) {
+type Steps = Record<string, string> | undefined;
+function state(r: Reply, live: boolean, steps: Steps) {
   if (r.state === "answered") return "";
   if (r.state === "failed") return r.reason || "Did not finish.";
-  return live ? (r.text ? "Writing" : "Working") : "Stopped";
+  return live ? (r.text ? "Writing" : steps?.[r.seat] ?? "Thinking") : "Stopped";
 }
 
 /** Each assistant's own answer, whole and side by side. */
-export function SeatAnswers({ turn }: { turn: Turn }) {
+export function SeatAnswers({ turn, steps }: { turn: Turn; steps?: Steps }) {
   const live = running(turn);
   if (!turn.replies?.length) return null;
   return <section className="chat-seats" aria-label="Each answer">
     {turn.replies.map(r => <article key={r.seat} aria-label={r.name} data-state={r.state}>
-      <header><h3>{r.name}</h3><span role="status">{state(r, live)}</span></header>
+      <header><h3>{r.name}</h3><span role="status">{state(r, live, steps)}</span></header>
       {r.text && <div className="chat-seat-text" tabIndex={0} role="region" aria-label={r.name + "'s answer"}><Answer text={r.text} /></div>}
       {r.challenge && <details><summary>After reading the others</summary><Answer text={r.challenge} /></details>}
       {r.text && !live && <CopyAnswer text={r.text} />}
@@ -24,13 +25,13 @@ export function SeatAnswers({ turn }: { turn: Turn }) {
 }
 
 /** What each research track found, folded under the report. */
-export function ResearchNotes({ turn }: { turn: Turn }) {
+export function ResearchNotes({ turn, steps }: { turn: Turn; steps?: Steps }) {
   const live = running(turn);
   if (!turn.replies?.length) return null;
   return <section className="chat-notes" aria-label="Research notes">
     {turn.replies.map(r => <details key={r.seat}>
-      <summary>{r.name}<span role="status">{state(r, live) || "Done"}</span></summary>
-      {r.text ? <Answer text={r.text} /> : <p>{state(r, live)}</p>}
+      <summary>{r.name}<span role="status">{state(r, live, steps) || "Done"}</span></summary>
+      {r.text ? <Answer text={r.text} /> : <p>{state(r, live, steps)}</p>}
     </details>)}
   </section>;
 }

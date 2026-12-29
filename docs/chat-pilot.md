@@ -91,7 +91,7 @@ Type `/pair` and press Enter first. Enter the one-time code only at the masked p
 
 ## Operating limits and recovery
 
-Use one server process. State is stored as private thread, turn and hold rows. The database contains plaintext prompts and excerpts. The pilot retains a bounded replay journal per turn. No purge guarantee extends to backups or exported files. Limits include 200 turns per thread, two active turns per member, four per organization, one per thread, twelve minutes for one assistant's answer and 45 minutes for a whole council or research run. Plan use is not metered here; each company shows it in your account.
+Use one server process. State is stored as private thread, turn and hold rows. The database contains plaintext prompts and excerpts. The pilot retains a bounded replay journal per turn. No purge guarantee extends to backups or exported files. Limits include 200 turns per thread, three active turns per member, six per organization, one per thread, twelve minutes for one assistant's answer and 45 minutes for a whole council or research run. Plan use is not metered here; each company shows it in your account.
 
 Set `CONTROLROD_CHAT=0` and restart the same reader to disable Chat. For rollback use the original installation with its untouched data. Never run a down migration against user data. Reopen the pilot with its matching reader to mark orphaned runs interrupted. No automatic resubmission occurs.
 

@@ -19,6 +19,10 @@
                 "kind": {
                     "type": "string",
                     "const": "stage"
+                },
+                "seat": {
+                    "type": "string",
+                    "description": "Present when one assistant's own step changed, while the others work on."
                 }
             },
             "required": [

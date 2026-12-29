@@ -358,7 +358,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     return {
       threads: (
         await db.query(
-          "select id,title from chat_threads where org=$1 and member=$2 order by touched desc limit 100",
+          "select id,title from chat_threads t where org=$1 and member=$2 and exists(select 1 from chat_turns where thread=t.id) order by touched desc limit 100",
           scope(a),
         )
       ).rows,
@@ -621,12 +621,10 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       const active = (
         await c.query("select member,thread from chat_turns where org=$1 and payload->>'state'='running'", [a.orgId])
       ).rows;
-      if (
-        active.some((r) => r.thread === id) ||
-        active.length >= 4 ||
-        active.filter((r) => r.member === a.memberId).length >= 2
-      )
-        conflict("Wait for an active turn or stop it.");
+      if (active.some((r) => r.thread === id)) conflict("This conversation is still being answered. Wait for it or stop it.");
+      // Research takes minutes. A person can run it beside a council and still ask something small.
+      if (active.length >= 6 || active.filter((r) => r.member === a.memberId).length >= 3)
+        conflict("Three answers are already running. Wait for one or stop it.");
       const past = (
         await c.query<{ p: Turn }>(
           "select payload-'events' as p from chat_turns where thread=$1 order by created desc limit 201",

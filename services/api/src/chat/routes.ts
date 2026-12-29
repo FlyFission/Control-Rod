@@ -11,7 +11,7 @@ import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
 import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, seatPrompt, type Message, type Provider } from "./local.js";
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
-import { linksIn, samePage, type Link, type Seat, type Status } from "./seats.js";
+import { linksIn, modelTag, samePage, type Link, type Seat, type Status } from "./seats.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
 
@@ -93,8 +93,6 @@ function earlier(past: Turn[], from: string | null): Message[] {
   }
   return history;
 }
-
-const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
 
 export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions, schemas: Ajv2020) {
   // Keep the live routes and the qualification probe consistent about implicit tags.

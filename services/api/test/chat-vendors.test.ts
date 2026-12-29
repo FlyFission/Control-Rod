@@ -240,6 +240,14 @@ test("ChatGPT's sources are the public pages it opened", async () => {
 test("ChatGPT on a metered key is not ready", async () => {
   program("codex", codex({ account: `{ type: "apiKey" }` }));
   expect(await chatGptSeat(dir).status()).toMatchObject({ ready: false, note: expect.stringContaining("metered key") });
+  // Also when the sign-in changes after the seat was found ready.
+  program("codex", codex());
+  const seat = chatGptSeat(dir);
+  expect((await seat.status()).ready).toBe(true);
+  program("codex", codex({ account: `{ type: "apiKey" }` }));
+  const before = seen().length;
+  await expect(gather(seat)).rejects.toThrow("metered key");
+  expect(seen().slice(before).some((s) => s.method === "thread/start" || s.method === "turn/start")).toBe(false);
 });
 
 const agy = (rest: string, agent = `args[args.indexOf("--agent") + 1]`) => `

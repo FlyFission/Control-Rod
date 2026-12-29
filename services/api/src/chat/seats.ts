@@ -20,6 +20,9 @@ export type Seat = {
   ask(ask: Ask): AsyncIterable<Part>;
 };
 
+/** Ollama treats a bare name and its :latest tag as one model. */
+export const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
+
 /** A model on this computer, as a seat. */
 export function localSeat(id: string, model: () => Promise<string>, provider: Provider, called = "On this computer"): Seat {
   return {

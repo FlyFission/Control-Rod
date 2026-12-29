@@ -155,6 +155,9 @@ export function chatGptSeat(home: string, model?: string): Seat {
       try {
         await line.call("initialize", hello);
         line.tell("initialized");
+        // The sign-in may have changed since the last look, so the program that gets the question is asked again.
+        const account = ((await line.call("account/read", { refreshToken: false })).account ?? {}) as Json;
+        if (account.type !== "chatgpt") throw new ChatFailure((account.type ? "Codex uses a metered key. " : "") + SIGN_IN);
         const started = await line.call("thread/start", {
           cwd: work.path,
           ephemeral: true,

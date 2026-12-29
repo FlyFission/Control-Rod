@@ -7,7 +7,7 @@ import type { ChatOptions } from "./routes.js";
 import { claudeSeat } from "./claude.js";
 import { chatGptSeat } from "./codex.js";
 import { geminiSeat } from "./gemini.js";
-import { localSeat, type Seat } from "./seats.js";
+import { localSeat, modelTag, type Seat } from "./seats.js";
 
 /**
  * Chat is on unless it is switched off. Choices live in chat.json in Control Rod's data folder, so they
@@ -55,6 +55,7 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
     // A name that starts with a dash would be read as an option by the vendor's program.
     return [make(typeof named === "string" && /^[A-Za-z0-9][\w .()/:-]{0,95}$/.test(named) ? named : undefined)];
   };
+  const first = async (named?: string) => named ?? (model || (await firstModel(server)));
   return {
     model,
     challenger,
@@ -64,10 +65,12 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
       ...seat("chatgpt", (m) => chatGptSeat(home, m)),
       ...seat("claude", (m) => claudeSeat(home, m)),
       ...seat("gemini", (m) => geminiSeat(home, m)),
-      ...seat("local", (m) => localSeat("local", async () => m ?? (model || (await firstModel(server))), provider)),
+      ...seat("local", (m) => localSeat("local", () => first(m), provider)),
       // A second model on this computer keeps Council and second opinions available without any cloud assistant.
-      ...(challenger && challenger !== model
-        ? seat("local", () => localSeat("local-2", async () => challenger, provider, "Second local model"))
+      // It stays out while it is the very model the first seat runs, however that one was named or found.
+      ...(challenger && modelTag(challenger) !== modelTag(model)
+        ? seat("local", (m) =>
+            localSeat("local-2", async () => (modelTag(await first(m)) === modelTag(challenger) ? "" : challenger), provider, "Second local model"))
         : []),
     ],
   };

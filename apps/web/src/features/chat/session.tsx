@@ -143,6 +143,30 @@ function useChatRun() {
     }
   }
 
+  // A phone drops the stream when the app goes to the background or the network changes, sometimes
+  // without an error. Coming back continues the same answer from the last part received.
+  const observeRef = useRef(observe);
+  observeRef.current = observe;
+  useEffect(() => {
+    let hiddenAt: number | undefined;
+    const again = (always: boolean) => {
+      const r = active.current;
+      if (r?.turn.turnId && running(r.turn) && (always || r.disconnected)) void observeRef.current(r);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+      again(hiddenAt !== undefined && Date.now() - hiddenAt > 5000);
+      hiddenAt = undefined;
+    };
+    const onOnline = () => again(true);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
+
   function resume(thread: string, turn: Turn) {
     if (active.current && running(active.current.turn)) return;
     const r = { thread, turn: { ...turn }, status: "Reconnecting", stopping: false };

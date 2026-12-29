@@ -824,3 +824,74 @@
 }
 .destinations > a[aria-current="page"] { box-shadow: inset 0 -2px var(--accent); }
 .destinations > span { grid-column: span 2; padding: 3px; font-size: var(--fs-small); overflow-wrap: anywhere; }
+
+/* The installed app reaches the screen's edges: keep clear of the notch when the phone is sideways. */
+.shell {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* ---- Chat on a phone: the whole screen ----
+   One top row (Chat, Code, what waits, SCRAM), the conversation, the composer. The shell is held to
+   the part of the screen the keyboard leaves free (lib/phoneViewport.ts). */
+.shell[data-phone][data-chat] {
+  position: fixed;
+  inset: var(--vv-top, 0px) 0 auto 0;
+  height: var(--vv-height, 100dvh);
+  min-height: 0;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+.shell[data-phone][data-chat] .shell-panes,
+.shell[data-phone][data-chat] .shell-panes > [data-panel],
+.shell[data-phone][data-chat] .shell-panes > [data-panel] > div,
+.shell[data-phone][data-chat] .work-panes > [data-panel],
+.shell[data-phone][data-chat] .work-panes > [data-panel] > div {
+  height: 100% !important;
+}
+.shell[data-phone][data-chat] .main {
+  height: 100%;
+}
+.shell[data-phone][data-chat] .work-panes {
+  flex: 1;
+  min-height: 0;
+}
+.shell[data-phone][data-chat] .topbar {
+  position: static;
+  align-items: center;
+}
+.shell[data-phone][data-chat] .topbar .destinations {
+  grid-column: 1;
+}
+.shell[data-phone][data-chat] .destinations > a {
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  padding: 0 7px;
+}
+.shell[data-phone][data-chat] .top-right {
+  flex-wrap: nowrap;
+}
+.shell[data-phone][data-chat] .phone-waiting {
+  padding-inline: 10px;
+  border-color: var(--accent);
+  color: var(--text);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.shell[data-phone][data-chat] .chat-page {
+  height: 100%;
+  min-height: 0;
+}
+.shell[data-phone][data-chat] .chat-toolbar .btn {
+  min-height: 44px;
+}
+.shell[data-phone][data-chat] .chat-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.shell[data-phone][data-chat][data-keyboard] .chat-bottom {
+  padding-bottom: 8px;
+}
+.shell[data-phone][data-chat][data-keyboard] .chat-hint {
+  display: none;
+}

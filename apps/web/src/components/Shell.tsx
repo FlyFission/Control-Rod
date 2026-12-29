@@ -44,6 +44,7 @@ import { useAttentionSignals } from "../lib/useAttentionSignals.js";
 import { adoptSession, sessionGeneration, stillCurrent } from "../lib/session.js";
 import { mayRecordSetup, useFirstRunSetup } from "../lib/firstRun.js";
 import { readString, writeString } from "../lib/storage.js";
+import { usePhoneViewport } from "../lib/phoneViewport.js";
 import { PHONE_QUERY, useMedia } from "../lib/useMedia.js";
 import { SidePanelProvider, SidePanelSlot, useSidePanelHost } from "./SidePanel.js";
 import { CardPanelContext, runFromHash, type CardOpen } from "./CardPanel.js";
@@ -666,6 +667,10 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     ro?.observe(bar);
     return () => ro?.disconnect();
   }, [phone]);
+  // On a phone, Chat has the whole screen: one top row, the conversation and the composer. Code is one
+  // tap away and brings back the bottom bar.
+  const phoneChat = phone && onChat && chatEnabled;
+  usePhoneViewport(shellRef, phoneChat);
   // A card's terminal on a page of its own belongs to Terminals, not to Packages.
   const placePath = /^\/packages\/[^/]+\/terminal\/?$/.test(path) ? "/terminals" : path;
   const activePlace = onChat && chatEnabled ? CHAT_PLACE : PLACES.find((p) => (p.to === "/" ? placePath === "/" : placePath.startsWith(p.to)));
@@ -859,10 +864,10 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
 
   const workspace = (
       <div className="main">
-        <AgentUpdates />
-        <UpdateNotice />
+        {!phoneChat && <AgentUpdates />}
+        {!phoneChat && <UpdateNotice />}
         <header className="topbar">
-          {phone && (
+          {phone && !phoneChat && (
             <div className="phone-top">
               <Link to="/" className="brand phone-brand" aria-label="Control Rod, Board">
                 <BrandMark />
@@ -894,7 +899,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
             </div>
           )}
           {phone && <Destinations onChat={onChat} />}
-          <div className="top-left">
+          {!phoneChat && <div className="top-left">
             {!phone && (
               <button
                 type="button"
@@ -936,9 +941,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
                 </div>
               </div>
             </details>
-          </div>
+          </div>}
 
           <div className="top-right">
+            {phoneChat && (needs > 0 || inboxFailed) && (
+              <Link to="/inbox" className="btn small phone-waiting">
+                {inboxFailed ? "Inbox" : `${needs} waiting`}
+              </Link>
+            )}
             {live.status === "unknown" && (
               <span className="shell-notlive" role="status">
                 Not live
@@ -1002,7 +1012,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           )}
         </Group>
         {side.open && !sideDocked && <SidePanelSlot slot={side.slot} overlay wide={side.wide} full={side.full} />}
-        {phone && (
+        {phone && !phoneChat && (
           <PhoneBar
             needs={needs}
             inboxFailed={inboxFailed}
@@ -1035,7 +1045,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
     <CardPanelContext.Provider value={openPanelCard}>
     <BrowserPanelContext.Provider value={openWeb}>
     <NewWorkContext.Provider value={openNewWork}>
-    <div className="shell" ref={shellRef} data-phone={phone ? "" : undefined} data-look={look} data-mode={mode} data-scram={scramKind} data-tab-hidden={tabHidden ? "" : undefined}>
+    <div className="shell" ref={shellRef} data-phone={phone ? "" : undefined} data-chat={phoneChat ? "" : undefined} data-look={look} data-mode={mode} data-scram={scramKind} data-tab-hidden={tabHidden ? "" : undefined}>
       <a className="skip" href="#main">
         Skip to content
       </a>

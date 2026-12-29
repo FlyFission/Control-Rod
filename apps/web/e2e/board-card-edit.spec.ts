@@ -195,7 +195,7 @@ test("the card's menu has Edit, and a stale save keeps what was typed", async ({
   await expect(move).toBeVisible();
   await expect(page.getByRole("button", { name: "Release", exact: true })).toBeVisible();
   // The menu button shows when the card is hovered or focused (board.css).
-  await page.locator(".bd-card", { hasText: "Fix the loging bug" }).hover();
+  await move.focus();
   await shot(page, "9-card-menu-has-edit-hover");
   await move.click();
   await shot(page, "9-card-menu-has-edit");

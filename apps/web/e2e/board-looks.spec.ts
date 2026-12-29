@@ -109,16 +109,18 @@ for (const look of ["a"]) {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("button", { name: "Review and accept", exact: true })).toHaveCount(2);
     const moveTo = page.getByRole("button", { name: "Move to, Relief valve sizing" });
-    // Move to waits until the card is pointed at or focused (reading-comfort focus order, #250), so point at the card first.
-    await page.getByRole("article", { name: "Relief valve sizing" }).hover();
+    // Move to waits until the card is pointed at or focused (reading-comfort focus order, #250). Focus it rather than
+    // hover the card: if the board shifts under a still pointer, the hover is lost and Move to hides before the click.
+    await moveTo.focus();
     await moveTo.click();
     await page.getByRole("menuitem", { name: /^Unavailable/ }).click();
     await expect(page.getByRole("menuitem", { name: /Accept/ })).toHaveAttribute("aria-disabled", "true");
     expect(await scan(page)).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(moveTo).toBeFocused();
-    await page.getByRole("article", { name: "Controller patch" }).hover();
-    await page.getByRole("button", { name: "Move to, Controller patch" }).click();
+    const moveRunning = page.getByRole("button", { name: "Move to, Controller patch" });
+    await moveRunning.focus();
+    await moveRunning.click();
     await expect(page.getByRole("menuitem", { name: "Stop run" })).toBeVisible();
     expect(await scan(page)).toEqual([]);
     await page.keyboard.press("Escape");

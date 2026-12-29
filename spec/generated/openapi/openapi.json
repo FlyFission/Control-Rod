@@ -14524,11 +14524,21 @@
               "cost": {
                 "type": "string",
                 "enum": [
-                  "local"
-                ]
+                  "local",
+                  "subscription"
+                ],
+                "description": "\"subscription\" when at least one seat answers on a plan the owner signed in to."
               },
               "challenge": {
                 "type": "boolean"
+              },
+              "seats": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Chat.ChatSeat"
+                },
+                "maxItems": 12,
+                "description": "Everyone at the table, the default first. Absent when only the local pair is set up."
               }
             },
             "required": [
@@ -14729,6 +14739,10 @@
                 "enum": [
                   "delta"
                 ]
+              },
+              "seat": {
+                "type": "string",
+                "description": "Present when the text belongs to one seat's own answer."
               }
             },
             "required": [
@@ -14736,6 +14750,111 @@
               "seq",
               "text",
               "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "turnId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "reply"
+                ]
+              },
+              "seat": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "answered",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "turnId",
+              "seq",
+              "text",
+              "kind",
+              "seat",
+              "state"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "turnId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "challenge"
+                ]
+              },
+              "seat": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "turnId",
+              "seq",
+              "text",
+              "kind",
+              "seat"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "turnId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "link"
+                ]
+              },
+              "link": {
+                "$ref": "#/components/schemas/Chat.ChatLink"
+              }
+            },
+            "required": [
+              "turnId",
+              "seq",
+              "text",
+              "kind",
+              "link"
             ]
           },
           {
@@ -14837,6 +14956,23 @@
           }
         }
       },
+      "Chat.ChatLink": {
+        "type": "object",
+        "required": [
+          "url",
+          "title"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      },
       "Chat.ChatPassage": {
         "type": "object",
         "required": [
@@ -14877,6 +15013,90 @@
             "$ref": "#/components/schemas/Chat.ChatHold"
           }
         ]
+      },
+      "Chat.ChatReply": {
+        "type": "object",
+        "required": [
+          "seat",
+          "name",
+          "state",
+          "text"
+        ],
+        "properties": {
+          "seat": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "answered",
+              "failed"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "challenge": {
+            "type": "string",
+            "description": "The second-round note, when a challenge was asked for."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why a seat has no answer. A missing seat is shown, never replaced."
+          }
+        }
+      },
+      "Chat.ChatSeat": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "by",
+          "place",
+          "ready",
+          "web"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,39}$"
+          },
+          "name": {
+            "type": "string",
+            "description": "What people call it, such as ChatGPT."
+          },
+          "by": {
+            "type": "string",
+            "description": "Who receives a question, such as OpenAI, or \"This computer\"."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model that answers, when the seat names one."
+          },
+          "place": {
+            "type": "string",
+            "enum": [
+              "cloud",
+              "local"
+            ]
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain next step when the seat is not ready."
+          },
+          "web": {
+            "type": "boolean",
+            "description": "The seat can search the web."
+          }
+        },
+        "description": "One assistant Chat can ask. Cloud seats run the vendor's own program under the owner's sign-in."
       },
       "Chat.ChatSource": {
         "type": "object",
@@ -14925,7 +15145,8 @@
               "quick",
               "grounded",
               "research",
-              "council"
+              "council",
+              "deep"
             ]
           },
           "seat": {
@@ -14935,6 +15156,24 @@
               "challenger"
             ],
             "description": "Solo answers default to the primary model. The challenger must be separately\nconfigured and distinct. Omit for Council, challenge and direct table lookup."
+          },
+          "seats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "description": "Who answers, by seat ID. One for a single answer; two to four for Council. For Deep research\nthe first leads and the rest share the reading. A question goes to these seats only."
+          },
+          "web": {
+            "type": "boolean",
+            "description": "Let the chosen seats search the web for this question."
+          },
+          "challenge": {
+            "type": "boolean",
+            "description": "Council only: a second round in which each seat tests the others' unnamed answers."
           },
           "parentTurnId": {
             "anyOf": [
@@ -15041,7 +15280,8 @@
               "quick",
               "grounded",
               "research",
-              "council"
+              "council",
+              "deep"
             ]
           },
           "reason": {
@@ -15094,8 +15334,31 @@
             "items": {
               "type": "string"
             },
-            "minItems": 2,
-            "maxItems": 2
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "web": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "Web search was allowed for this turn."
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatReply"
+            },
+            "maxItems": 4,
+            "description": "Each seat's own answer. The turn's answer field then holds the combined reading."
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatLink"
+            },
+            "maxItems": 200,
+            "description": "Pages the seats opened or cited, in the order found."
           }
         }
       },

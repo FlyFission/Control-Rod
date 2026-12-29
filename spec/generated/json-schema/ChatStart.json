@@ -35,6 +35,10 @@
                 {
                     "type": "string",
                     "const": "council"
+                },
+                {
+                    "type": "string",
+                    "const": "deep"
                 }
             ]
         },
@@ -50,6 +54,24 @@
                 }
             ],
             "description": "Solo answers default to the primary model. The challenger must be separately\nconfigured and distinct. Omit for Council, challenge and direct table lookup."
+        },
+        "seats": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "description": "Who answers, by seat ID. One for a single answer; two to four for Council. For Deep research\nthe first leads and the rest share the reading. A question goes to these seats only."
+        },
+        "web": {
+            "type": "boolean",
+            "description": "Let the chosen seats search the web for this question."
+        },
+        "challenge": {
+            "type": "boolean",
+            "description": "Council only: a second round in which each seat tests the others' unnamed answers."
         },
         "parentTurnId": {
             "type": [

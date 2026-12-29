@@ -42,9 +42,36 @@ namespace Chat {
       challenger?: string,
       actor: string,
       org: string,
-      cost: "local",
+      /** "subscription" when at least one seat answers on a plan the owner signed in to. */
+      cost: "local" | "subscription",
       challenge: boolean,
+
+      /** Everyone at the table, the default first. Absent when only the local pair is set up. */
+      @maxItems(12) seats?: ChatSeat[],
     },
+  }
+
+  /** One assistant Chat can ask. Cloud seats run the vendor's own program under the owner's sign-in. */
+  model ChatSeat {
+    @pattern("^[a-z][a-z0-9-]{0,39}$") id: string;
+
+    /** What people call it, such as ChatGPT. */
+    name: string;
+
+    /** Who receives a question, such as OpenAI, or "This computer". */
+    by: string;
+
+    /** The model that answers, when the seat names one. */
+    `model`?: string;
+
+    place: "cloud" | "local";
+    ready: boolean;
+
+    /** One plain next step when the seat is not ready. */
+    note?: string;
+
+    /** The seat can search the web. */
+    web: boolean;
   }
 
   /** Replace this member’s existing grants and pending codes with a one-time pairing code. */
@@ -134,7 +161,7 @@ namespace Chat {
     @minLength(1) @maxLength(32768) text: string;
   }
 
-  alias EffectiveDepth = "quick" | "grounded" | "research" | "council";
+  alias EffectiveDepth = "quick" | "grounded" | "research" | "council" | "deep";
   alias Terminal = "completed" | "failed" | "cancelled" | "interrupted";
   alias TurnState = "running" | Terminal;
 
@@ -154,6 +181,18 @@ namespace Chat {
      * configured and distinct. Omit for Council, challenge and direct table lookup.
      */
     seat?: "primary" | "challenger";
+
+    /**
+     * Who answers, by seat ID. One for a single answer; two to four for Council. For Deep research
+     * the first leads and the rest share the reading. A question goes to these seats only.
+     */
+    @minItems(1) @maxItems(4) @uniqueItems seats?: string[];
+
+    /** Let the chosen seats search the web for this question. */
+    web?: boolean;
+
+    /** Council only: a second round in which each seat tests the others' unnamed answers. */
+    challenge?: boolean;
 
     /** Omit to continue the latest turn, or pass null to start a new root. */
     parentTurnId?: string | null;
@@ -234,7 +273,35 @@ namespace Chat {
     @maxItems(6) citations: (ChatPassage | ChatCell)[];
     challengeOf?: string;
     lookup?: true;
-    @minItems(2) @maxItems(2) seats?: string[];
+    @minItems(1) @maxItems(4) seats?: string[];
+
+    /** Web search was allowed for this turn. */
+    web?: true;
+
+    /** Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them. */
+    @maxItems(8) replies?: ChatReply[];
+
+    /** Pages the seats opened or cited, in the order found. */
+    @maxItems(200) links?: ChatLink[];
+  }
+
+  model ChatReply {
+    /** A seat ID in Council, or a track ID in Deep research. Unique within the turn. */
+    seat: string;
+    name: string;
+    state: "running" | "answered" | "failed";
+    text: string;
+
+    /** The second-round note, when a challenge was asked for. */
+    challenge?: string;
+
+    /** Why a seat has no answer. A missing seat is shown, never replaced. */
+    reason?: string;
+  }
+
+  model ChatLink {
+    @maxLength(2048) url: string;
+    @maxLength(512) title: string;
   }
 
   @route("/turns/{id}")
@@ -268,6 +335,25 @@ namespace Chat {
     delta: {
       ...ChatEventBase,
       kind: "delta",
+
+      /** Present when the text belongs to one seat's own answer. */
+      seat?: string,
+    },
+    reply: {
+      ...ChatEventBase,
+      kind: "reply",
+      seat: string,
+      state: "running" | "answered" | "failed",
+    },
+    challenge: {
+      ...ChatEventBase,
+      kind: "challenge",
+      seat: string,
+    },
+    link: {
+      ...ChatEventBase,
+      kind: "link",
+      link: ChatLink,
     },
     source: {
       ...ChatEventBase,

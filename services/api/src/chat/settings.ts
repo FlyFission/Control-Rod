@@ -4,12 +4,20 @@ import { join } from "node:path";
 import { ollama } from "./local.js";
 import { localServer, openAiLocal } from "./openai-local.js";
 import type { ChatOptions } from "./routes.js";
+import { claudeSeat } from "./claude.js";
+import { chatGptSeat } from "./codex.js";
+import { geminiSeat } from "./gemini.js";
+import { localSeat, type Seat } from "./seats.js";
 
 /**
  * Chat is on unless it is switched off. Choices live in chat.json in Control Rod's data folder, so they
  * hold however Control Rod is started; a CONTROLROD_CHAT* variable wins over the file:
  *
  *   { "model": "qwen3:8b", "challenger": "gemma3:12b", "server": "http://127.0.0.1:8000", "enabled": true }
+ *
+ * Assistants the owner has signed in to on this computer appear by themselves. "seats" adjusts them:
+ *
+ *   { "seats": { "claude": { "model": "opus" }, "gemini": false } }
  */
 export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions | undefined {
   const file = join(home, "chat.json");
@@ -36,11 +44,27 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
       server = "";
     }
   }
+  const model = pick("CONTROLROD_CHAT_MODEL", "model");
+  const provider = server ? openAiLocal(server) : ollama;
+  const seats = saved.seats && typeof saved.seats === "object" ? (saved.seats as Record<string, unknown>) : {};
+  const seat = (id: string, make: (model?: string) => Seat): Seat[] => {
+    const chosen = seats[id];
+    if (chosen === false) return [];
+    const named = chosen && typeof chosen === "object" ? (chosen as { model?: unknown }).model : undefined;
+    // A name that starts with a dash would be read as an option by the vendor's program.
+    return [make(typeof named === "string" && /^[A-Za-z0-9][\w .()/:-]{0,95}$/.test(named) ? named : undefined)];
+  };
   return {
-    model: pick("CONTROLROD_CHAT_MODEL", "model"),
+    model,
     challenger: pick("CONTROLROD_CHAT_CHALLENGER", "challenger"),
-    provider: server ? openAiLocal(server) : ollama,
+    provider,
     detect: () => firstModel(server),
+    seats: [
+      ...seat("chatgpt", (m) => chatGptSeat(home, m)),
+      ...seat("claude", (m) => claudeSeat(home, m)),
+      ...seat("gemini", (m) => geminiSeat(home, m)),
+      ...seat("local", (m) => localSeat("local", async () => m ?? (model || (await firstModel(server))), provider)),
+    ],
   };
 }
 

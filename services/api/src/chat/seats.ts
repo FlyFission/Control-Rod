@@ -1,0 +1,101 @@
+import type { Message, Provider } from "./local.js";
+import { ChatFailure } from "./local.js";
+
+export type Link = { url: string; title: string };
+/** What a seat sends back while it works. */
+export type Part = { text: string } | { link: Link } | { stage: string };
+export type Ask = { messages: Message[]; web: boolean; signal: AbortSignal };
+export type Status = { ready: boolean; model?: string; note?: string };
+
+/** One assistant at the table. A cloud seat runs its vendor's own program under the owner's own sign-in. */
+export type Seat = {
+  id: string;
+  name: string;
+  by: string;
+  place: "cloud" | "local";
+  web: boolean;
+  /** It searches but cannot open a page, so what it finds still needs checking at the source. */
+  searchOnly?: true;
+  status(): Promise<Status>;
+  ask(ask: Ask): AsyncIterable<Part>;
+};
+
+/** A model on this computer, as a seat. */
+export function localSeat(id: string, model: () => Promise<string>, provider: Provider): Seat {
+  return {
+    id,
+    name: "On this computer",
+    by: "This computer",
+    place: "local",
+    web: false,
+    async status() {
+      const name = await model().catch(() => "");
+      return name ? { ready: true, model: name } : { ready: false, note: "Start a model server on this computer." };
+    },
+    async *ask({ messages, signal }) {
+      const name = await model();
+      if (!name) throw new ChatFailure("No model is running on this computer.");
+      for await (const text of provider(name, messages, signal)) yield { text };
+    },
+  };
+}
+
+/** Only web pages count as sources. Anything else a program reports is dropped. */
+export function webLink(url: unknown, title?: unknown): Link | undefined {
+  if (typeof url !== "string" || url.length > 2048) return undefined;
+  try {
+    const at = new URL(url);
+    if (at.protocol !== "https:" && at.protocol !== "http:") return undefined;
+    if (at.username || at.password) return undefined;
+    at.searchParams.delete("utm_source");
+    const name = typeof title === "string" && title.trim() ? title.trim().replace(/\s+/g, " ").slice(0, 300) : at.hostname;
+    return { url: at.href, title: name };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether an address is a public name, not a machine on this computer's own network. */
+export function publicPage(url: string): boolean {
+  const host = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
+  return (
+    host.includes(".") &&
+    !host.startsWith("[") &&
+    !/^[\d.]+$/.test(host) &&
+    !/\.(localhost|local|lan|internal|intranet|corp|home\.arpa|ts\.net)$/.test(host)
+  );
+}
+
+/** The links written in an answer, in order, once each. */
+export function linksIn(text: string): Link[] {
+  const found = new Map<string, Link>();
+  for (const m of text.matchAll(/\[([^\]\n]{1,300})\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()\]"'`]+)/g)) {
+    const link = webLink(m[2] ?? m[3]!.replace(/[.,;:!?]+$/, ""), m[1]);
+    if (link && !found.has(link.url)) found.set(link.url, link);
+  }
+  return [...found.values()];
+}
+
+/** The first JSON object in a model's reply, which may be wrapped in words or a code fence. */
+export function firstObject(text: string): Record<string, unknown> | undefined {
+  for (let from = text.indexOf("{"); from !== -1; from = text.indexOf("{", from + 1)) {
+    let depth = 0;
+    let quoted = false;
+    for (let i = from; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === "\\") i++;
+        else if (c === '"') quoted = false;
+      } else if (c === '"') quoted = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) {
+        try {
+          return JSON.parse(text.slice(from, i + 1)) as Record<string, unknown>;
+        } catch {
+          break;
+        }
+      }
+    }
+  }
+  return undefined;
+}

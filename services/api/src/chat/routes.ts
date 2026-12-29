@@ -6,17 +6,22 @@ import type { Ajv2020 } from "ajv/dist/2020.js";
 import type { Db, Tx } from "../db/index.js";
 import { command } from "../commands/executor.js";
 
-import { sessionUser } from "../auth.js";
+import { sessionUser, terminalOwner } from "../auth.js";
 import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
-import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, type Message, type Provider } from "./local.js";
+import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, seatPrompt, type Message, type Provider } from "./local.js";
+import { council, listen, research, type Reply, type Step } from "./panel.js";
+import { linksIn, type Link, type Seat, type Status } from "./seats.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
 
 type Actor = { orgId: string; memberId: string; userName: string };
-type Frame = { kind: "stage" | "delta" | "source" | "finished"; text: string; citation?: Citation; state?: string };
+type Frame = Step | { kind: "source"; text: string; citation: Citation } | { kind: "finished"; text: string; state: string };
 type Turn = {
   seats?: string[];
+  web?: true;
+  replies?: Reply[];
+  links?: Link[];
   lookup?: boolean;
   challengeOf?: string;
   turnId: string;
@@ -32,11 +37,22 @@ type Turn = {
   events: Frame[];
 };
 type Body = Record<string, unknown>;
-export type ChatOptions = { model: string; challenger?: string; provider?: Provider; detect?: () => Promise<string> };
+export type ChatOptions = {
+  model: string;
+  challenger?: string;
+  provider?: Provider;
+  detect?: () => Promise<string>;
+  /** Everyone at the table, the default first. Without it Chat has the local pair above. */
+  seats?: Seat[];
+};
 /** How long Chat waits: for the first words (a large model may be loading), between words, and in all. */
 const FIRST_WORDS_MS = 180_000;
 const NEXT_WORDS_MS = 60_000;
 const WHOLE_ANSWER_MS = 720_000;
+/** A council or a research report asks several seats, some of them more than once. */
+const WHOLE_PANEL_MS = 2_700_000;
+/** How long a seat's readiness is trusted. A sign-in made meanwhile shows up at the next look. */
+const STATUS_MS = 60_000;
 /** How much of the conversation goes along with a question, in characters. */
 const HISTORY_CHARS = 24_000;
 
@@ -56,6 +72,28 @@ function conflict(reason: string): never {
 }
 const view = ({ events, ...turn }: Turn) => turn;
 
+/** The whole visible conversation, newest first, as far as it fits. A stopped or failed answer counts
+ * with the words it has, so "continue" works. */
+function earlier(past: Turn[], from: string | null): Message[] {
+  const history: Message[] = [];
+  let next = from;
+  let room = HISTORY_CHARS;
+  while (next) {
+    const p = past.find((x) => x.turnId === next);
+    if (!p || p.state === "running") break;
+    const answer = p.answer.trim();
+    room -= p.question.length + answer.length;
+    if (room < 0 && history.length) break;
+    if (answer)
+      history.unshift(
+        { role: "user", content: p.question },
+        { role: "assistant", content: answer.length > HISTORY_CHARS ? answer.slice(-HISTORY_CHARS) : answer },
+      );
+    next = p.parentTurnId;
+  }
+  return history;
+}
+
 const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
 
 export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions, schemas: Ajv2020) {
@@ -67,6 +105,62 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
   const validateExchange = schemas.getSchema("ChatExchange.json");
   if (!validateStart || !validateExchange) throw new Error("Regenerate the Chat API contract before starting.");
   const generate = options.provider ?? ollama;
+  const table = options.seats ?? [];
+  if (new Set(table.map((s) => s.id)).size !== table.length) throw new Error("Each Chat seat needs its own ID.");
+  const known = new Map<string, { at: number; status: Promise<Status> }>();
+  function status(seat: Seat): Promise<Status> {
+    const seen = known.get(seat.id);
+    if (seen && Date.now() - seen.at < STATUS_MS) return seen.status;
+    const fresh = seat.status().catch((): Status => ({ ready: false, note: `${seat.name} could not be checked.` }));
+    known.set(seat.id, { at: Date.now(), status: fresh });
+    // A seat that is not ready is looked at again soon, so signing in is enough.
+    void fresh.then((s) => {
+      if (!s.ready) known.set(seat.id, { at: Date.now() - STATUS_MS + 5_000, status: fresh });
+    });
+    return fresh;
+  }
+  /** Cloud seats run under the owner's own plan, so only the owner may use them. */
+  async function seatsFor(a: Actor): Promise<Seat[]> {
+    if (!table.some((s) => s.place === "cloud")) return table;
+    return (await terminalOwner(db)) === a.userName ? table : table.filter((s) => s.place === "local");
+  }
+  async function readySeats(a: Actor): Promise<Seat[]> {
+    const seats = await seatsFor(a);
+    const ready = await Promise.all(seats.map(status));
+    return seats.filter((_, i) => ready[i]!.ready);
+  }
+  /** Exactly the seats that were asked for, in order. A seat that is missing or signed out is never swapped. */
+  async function chooseSeats(a: Actor, body: Body, depth: string): Promise<Seat[]> {
+    if (body.challengeOf !== undefined || body.seat !== undefined)
+      conflict("Choose Council to compare answers.");
+    const allowed = await seatsFor(a);
+    const ready = await readySeats(a);
+    const wanted = body.seats as string[] | undefined;
+    let seats: Seat[];
+    if (wanted) {
+      seats = wanted.map((id) => {
+        const seat = allowed.find((s) => s.id === id) ?? conflict("That assistant is not available here.");
+        if (!ready.includes(seat)) conflict(`${seat.name} is not ready. Open Settings in Chat to see what it needs.`);
+        return seat;
+      });
+    } else {
+      // Council and research use everyone who is ready. A plain question goes to the first.
+      const cloud = ready.filter((s) => s.place === "cloud");
+      const many = cloud.length > 1 ? cloud : ready;
+      seats = depth === "council" || depth === "deep" ? many.slice(0, 4) : ready.slice(0, 1);
+    }
+    if (!seats.length) conflict("No assistant is ready yet. Sign in to one, or start a local model.");
+    if (depth === "council") {
+      if (seats.length < 2) conflict("Council needs at least two assistants that are ready.");
+    } else if (depth === "deep") {
+      if (!seats.some((s) => s.web)) conflict("Deep research needs an assistant that can search the web.");
+    } else {
+      if (seats.length > 1) conflict("Choose Council to ask more than one assistant.");
+      if (body.web && !seats[0]!.web) conflict(`${seats[0]!.name} cannot search the web. Choose another assistant or turn web search off.`);
+    }
+    if (body.challenge && depth !== "council") conflict("The second round belongs to Council.");
+    return seats;
+  }
   // Signal only after commit. A wake-up carries no content or authority.
   const commits = new EventEmitter();
   const live = new Map<string, AbortController>();
@@ -175,6 +269,21 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
   });
   app.get("/capabilities", async (req) => {
     const a = await actor(req);
+    if (table.length) {
+      const seats = await seatsFor(a);
+      const states = await Promise.all(seats.map(status));
+      const ready = seats.filter((_, i) => states[i]!.ready);
+      return {
+        enabled: true,
+        model: ready[0]?.name ?? "",
+        ...(ready[1] ? { challenger: ready[1].name } : {}),
+        actor: a.userName,
+        org: a.orgId,
+        cost: ready.some((s) => s.place === "cloud") ? "subscription" : "local",
+        challenge: ready.length > 1,
+        seats: seats.map((s, i) => ({ id: s.id, name: s.name, by: s.by, place: s.place, web: s.web, ...states[i]! })),
+      };
+    }
     // No model was named: use one that is installed. Asked again until there is one, so that
     // starting the model server is enough.
     if (!options.model.trim() && options.detect) options.model = await options.detect().catch(() => "");
@@ -283,10 +392,35 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     return { turnId: row?.id ?? missing() };
   });
 
-  async function run(req: FastifyRequest, a: Actor, t: Turn, messages: Message[], ctrl: AbortController) {
-    const emit = async (e: Frame) => {
+  async function run(
+    req: FastifyRequest,
+    a: Actor,
+    t: Turn,
+    messages: Message[],
+    ctrl: AbortController,
+    panel?: { seats: Seat[]; history: Message[]; challenge: boolean },
+  ) {
+    // Several seats write at once. One line at a time keeps the record in order.
+    let line: Promise<void> = Promise.resolve();
+    const emit = (e: Frame) => {
+      const next = line.then(() => write(e));
+      line = next.catch(() => undefined);
+      return next;
+    };
+    const write = async (e: Frame) => {
       if (e.kind !== "finished") ctrl.signal.throwIfAborted();
-      if (e.kind === "delta") t.answer += e.text;
+      if (e.kind === "link") {
+        t.links ??= [];
+        if (t.links.length >= 200 || t.links.some((l) => l.url === e.link.url)) return;
+        t.links.push(e.link);
+      }
+      if (e.kind === "delta" || e.kind === "challenge") {
+        const reply = e.seat === undefined ? undefined : t.replies?.find((r) => r.seat === e.seat);
+        if (e.kind === "challenge") {
+          if (reply) reply.challenge = e.text;
+        } else if (reply) reply.text += e.text;
+        else t.answer += e.text;
+      }
       t.events.push(e);
       t.seq = t.events.length;
       await save(a, t);
@@ -299,9 +433,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     };
     const deadline = setTimeout(
       () => ctrl.abort(new ChatFailure("The answer took too long and was stopped. Ask it to continue.")),
-      WHOLE_ANSWER_MS,
+      t.replies ? WHOLE_PANEL_MS : WHOLE_ANSWER_MS,
     );
-    let failure = "Local inference failed. Check the installed model.";
+    let failure = panel ? "The answer failed. Try again." : "Local inference failed. Check the installed model.";
     let checking = false;
     let misses = 0;
     const check = async () => {
@@ -333,7 +467,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
           ? "Reading selected cells"
           : t.citations.length || t.depth === "grounded" || t.depth === "research"
             ? "Checking selected passages"
-            : "Waiting for local model",
+            : panel
+              ? "Waiting for " + panel.seats.map((s) => s.name).join(", ")
+              : "Waiting for local model",
       });
       for (const citation of t.citations) await emit({ kind: "source", text: citation.title, citation });
       if (t.lookup) {
@@ -348,6 +484,30 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
           kind: "delta",
           text: "I couldn't locate support in the selected text. Choose another passage or refine the question.",
         });
+      } else if (panel) {
+        await check();
+        const at = { signal: ctrl.signal, emit, replies: t.replies ?? [] };
+        if (t.depth === "council")
+          await council(at, panel.seats, {
+            question: t.question,
+            messages,
+            citations: t.citations,
+            web: !!t.web,
+            challenge: panel.challenge,
+          });
+        else if (t.depth === "deep")
+          await research(at, panel.seats, { question: t.question, history: panel.history, citations: t.citations });
+        else {
+          await listen(panel.seats[0]!, messages, !!t.web, ctrl.signal, {
+            text: (text) => emit({ kind: "delta", text }),
+            stage: (text) => emit({ kind: "stage", text }),
+            link: (link) => emit({ kind: "link", text: link.title, link }),
+          });
+        }
+        // Sources are the pages reported by the seat, and any it linked in its answer.
+        if (t.web || t.depth === "deep")
+          for (const link of linksIn([t.answer, ...(t.replies ?? []).flatMap((r) => [r.text, r.challenge ?? ""])].join("\n")))
+            await emit({ kind: "link", text: link.title, link });
       } else {
         await check();
         for (const seat of t.seats ?? [t.model]) {
@@ -410,10 +570,13 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       body = payload(req);
     if (!validateStart(body)) reject("Invalid Chat request. Check the selected model, depth, message and sources.");
     const { question, key, depth, citations, lookup } = prepare(body);
-    const chosen = body.seat === "challenger" ? options.challenger : options.model;
-    if (body.seat === "challenger" && (!chosen?.trim() || chosen === options.model))
+    const seats = table.length && !lookup ? await chooseSeats(a, body, depth) : undefined;
+    if (!table.length && (body.seats !== undefined || body.web || body.challenge || depth === "deep"))
+      conflict("Set up a seat for this first.");
+    const chosen = seats ? seats.map((s) => s.name).join(", ") : body.seat === "challenger" ? options.challenger : options.model;
+    if (!seats && body.seat === "challenger" && (!chosen?.trim() || chosen === options.model))
       conflict("The second local model is unavailable.");
-    if (!lookup && !options.model.trim()) conflict("Configure an installed local Chat model first.");
+    if (!seats && !lookup && !options.model.trim()) conflict("Configure an installed local Chat model first.");
     // Canonical field order for equivalent JSON retries across the two clients.
     // Request array order, absent parents and explicit nulls retain their semantics.
     const fingerprint = digest(
@@ -427,6 +590,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         "text",
         "challengeOf",
         "seat",
+        "seats",
+        "web",
+        "challenge",
       ]),
     );
     const result = await writeChat(async (c) => {
@@ -456,11 +622,12 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         )
       ).rows.map((r) => r.p);
       if (past.length >= 200) conflict("Start a new thread.");
-      const parent = body.parentTurnId === null ? null : (body.parentTurnId ?? past[0]?.turnId ?? null);
+      const parent =
+        body.parentTurnId === null ? null : ((body.parentTurnId as string | undefined) ?? past[0]?.turnId ?? null);
       if (parent !== null && !past.some((p) => p.turnId === parent)) missing();
       const t: Turn = {
         turnId: randomUUID(),
-        parentTurnId: parent as string | null,
+        parentTurnId: parent,
         model: lookup ? "TSV lookup" : chosen!,
         ...(lookup ? { lookup: true } : {}),
         question,
@@ -479,7 +646,14 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         events: [],
       };
       const history: Message[] = [];
-      if (depth === "council") {
+      if (seats) {
+        t.seats = seats.map((s) => s.id);
+        const web = depth === "deep" || (body.web === true && seats.some((s) => s.web));
+        if (web) t.web = true;
+        if (depth === "council" || depth === "deep") t.replies = [];
+        t.reason = depth === "council" ? "Council" : depth === "deep" ? "Deep research" : web ? "Web search on" : "";
+        history.push(...earlier(past, parent));
+      } else if (depth === "council") {
         if (body.challengeOf || !options.challenger || options.challenger === options.model || !options.model)
           conflict("Two separate installed models are required.");
         if (Array.isArray(body.sources) && body.sources.length && !citations.length)
@@ -509,23 +683,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         t.model = "Source check";
         t.reason = "No matching passages. No model call.";
       } else if (depth === "quick") {
-        // The whole visible conversation, newest first, as far as it fits. A stopped or failed answer
-        // counts with the words it has, so "continue" works.
-        let next = parent;
-        let room = HISTORY_CHARS;
-        while (next) {
-          const p = past.find((x) => x.turnId === next);
-          if (!p || p.state === "running") break;
-          const answer = p.answer.trim();
-          room -= p.question.length + answer.length;
-          if (room < 0 && history.length) break;
-          if (answer)
-            history.unshift(
-              { role: "user", content: p.question },
-              { role: "assistant", content: answer.length > HISTORY_CHARS ? answer.slice(-HISTORY_CHARS) : answer },
-            );
-          next = p.parentTurnId;
-        }
+        history.push(...earlier(past, parent));
       }
       await c.query(
         "insert into chat_turns(org,member,thread,id,request_key,fingerprint,payload) values($1,$2,$3,$4,$5,$6,$7)",
@@ -535,12 +693,20 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         "update chat_threads set touched=now(),title=case when title='New chat' then left($2,80) else title end where id=$1",
         [id, question],
       );
-      return { turnId: t.turnId, t, messages: prompt(question, t.citations, history, t.depth) };
+      return {
+        turnId: t.turnId,
+        t,
+        history,
+        messages: seats
+          ? seatPrompt(question, t.citations, history, { council: depth === "council", web: !!t.web })
+          : prompt(question, t.citations, history, t.depth),
+      };
     });
     if (result.t) {
       const ctrl = new AbortController();
       live.set(result.turnId, ctrl);
-      void run(req, a, result.t, result.messages, ctrl).catch(() => app.log.error("Failed to persist chat outcome"));
+      const panel = seats && { seats, history: result.history, challenge: body.challenge === true };
+      void run(req, a, result.t, result.messages, ctrl, panel).catch(() => app.log.error("Failed to persist chat outcome"));
     }
     return reply.code(202).send({ turnId: result.turnId });
   });

@@ -1,0 +1,182 @@
+import { afterAll, beforeAll, expect, test } from "vitest";
+import { startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
+import { ChatFailure } from "../src/chat/local.js";
+import { firstObject, linksIn, type Ask, type Part, type Seat } from "../src/chat/seats.js";
+import { tracksFrom } from "../src/chat/panel.js";
+
+let h: Harness, cookie: string;
+type Asked = Ask & { id: string };
+const asked: Asked[] = [];
+let script: (ask: Asked) => AsyncIterable<Part>;
+const ready = { alpha: true, beta: true, gamma: true, local: true };
+const seat = (id: keyof typeof ready, name: string, by: string, web = true): Seat => ({
+  id,
+  name,
+  by,
+  web,
+  place: id === "local" ? "local" : "cloud",
+  status: async () => (ready[id] ? { ready: true, model: id + "-1" } : { ready: false, note: "Sign in." }),
+  ask(ask) {
+    asked.push({ ...ask, id });
+    return script({ ...ask, id });
+  },
+});
+const says = (id: string) => (id === "alpha" ? "Alpha" : id === "beta" ? "Beta" : "Gamma");
+const system = (a: Ask) => a.messages.find((m) => m.role === "system")!.content;
+const user = (a: Ask) => a.messages.at(-1)!.content;
+
+beforeAll(async () => {
+  h = await startHarness({
+    chat: {
+      model: "",
+      seats: [
+        seat("alpha", "Alpha", "Alpha Labs"),
+        seat("beta", "Beta", "Beta Labs"),
+        seat("gamma", "Gamma", "Gamma Labs"),
+        seat("local", "On this computer", "This computer", false),
+      ],
+    },
+  });
+  cookie = await signIn(h.app, new VirtualAuthenticator());
+});
+afterAll(() => h?.stop());
+const post = (url: string, payload: Record<string, unknown> = {}) =>
+  h.app.inject({ method: "POST", url: "/chat/" + url, headers: { cookie, origin: ORIGIN }, payload });
+const read = (url: string) => h.app.inject({ method: "GET", url: "/chat/" + url, headers: { cookie } });
+let n = 0;
+async function ask(body: Record<string, unknown>, thread?: string) {
+  const id = thread ?? ((await post("threads")).json().id as string);
+  asked.length = 0;
+  const r = await post(`threads/${id}/turns`, { requestKey: "k" + n++, question: "Is it so?", ...body });
+  if (r.statusCode !== 202) return { status: r.statusCode, error: r.body, thread: id, turn: undefined as any, events: "" };
+  const events = (await read(`turns/${r.json().turnId}/events?after=0`)).body;
+  return { status: 202, error: "", thread: id, turn: (await read("turns/" + r.json().turnId)).json(), events };
+}
+
+test("Chat lists who is at the table and what each one needs", async () => {
+  const c = (await read("capabilities")).json();
+  expect(c.cost).toBe("subscription");
+  expect(c.seats.map((s: any) => [s.id, s.by, s.ready, s.web])).toEqual([
+    ["alpha", "Alpha Labs", true, true],
+    ["beta", "Beta Labs", true, true],
+    ["gamma", "Gamma Labs", true, true],
+    ["local", "This computer", true, false],
+  ]);
+});
+
+test("one question goes to the chosen seat only, and the next one carries the conversation", async () => {
+  script = async function* (a) {
+    yield { stage: "Reading a page" };
+    if (a.web) yield { link: { url: "https://example.org/a", title: "A page" } };
+    yield { text: `${says(a.id)} says yes, see [B](https://example.org/b).` };
+  };
+  const first = await ask({ seats: ["beta"], web: true });
+  expect(first.turn).toMatchObject({ state: "completed", model: "Beta", seats: ["beta"], web: true });
+  expect(asked.map((a) => [a.id, a.web])).toEqual([["beta", true]]);
+  expect(first.turn.links.map((l: any) => l.url)).toEqual(["https://example.org/a", "https://example.org/b"]);
+  expect(first.events).toContain("Reading a page");
+  const second = await ask({ seats: ["alpha"], question: "Why?" }, first.thread);
+  expect(second.turn.model).toBe("Alpha");
+  expect(asked[0]!.web).toBe(false);
+  expect(asked[0]!.messages.slice(1).map((m) => m.role)).toEqual(["user", "assistant", "user"]);
+  expect(second.turn.links).toBeUndefined();
+});
+
+test("a seat that is missing, signed out or unable is refused by name, never swapped", async () => {
+  expect((await ask({ seats: ["nobody"] })).status).toBe(409);
+  const web = await ask({ seats: ["local"], web: true });
+  expect(web.error).toContain("cannot search the web");
+  expect((await ask({ depth: "council", seats: ["alpha"] })).error).toContain("at least two");
+  expect((await ask({ depth: "deep", seats: ["local"] })).error).toContain("search the web");
+  expect((await ask({ seats: ["alpha", "beta"] })).error).toContain("Council");
+  expect(asked).toHaveLength(0);
+});
+
+test("council answers are blind, a failed seat is shown, and the second round hides names", async () => {
+  script = async function* (a) {
+    if (system(a).includes("testing answers")) yield { text: "- Answer A **Holds**" };
+    else if (system(a).includes("Set out what")) yield { text: "The council agrees." };
+    else if (a.id === "gamma") throw new ChatFailure("Gamma needs you to sign in again on this computer.");
+    else yield { text: `${a.id} view` };
+  };
+  const { turn } = await ask({ depth: "council", seats: ["alpha", "beta", "gamma"], challenge: true });
+  expect(turn.state).toBe("completed");
+  expect(turn.replies.map((r: any) => [r.seat, r.state, r.text, r.challenge ?? r.reason])).toEqual([
+    ["alpha", "answered", "alpha view", "- Beta's answer **Holds**"],
+    ["beta", "answered", "beta view", "- Alpha's answer **Holds**"],
+    ["gamma", "failed", "", "Gamma needs you to sign in again on this computer."],
+  ]);
+  const firstRound = asked.slice(0, 3);
+  for (const a of firstRound) expect(user(a)).toBe("Is it so?");
+  const secondRound = asked.filter((a) => system(a).includes("testing answers"));
+  expect(secondRound).toHaveLength(2);
+  expect(secondRound.map(user).join()).not.toMatch(/Alpha|Beta/);
+  expect(turn.answer).toContain("The council agrees.");
+  expect(turn.answer).toContain("Combined by Alpha. Gamma did not finish.");
+});
+
+test("a council of one says so instead of claiming agreement", async () => {
+  script = async function* (a) {
+    if (a.id !== "beta") throw new Error("boom");
+    yield { text: "beta view" };
+  };
+  const { turn } = await ask({ depth: "council", seats: ["alpha", "beta"] });
+  expect(turn.answer).toBe("Only Beta answered, so there is nothing to compare. Alpha did not finish.");
+  expect(turn.replies[0].reason).toBe("Alpha did not finish. Try again.");
+});
+
+test("deep research plans, reads in parallel, checks claims with another company and cites the report", async () => {
+  let reading = 0;
+  let together = 0;
+  script = async function* (a) {
+    const s = system(a);
+    if (s.includes("Split the question"))
+      yield { text: 'Here:\n{"tracks":[{"title":"For","focus":"for"},{"title":"Against","focus":"against"}]}' };
+    else if (s.includes("one track of")) {
+      together = Math.max(together, ++reading);
+      await new Promise((r) => setTimeout(r, 30));
+      reading--;
+      yield { text: `- Finding [page](https://example.org/${user(a).includes("track: For") ? "for" : user(a).includes("track: Gap") ? "gap" : "against"})` };
+    } else if (s.includes("Name at most one gap"))
+      yield { text: '{"gap":{"title":"Gap","focus":"fill it"},"claims":["It is so (https://example.org/for)"]}' };
+    else if (s.includes("Check each claim")) yield { text: "- It is so. **Confirmed** [page](https://example.org/for)" };
+    else yield { text: "It is so ([page](https://example.org/for)), and also ([x](https://made-up.example/))." };
+  };
+  const { turn } = await ask({ depth: "deep", seats: ["alpha", "beta"] });
+  expect(turn.state).toBe("completed");
+  expect(together).toBe(2);
+  expect(turn.replies.map((r: any) => [r.seat, r.name])).toEqual([
+    ["track-1", "For · Alpha"],
+    ["track-2", "Against · Beta"],
+    ["track-3", "Gap · Alpha"],
+    ["check", "Claim check · Beta"],
+  ]);
+  expect(turn.answer).toContain("Check these links yourself. They are not in the research notes: https://made-up.example/");
+  expect(turn.answer).toContain("Main claims checked by Beta");
+  expect(turn.links.map((l: any) => l.url)).toContain("https://example.org/gap");
+});
+
+test("Stop ends every seat at once", async () => {
+  let stopped = 0;
+  script = async function* (a) {
+    yield { text: "start" };
+    await new Promise<void>((r) => a.signal.addEventListener("abort", () => r(), { once: true }));
+    stopped++;
+  };
+  const id = (await post("threads")).json().id;
+  const r = await post(`threads/${id}/turns`, { requestKey: "stop", question: "go", depth: "council", seats: ["alpha", "beta"] });
+  const turn = r.json().turnId;
+  await expect.poll(async () => (await read("turns/" + turn)).json().replies?.length).toBe(2);
+  await expect.poll(async () => (await read("turns/" + turn)).json().replies?.map((x: any) => x.text).join()).toBe("start,start");
+  expect((await post(`turns/${turn}/cancel`)).json().state).toBe("cancelled");
+  await expect.poll(() => stopped).toBe(2);
+});
+
+test("plans and links are read from untidy text", () => {
+  expect(firstObject('x {bad} {"a":{"b":"}"}} y')).toEqual({ a: { b: "}" } });
+  expect(tracksFrom("no plan", "Q").map((t) => t.title)).toEqual(["Main evidence", "Evidence against"]);
+  expect(linksIn("see https://a.example/x). and [T](https://a.example/y) javascript:alert(1)").map((l) => l.url)).toEqual([
+    "https://a.example/x",
+    "https://a.example/y",
+  ]);
+});

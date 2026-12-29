@@ -31,9 +31,9 @@ On a phone, Chat fills the screen. The top row also shows how many cards wait on
 
 Open it from the new icon. It keeps its own sign-in, so it may ask for the passkey once more.
 
-## Choose a model
+## Your assistants
 
-Chat is on, and it is the first screen once it has a model. [chat-pilot.md](chat-pilot.md) covers choosing one. Until then the Home Screen app opens the Board.
+Chat is the first screen once an assistant is ready. ChatGPT, Claude and Gemini answer through the sign-ins on your computer, so the phone needs none. [chat-pilot.md](chat-pilot.md) covers signing in and choosing. Until then the Home Screen app opens the Board.
 
 ## Day to day
 

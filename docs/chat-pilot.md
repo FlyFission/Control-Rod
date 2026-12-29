@@ -1,20 +1,58 @@
 # Chat
 
-**Scope** · Chat is on by default and is the first screen once it has a model. It answers from a model running on the Control Rod computer. A question never starts a job, and Chat cannot approve, sign or import anything.
+**Scope** · Chat is on by default and is the first screen once an assistant is ready. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job, and Chat cannot approve, sign or import anything.
 
-## Choose a model
+## Your assistants
 
-With [Ollama](https://ollama.com) running and a model installed, there is nothing to set: Chat uses the newest installed model. To choose one, to add a second for second opinions and Council, or to use another local server such as oMLX, LM Studio, llama.cpp or vLLM, save `chat.json` in the Control Rod data folder (`~/.controlrod`) and restart Control Rod:
+Chat finds the assistants already signed in on the computer that runs Control Rod. There is nothing to configure and no API key to paste.
+
+| Assistant | Uses | Sign in once, on that computer |
+|---|---|---|
+| ChatGPT | OpenAI's Codex program, on your ChatGPT plan | `codex login` |
+| Claude | Anthropic's Claude Code program, on your Claude plan | Run `claude` and sign in with your plan |
+| Gemini | Google's Antigravity program, on your Google plan | Run `agy` and follow the sign-in |
+| On this computer | Ollama, or another local model server | None |
+
+An assistant that is not ready is listed with the one thing it needs. The line under the message box always says which companies the next question goes to.
+
+## Three ways to ask
+
+| Choice | What happens | Typical time |
+|---|---|---|
+| **Chat** | One assistant answers. Switch assistants at any point and the next one sees the conversation so far. | Seconds |
+| **Council** | Two to four assistants answer on their own, side by side. With **Second round** on, each then tests the others' answers with the names hidden. One of them sets out what they agree on, where they differ and what the evidence supports. | One to two minutes |
+| **Deep research** | One assistant plans, several research separate parts, one looks for gaps, and an assistant from another company checks the main claims against their sources. You get a cited report. | About five to ten minutes |
+
+Every answer stays under the name that wrote it. If an assistant fails or reaches its plan limit, its place says so and the others carry on. A council or deep research uses more of your plans than one question does.
+
+**Web** lets the assistants search. The pages behind an answer are listed under it. ChatGPT and Claude open pages. Gemini searches, so links that only it found are marked as not opened. Turn Web off for an answer from the conversation and your attached text alone.
+
+**Attached text** goes to the assistants you ask. To keep a question on this computer, choose **On this computer**.
+
+## What stays private
+
+- Each assistant runs as its maker's own program, under your own sign-in. Control Rod never reads, copies or stores the sign-in.
+- Assistants answer only the owner of the computer. Teammates use the model on this computer.
+- Each question runs in an empty temporary folder with file, command and connector tools switched off. If a program reports using anything beyond web search, Chat stops it and shows no answer from that point.
+- API keys are removed from each program's surroundings, and an assistant set to a metered key is refused. Chat stops Claude if an answer would use paid extra usage. For ChatGPT and Gemini, any extra credits follow the settings in your account with them.
+- The companies receive your question, the conversation and any text you attach, on the terms of your plan with them. Antigravity also keeps its own history on this computer.
+
+## Adjust the assistants
+
+Save `chat.json` in the Control Rod data folder (`~/.controlrod`) and restart Control Rod. Every line is optional:
 
 ```json
 {
+  "seats": {
+    "claude": { "model": "opus" },
+    "gemini": false
+  },
   "server": "http://127.0.0.1:8000",
-  "model": "exact name from the server's list",
-  "challenger": "a different model from the same server"
+  "model": "exact name from the local server's list"
 }
 ```
 
-Leave out `server` for Ollama. The address must be on this computer. `{"enabled": false}` switches Chat off, and Control Rod then opens on the Board. The variables `CONTROLROD_CHAT_LOCAL_URL`, `CONTROLROD_CHAT_MODEL`, `CONTROLROD_CHAT_CHALLENGER` and `CONTROLROD_CHAT=0` do the same and win over the file. The terminal still opens Chat only with `CONTROLROD_CHAT=1`.
+`seats` picks a model for an assistant, or `false` leaves it out. `server` and `model` choose the model on this computer: leave them out to use the newest one in [Ollama](https://ollama.com), or point at oMLX, LM Studio, llama.cpp or vLLM. The server address must be on this computer. `{"enabled": false}` switches Chat off, and Control Rod then opens on the Board. `CONTROLROD_CHAT_LOCAL_URL`, `CONTROLROD_CHAT_MODEL` and `CONTROLROD_CHAT=0` do the same and win over the file. The terminal still opens Chat only with `CONTROLROD_CHAT=1`.
 
 **Terminal command change** · Even with Chat off, `/code` selects Code and `/c` no longer starts a coding agent. Use the exact `/agent` command in Code to launch one. Select a view with the Chat and Code controls or type `/chat` and `/code`. Switching views does not move private conversation text into a task.
 
@@ -22,13 +60,12 @@ Leave out `server` for Ollama. The address must be on this computer. `{"enabled"
 
 Use a fresh development checkout and the repository's pinned prerequisites. Reserve port 7300 for this instance and use a separate browser profile. Never point this checkout at an existing data directory or database. A previous reader may refuse that database. Use the same home in both terminals.
 
-After the normal workspace install, build the API, browser and Go CLI. These sample commands use a POSIX shell. Set the model name to an installed, local Ollama tag. For a second seat, set CONTROLROD_CHAT_CHALLENGER to a different local tag before starting. Chat does not install weights. Use a trusted local service and block external access when testing offline.
+After the normal workspace install, build the API, browser and Go CLI. These sample commands use a POSIX shell. Assistants signed in on the machine appear by themselves. To test on a local model alone, save a `chat.json` that sets the other seats to `false` in the temporary folder, and block external access when testing offline.
 
 ```sh
 export CONTROLROD_HOME="$(mktemp -d)"
 unset CONTROLROD_DATABASE_URL CONTROLROD_EXTERNAL_DATABASE CONTROLROD_PORT
 export CONTROLROD_CHAT=1
-export CONTROLROD_CHAT_MODEL='REPLACE_WITH_INSTALLED_MODEL_TAG'
 pnpm --filter @control-rod/api build
 pnpm --filter @control-rod/web build
 (cd daemon && go build -o "$CONTROLROD_HOME/controlrod-pilot" ./cmd/controlrod)
@@ -45,36 +82,25 @@ Type `/pair` and press Enter first. Enter the one-time code only at the masked p
 
 ## Walkthrough
 
-1. Ask a simple question. Auto normally chooses Quick. The first available words appear as the model generates. Try Stop and check that a partial answer remains marked incomplete.
-2. Use `/threads` to resume that question in the terminal. Use `/code` to see work and `/chat` to return. Never paste a grant in a normal composer. An explicit task outside Chat retains existing Code semantics.
-3. Select Sources or `/sources` and supply text. Grounded retrieves up to six passages. Research is also limited to selected text. Check the passages against each claim yourself. A matching excerpt alone cannot prove a generated interpretation.
-4. For a deterministic table lookup in the browser, name a single pasted source `sample.tsv`. Use literal tabs, a header with units such as `Length [m]`, and unique keys in column one. Ask for the exact key and column label. The response copies cells directly with row and column references. Quoted fields and ambiguous row selection are refused.
-5. With two configured models, try Council. The passes use fresh contexts, in sequence on one local service. A requested challenge can reuse pinned passages. A second model on the same runtime carries correlated risk.
-6. Use `/brief` to edit a session note and `/export` to review a local text copy. Check it for secrets before saving. Private holds can be withdrawn. No approval, signature or Code import is available through Chat.
+1. Ask a simple question. The words appear as they are written. Try Stop and check that a partial answer remains marked incomplete.
+2. Switch assistant and ask a follow-up. The new one has the conversation so far.
+3. Try Council, then open **After reading the others** on a card to see what the second round changed.
+4. Use `/threads` to resume a conversation in the terminal. Use `/code` to see work and `/chat` to return. Never paste a grant in a normal composer.
+5. For a deterministic table lookup in the browser, attach a single pasted source named `sample.tsv`. Use literal tabs, a header with units such as `Length [m]`, and unique keys in column one. Ask for the exact key and column label. The response copies cells directly with row and column references. No assistant is called. Quoted fields and ambiguous row selection are refused.
+6. Use **Write a brief** (`/brief`) to edit a session note and `/export` to review a local text copy. Check it for secrets before saving. Private holds can be withdrawn. No approval, signature or Code import is available through Chat.
 
 ## Operating limits and recovery
 
-Use one server process. State is stored as private thread, turn and hold rows. The database contains plaintext prompts and excerpts. The pilot retains a bounded replay journal per turn. No purge guarantee extends to backups or exported files. Limits include 200 turns per thread, two active turns per member, four per organization, one per thread, three minutes for the first words, twelve minutes per answer and 8192 generated tokens per model request. These limits do not meter cost.
+Use one server process. State is stored as private thread, turn and hold rows. The database contains plaintext prompts and excerpts. The pilot retains a bounded replay journal per turn. No purge guarantee extends to backups or exported files. Limits include 200 turns per thread, two active turns per member, four per organization, one per thread, twelve minutes for one assistant's answer and 45 minutes for a whole council or research run. Plan use is not metered here; each company shows it in your account.
 
-Stop turns, revoke access and shut down the server before changing configuration. Set `CONTROLROD_CHAT=0` and restart the same reader to disable Chat. For rollback use the original installation with its untouched data. Never run a down migration against user data. Reopen the pilot with its matching reader to mark orphaned runs interrupted. No automatic resubmission occurs.
+Set `CONTROLROD_CHAT=0` and restart the same reader to disable Chat. For rollback use the original installation with its untouched data. Never run a down migration against user data. Reopen the pilot with its matching reader to mark orphaned runs interrupted. No automatic resubmission occurs.
 
-See [synthetic evidence checks](../tests/chat/README.md). A single local provider, human inspection, isolated tests and synthetic inputs are the intended evaluation boundary. Connected providers, trusted classification, complete evidence checks, durable device identity and an approved Code import remain open.
+See [synthetic evidence checks](../tests/chat/README.md). Trusted classification, durable device identity and an approved Code import remain open.
 
-## Choose how to answer
+## In the terminal
 
-The browser places Sources, Depth and Model beside the message. In the terminal, Tab reaches each control. Press Enter to open it, use the arrow keys, then Enter to choose or Escape to dismiss. Slash commands remain available. A depth or model change applies to one question. New questions return to Auto and the default model.
+The terminal shows council and research answers in full and can start a question, a council or a second opinion with the first two ready assistants. Tab reaches each control. Press Enter to open it, use the arrow keys, then Enter to choose or Escape to dismiss. Choose other assistants or start Deep research in the browser.
 
-| Selection | What the server does | Local model calls |
-|---|---|---|
-| Auto | Choose Quick for conversation, Grounded for attached evidence, or Research for a comparison of multiple attachments. | At most one |
-| Quick | Include the conversation on this branch, newest first, up to 24,000 characters. A stopped answer counts with the words it has. | One |
-| Grounded | Retrieve up to six passages from explicitly attached text. A question about the text as a whole, such as a summary, sends all of it, up to 32 KiB. Show the locations alongside the answer. | Zero or one |
-| Research | Give multiple selected sources a chance to contribute before filling the remaining passage slots. Ask for differences, uncertainty and missing evidence. | Zero or one |
-| Council | Give two separately configured models the same question and selected passages in fresh contexts. Show each response separately, in sequence. | Two if both succeed |
-| Second opinion | Send a completed question and its frozen passages to the other configured model without answer history. | At most one more |
-
-If the selected text has no matching passage, Grounded and Research show a source check. No model ran, so there is no second opinion to request. Council requires actual answer text from both models to finish successfully.
-
-The server accepts only primary and challenger as solo choices. It resolves the names locally. An attachment named with the .tsv suffix uses direct lookup instead. Put a key containing spaces in double quotes. Model labels identify configured tags only. A shared process, related weights or equivalent tags can correlate the answers. Treat all answers as drafts. No selection changes the engineering mode, the signing policy, the official checker or the release gates.
+Treat every answer as a draft, including one the whole council agrees on. Assistants can share the same mistake. No selection changes the engineering mode, the signing policy, the official checker or the release gates.
 
 For explicit interactive launch, use `controlrod tui --view chat` with the local feature enabled, or `controlrod tui --view code`. Specifying a legacy level still opens Code. The noninteractive Chat view shows a status frame only. The API's served HTML advertises the feature only when enabled. An unmarked production shell does not request Chat capabilities.

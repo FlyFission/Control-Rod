@@ -32,7 +32,7 @@ export function request(options, reply) {
           messages: scope.messages,
           stream: true,
           think: false,
-          options: { num_predict: 4096 },
+          options: { num_predict: 8192, num_ctx: 16384 },
         };
   let reject;
   return {

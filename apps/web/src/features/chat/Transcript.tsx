@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useDeferredValue, useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Turn, Citation } from "./client.js";
@@ -17,12 +17,15 @@ export function branch(turns: Turn[], leaf?: string) {
   return path.reverse();
 }
 
-// Render text until complete. No images, embeds, executable diagrams or external navigation.
-// Model-provided reference numbers never become arbitrary links.
-export const Answer = memo(function Answer({ text, complete }: { text: string; complete: boolean }) {
-  if (!complete) return <div className="chat-plain">{text}</div>;
+// No images, embeds, executable diagrams or external navigation, also while text streams in.
+// Model-provided reference numbers never become arbitrary links. A web address is shown as text.
+export const Answer = memo(function Answer({ text }: { text: string }) {
+  // A long answer may take longer to lay out than the next words take to arrive. Typing stays first.
+  const shown = useDeferredValue(text);
   return <div className="chat-answer">
-    <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["a", "img", "input"]} unwrapDisallowed>{text}</Markdown>
+    <Markdown skipHtml remarkPlugins={[remarkGfm]} disallowedElements={["img", "input"]} unwrapDisallowed components={{
+      a: ({ href, children }) => <>{children}{/^https?:/i.test(href ?? "") && String(children) !== href ? ` (${href})` : ""}</>,
+    }}>{shown}</Markdown>
   </div>;
 });
 
@@ -31,4 +34,19 @@ export function References({ citations, open }: { citations: Citation[]; open: (
   return <div className="chat-references">
     {citations.map((c, i) => <button key={i} className="link" onClick={() => open(c)}>[{i + 1}] {c.title} · {c.locator}</button>)}
   </div>;
+}
+
+export function CopyAnswer({ text }: { text: string }) {
+  const [said, setSaid] = useState("");
+  useEffect(() => {
+    if (!said) return;
+    const timer = window.setTimeout(() => setSaid(""), 2000);
+    return () => window.clearTimeout(timer);
+  }, [said]);
+  return <button className="link" onClick={async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setSaid("Copied");
+    } catch { setSaid("Copy failed"); }
+  }}><span aria-live="polite">{said || "Copy"}</span></button>;
 }

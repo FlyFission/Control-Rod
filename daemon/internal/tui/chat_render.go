@@ -130,7 +130,8 @@ const chatHelp = `Chat commands
 /cite N            Read a numbered passage.
 /brief · /preview · /export   Edit, inspect or save your brief locally.
 /hold · /proposals · /withdraw    Manage private holds.
-/challenge         Preview an independent check.
+/challenge         Preview a second opinion.
+/compare           Inspect the latest second opinion in this branch.
 /fork · /refresh   Branch or reload a saved thread.
 /council · /research   Two local models or selected text.
 /stop · Ctrl+C     Request cancellation.

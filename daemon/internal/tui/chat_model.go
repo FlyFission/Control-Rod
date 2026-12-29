@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -31,8 +32,16 @@ func (c ChatState) canSend() bool {
 	return c.Binding.ready() || (c.Binding.paired() && c.Table && c.Source != "")
 }
 
-type ChatCitation struct{ Title, Quote, Locator, Revision, Digest string }
+type ChatCitation struct {
+	ID, SourceID, ExcerptDigest, Authority  string
+	Title, Quote, Locator, Revision, Digest string
+	Date                                    json.RawMessage // distinguish explicit null from missing metadata
+	Historical                              *bool
+}
 type ChatTurn struct {
+	opinionThread                      string
+	original                           *ChatTurn
+	Seats                              []string
 	Lookup                             bool
 	useChallenger                      bool
 	ChallengeOf                        string
@@ -50,7 +59,13 @@ type submittedScope struct {
 	alternate, table, fork    bool
 }
 
+type pendingRestore struct {
+	thread, depth string
+	alternate     bool
+}
+
 type ChatState struct {
+	opening                                         pendingRestore
 	submitted                                       submittedScope
 	Table, UseChallenger                            bool
 	exportPlan                                      chatExportPlan
@@ -260,15 +275,21 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 		}
 		c.Loading = true
 		return s, Action{Kind: ActionChatProposal, Reason: cmd}
+	case "/compare":
+		c.compare()
 	case "/challenge":
 		if reason := c.secondOpinionUnavailable(); reason != "" {
 			c.dialog("Second opinion", reason)
 		} else {
-			scope := "Last question and selected evidence only."
-			if len(c.Turns[len(c.Turns)-1].Citations) == 0 {
-				scope = "Last question only. No sources."
+			last := c.Turns[len(c.Turns)-1]
+			var preview strings.Builder
+			fmt.Fprintf(&preview, "Local · %s\n", c.alternateModel())
+			if len(last.Citations) == 0 {
+				preview.WriteString("No sources. ")
 			}
-			c.dialog("Second opinion", scope+" No answer history.\nLocal · "+c.alternateModel(), "Cancel", "Request independent check")
+			fmt.Fprintf(&preview, "No answer history. Same runtime, mistakes can overlap.\nQuestion · %s", last.Question)
+			writePassages(&preview, last.Citations)
+			c.dialog("Second opinion", preview.String(), "Cancel", "Request second opinion")
 		}
 	case "/research":
 		c.dialog("Research", "Next turn uses selected text only. No web search.", "Cancel", "Use Research")
@@ -428,6 +449,7 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 		case "Refresh":
 			if index == 1 {
 				c.Loading = true
+				c.opening = pendingRestore{c.ThreadID, c.Depth, c.UseChallenger}
 				return s, Action{Kind: ActionChatRestore, Path: c.ThreadID, Reason: "refresh"}
 			}
 		case "Council", "Research":
@@ -442,9 +464,10 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 				c.Notice = c.Depth + " selected for the next message."
 			}
 		case "Threads":
-			if index < len(c.Threads) && c.Draft == "" {
+			if index < len(c.Threads) && c.Draft == "" && c.Source == "" && !c.Busy && !c.Loading {
 				id := c.Threads[index].ID
 				c.Loading = true
+				c.opening = pendingRestore{id, c.Depth, c.UseChallenger}
 				c.Notice = "Opening thread…"
 				return s, Action{Kind: ActionChatRestore, Path: id}
 			}
@@ -513,7 +536,12 @@ func sendChat(s AppState, text string) (AppState, Action) {
 			model = c.alternateModel()
 		}
 		solo := c.UseChallenger && c.twoModels() && c.ChallengeOf == "" && !c.Table && depth != "council"
-		c.Turns = append(c.Turns, ChatTurn{Question: text, State: "pending", ParentTurnID: parent, Depth: depth, ChallengeOf: c.ChallengeOf, Model: model, Lookup: c.Table && c.ChallengeOf == "", useChallenger: solo})
+		turn := ChatTurn{Question: text, State: "pending", ParentTurnID: parent, Depth: depth, ChallengeOf: c.ChallengeOf, Model: model, Lookup: c.Table && c.ChallengeOf == "", useChallenger: solo}
+		if c.ChallengeOf != "" {
+			original := c.Turns[len(c.Turns)-1]
+			turn.original, turn.opinionThread = &original, c.ThreadID
+		}
+		c.Turns = append(c.Turns, turn)
 		c.UseChallenger = false
 		c.Busy, c.Stopping, c.Scroll, c.Stage, c.Notice = true, false, -1, "Waiting for acceptance", ""
 

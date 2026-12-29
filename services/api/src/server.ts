@@ -17,6 +17,7 @@ import { watchDatabase } from "./pg-watch.js";
 import { checkAtStart, updateNoticeFor } from "./update-notice.js";
 import { questionTimeoutFrom } from "./question-timeout.js";
 import { loadStackSecrets, stackSecret } from "./stack-secrets.js";
+import { chatSettings } from "./chat/settings.js";
 import { createShutdownController } from "./shutdown.js";
 
 /**
@@ -188,9 +189,11 @@ if (!(await isRegistered(db))) {
 const origin = process.env.CONTROLROD_ORIGIN ?? `http://localhost:${port}`;
 const sourceConfigPath=process.env.CONTROLROD_PREPARATION_CONFIG;
 const sourceConfig=sourceConfigPath?preparationConfig(readFileSync(sourceConfigPath,"utf8")):{};
+const chat = chatSettings(home, process.env);
 const updateNotice = updateNoticeFor(root, home, process.env.CONTROLROD_RUNNING_COMMIT);
 const app = buildApp({
   ...sourceConfig,
+  ...(chat ? { chat } : {}),
   db,
   root,
   webDir: join(root, "apps", "web", "dist"),

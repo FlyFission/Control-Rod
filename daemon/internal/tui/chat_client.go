@@ -162,14 +162,33 @@ func (c *ChatClient) snapshot(ctx context.Context, id string) ([]ChatTurn, error
 	if !chatID.MatchString(id) {
 		return nil, badChatResponse
 	}
-	var res struct{ Turns []ChatTurn }
+	var res struct {
+		ID    string
+		Turns []ChatTurn
+	}
 	err := c.json(ctx, "threads/"+id, nil, &res)
-	for _, t := range res.Turns {
-		if !chatID.MatchString(t.TurnID) || t.Seq < 0 {
+	if err != nil {
+		return nil, err
+	}
+	if res.ID != id || res.Turns == nil || len(res.Turns) > 200 {
+		return nil, badChatResponse
+	}
+	// Resolve only earlier records in this scoped snapshot. An original
+	// travels with the alternate for inspection, never as a history parent.
+	seen := make(map[string]ChatTurn, len(res.Turns))
+	for i := range res.Turns {
+		t := &res.Turns[i]
+		if !chatID.MatchString(t.TurnID) || t.Seq < 0 || seen[t.TurnID].TurnID != "" ||
+			(t.ParentTurnID != "" && seen[t.ParentTurnID].TurnID == "") ||
+			(!terminalChatState(t.State) && t.State != "running") {
 			return nil, badChatResponse
 		}
+		if original, ok := seen[t.ChallengeOf]; ok && original.ChallengeOf == "" {
+			t.original, t.opinionThread = &original, id
+		}
+		seen[t.TurnID] = *t
 	}
-	return res.Turns, err
+	return res.Turns, nil
 }
 
 func (c *ChatClient) perform(ctx context.Context, out chan<- chatResult, act Action, st ChatState) {
@@ -282,7 +301,7 @@ func terminalChatState(s string) bool {
 // Process complete SSE frames incrementally, checking the contiguous watermark
 // before any output reaches the reducer. A slow renderer applies backpressure.
 func (c *ChatClient) read(ctx context.Context, r chatResult, cursor *int, out chan<- chatResult) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 13*time.Minute) // longer than the server lets one answer run
 	defer cancel()
 	body, err := c.request(ctx, fmt.Sprintf("turns/%s/events?after=%d", r.turn, *cursor), nil)
 	if err != nil {
@@ -447,8 +466,18 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		return
 	}
 	if r.op == "threads" || r.op == "restore" {
+		if !s.Loading || (r.op == "restore" && (r.thread != s.opening.thread || (r.purpose == "refresh" && r.thread != s.ThreadID))) {
+			return
+		}
+		opening := s.opening
+		s.opening = pendingRestore{}
 		s.Loading = false
 		s.Notice = ""
+		// A delayed reply must never move private work to a new thread or branch.
+		if s.Dialog != "" || s.Draft != "" || s.Source != "" || (r.op == "restore" && (opening.depth != s.Depth || opening.alternate != s.UseChallenger)) {
+			s.Notice = "Thread unchanged. Finish editing before switching."
+			return
+		}
 		if r.err != nil {
 			s.Notice = "Unable to read this thread."
 			return
@@ -458,11 +487,10 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 			s.threadList()
 			return
 		}
-		draft, cursor := s.Draft, s.Cursor
 		if r.purpose != "refresh" {
 			s.fresh()
 		}
-		s.ThreadID, s.Turns, s.Scroll, s.Draft, s.Cursor = r.thread, r.turns, -1, draft, cursor
+		s.ThreadID, s.Turns, s.Scroll = r.thread, r.turns, -1
 		if len(s.Turns) > 0 {
 			last := s.Turns[len(s.Turns)-1]
 			s.Turns = chatPath(r.turns, last.TurnID)
@@ -477,7 +505,11 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 					t := r.turns[i]
 					if !parents[t.TurnID] {
 						s.Branches = append(s.Branches, t.TurnID)
-						options = append(options, t.TurnID+" · "+t.Question)
+						label := t.Model
+						if t.ChallengeOf != "" {
+							label = "Second opinion · " + label
+						}
+						options = append(options, label+" · "+t.TurnID+" · "+t.Question)
 					}
 				}
 				s.Turns = r.turns
@@ -496,6 +528,13 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		}
 		saved, last := r.turns[0], &s.Turns[len(s.Turns)-1]
 		if last.TurnID == r.turn && saved.TurnID == r.turn && last.Seq == saved.Seq && last.State == "completed" && saved.State == last.State {
+			// A delayed receipt must not turn a different record into a
+			// completed comparison. Keep the live text and unresolved route.
+			if last.ChallengeOf != "" && (saved.ChallengeOf != last.ChallengeOf || saved.ParentTurnID != last.ParentTurnID ||
+				saved.Question != last.Question || saved.Model != last.Model || saved.Answer != last.Answer ||
+				saved.Lookup || saved.Seats != nil || !samePassages(saved.Citations, last.Citations)) {
+				return
+			}
 			last.Depth, last.Reason, last.Model = saved.Depth, saved.Reason, saved.Model
 		}
 		return

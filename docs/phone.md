@@ -31,9 +31,9 @@ On a phone, Chat fills the screen. The top row also shows how many cards wait on
 
 Open it from the new icon. It keeps its own sign-in, so it may ask for the passkey once more.
 
-## Turn on Chat
+## Choose a model
 
-Chat is an opt-in pilot: read [chat-pilot.md](chat-pilot.md) first for its setup and limits. It is on when Control Rod starts with `CONTROLROD_CHAT=1`, and it answers with the local model named in `CONTROLROD_CHAT_MODEL`. With Chat off, the Home Screen app opens the Board.
+Chat is on, and it is the first screen once it has a model. [chat-pilot.md](chat-pilot.md) covers choosing one. Until then the Home Screen app opens the Board.
 
 ## Day to day
 

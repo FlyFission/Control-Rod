@@ -22,7 +22,7 @@ async function openChat(page: Page) {
     if (route.request().resourceType() === "document") return route.fallback();
     const path = new URL(route.request().url()).pathname;
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "test-model", challenge: false }));
-    if (path === "/chat/threads/thread") return route.fulfill(json({ turns: [turn], proposals: [] }));
+    if (path === "/chat/threads/thread") return route.fulfill(json({ id: "thread", turns: [turn], proposals: [] }));
     throw new Error("Unexpected Chat request " + path);
   });
   await page.goto("/chat/thread");

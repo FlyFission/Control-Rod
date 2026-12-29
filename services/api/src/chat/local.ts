@@ -2,10 +2,23 @@ import { request, type IncomingMessage } from "node:http";
 import { createHash } from "node:crypto";
 import { readTable } from "./revision.js";
 import { Refusal } from "../refusal.js";
-import { retrieveEvidence, type Citation } from "./evidence.js";
+import { retrieveEvidence, wholeText, type Citation } from "./evidence.js";
 
 export type Message = { role: "system" | "user" | "assistant"; content: string };
 export type Provider = (model: string, messages: Message[], signal: AbortSignal) => AsyncIterable<string>;
+/** A failure the person can act on. Its message is shown with the answer. */
+export class ChatFailure extends Error {}
+/** The most one answer may write, in tokens. Long enough for a full document section. */
+export const MAX_ANSWER_TOKENS = 8192;
+export const TOO_LONG = "The answer reached its length limit. Ask it to continue.";
+export const noModel = (model: string) => `"${model}" is not on the model server. Choose an installed model.`;
+/** Says which part of the connection to the model server failed. */
+export function serverDown(error: unknown): Error {
+  return (error as NodeJS.ErrnoException).code === "ECONNREFUSED"
+    ? new ChatFailure("The model server on this computer is not running. Start it, then retry.")
+    : (error as Error);
+}
+
 export const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 export function reject(message: string): never {
   throw new Refusal(400, "bad-chat-input", message);
@@ -15,6 +28,10 @@ export function checked(s: unknown, max: number): string {
     reject("Expected bounded, non-empty text.");
   return s;
 }
+
+// Questions about a text as a whole share few words with it, so matching passages would miss them.
+const aboutWholeText =
+  /\b(?:summar\w*|tl;?dr|overview|outline|gist|key (?:points?|takeaways?)|main (?:points?|ideas?)|action items|proofread|rewrite|translate|critique|feedback|what (?:is|does) (?:this|it)\b|(?:explain|review|read) (?:this|it|the (?:file|text|document|report|attachment)))/i;
 
 export function prepare(body: Record<string, unknown>) {
   const question = checked(body.question, 8192);
@@ -44,19 +61,13 @@ export function prepare(body: Record<string, unknown>) {
     const text = checked(item.text, 32768);
     return { text, title: checked(item.title, 512), id: "file-" + index, revision: digest(text) };
   });
-  const needsSource =
-    /\b(cite|according to|this (?:file|report|record)|source for|latest|current (?:price|version|status)|as of today|search the web|news today|live results)\b/i.test(
-      question,
-    );
   const compare =
     sources.length > 1 &&
     /\b(compare|contrast|conflict(?:s|ing)?|disagree|differences?|reconcile|research|versus|vs)\b/i.test(question);
   // Automatic depth can spend at most one local call. A second seat always requires selection.
   const depth =
-    wanted !== "auto" ? wanted : compare ? "research" : sources.length || needsSource ? "grounded" : "quick";
-  if (needsSource && !sources.length && !body.challengeOf)
-    reject("Attach the source first. Live web access is disabled.");
-  if (depth === "quick" && (sources.length || needsSource))
+    wanted !== "auto" ? wanted : compare ? "research" : sources.length ? "grounded" : "quick";
+  if (depth === "quick" && sources.length)
     reject("Choose Grounded and attach the source for this question.");
   if (depth !== "quick" && depth !== "council" && !sources.length && !body.challengeOf)
     reject("Select source text first. Public search is disabled.");
@@ -78,11 +89,31 @@ export function prepare(body: Record<string, unknown>) {
     if (citations.length > 6) reject("Name the column to narrow this lookup.");
     return { question, key, depth, citations, lookup: true };
   }
-  const citations = retrieveEvidence(question, sources, 6, depth === "research" || depth === "council");
+  const whole = aboutWholeText.test(question) ? wholeText(sources, 6) : [];
+  const citations = whole.length ? whole : retrieveEvidence(question, sources, 6, depth === "research" || depth === "council");
   return { question, key, depth, citations };
 }
 
+/** What the model is asked. Without passages this is an ordinary conversation: mentioning evidence that
+ * is not there makes models refuse plain questions. */
 export function prompt(question: string, citations: Citation[], history: Message[], depth = "quick"): Message[] {
+  const council =
+    depth === "council"
+      ? " Give an independent assessment. Identify a concrete weakness and a check that could change your conclusion. Do not claim consensus or verification."
+      : "";
+  if (!citations.length)
+    return [
+      {
+        role: "system",
+        content:
+          `Today is ${new Date().toLocaleDateString("en-US", { dateStyle: "full" })}. ` +
+          "You are a helpful, knowledgeable assistant in a private chat. Answer directly, in Markdown where it helps, at the length the question calls for. " +
+          "You cannot run tools, browse the web or take action. Never claim to have done so. Do not invent engineering values. If an answer depends on recent events or live data, say your knowledge may be out of date, then give what you know." +
+          council,
+      },
+      ...history,
+      { role: "user", content: question },
+    ];
   return [
     {
       role: "system",
@@ -91,9 +122,7 @@ export function prompt(question: string, citations: Citation[], history: Message
         (depth === "research"
           ? " Compare the selected sources. Lead with the strongest supported finding, cite each point, show material disagreement and name missing evidence. No outside sources are available."
           : "") +
-        (depth === "council"
-          ? " Give an independent assessment. Identify a concrete weakness and a check that could change your conclusion. Do not claim consensus or verification."
-          : ""),
+        council,
     },
     ...history,
     {
@@ -132,13 +161,13 @@ export const ollama: Provider = async function* (model, messages, signal) {
         (response) => {
           if (response.statusCode !== 200) {
             response.destroy();
-            reject(new Error("Local model unavailable"));
+            reject(response.statusCode === 404 ? new ChatFailure(noModel(model)) : new Error("Local model unavailable"));
             return;
           }
           resolve(response);
         },
       );
-      req.on("error", reject);
+      req.on("error", (error) => reject(serverDown(error)));
       req.end(JSON.stringify(body));
     });
   const meta = await post("show", { model });
@@ -149,7 +178,7 @@ export const ollama: Provider = async function* (model, messages, signal) {
   }
   const data = JSON.parse(info);
   if (data.remote_host || data.remote_model || !data.model_info) throw new Error("local model required");
-  const response = await post("chat", { model, messages, stream: true, think: false, options: { num_predict: 4096 } });
+  const response = await post("chat", { model, messages, stream: true, think: false, options: { num_predict: MAX_ANSWER_TOKENS, num_ctx: 16384 } });
 
   let pending = "";
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -164,7 +193,7 @@ export const ollama: Provider = async function* (model, messages, signal) {
       const event = JSON.parse(line);
       if (event.error || event.message?.tool_calls?.length) throw new Error("invalid provider response");
       if (typeof event.message?.content === "string" && event.message.content) yield event.message.content;
-      if (event.done_reason === "length") throw new Error("truncated");
+      if (event.done_reason === "length") throw new ChatFailure(TOO_LONG);
       if (event.done === true) return;
     }
   }

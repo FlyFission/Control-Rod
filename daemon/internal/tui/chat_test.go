@@ -307,7 +307,7 @@ func TestChatRecoverExpiredCursor(t *testing.T) {
 		case "/chat/turns/tr/events?after=0":
 			w.WriteHeader(410)
 		case "/chat/threads/th":
-			fmt.Fprint(w, `{"turns":[{"turnId":"tr","question":"q","answer":"saved","seq":4,"state":"running"}]}`)
+			fmt.Fprint(w, `{"id":"th","turns":[{"turnId":"tr","question":"q","answer":"saved","seq":4,"state":"running"}]}`)
 		case "/chat/turns/tr/events?after=4":
 			fmt.Fprint(w, "data: {\"turnId\":\"tr\",\"seq\":5,\"kind\":\"finished\",\"state\":\"cancelled\"}\n\n")
 		default:

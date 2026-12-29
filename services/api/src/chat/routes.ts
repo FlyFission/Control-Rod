@@ -9,7 +9,7 @@ import { command } from "../commands/executor.js";
 import { sessionUser } from "../auth.js";
 import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
-import { checked, digest, ollama, prepare, prompt, reject, type Message, type Provider } from "./local.js";
+import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, type Message, type Provider } from "./local.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
 
@@ -32,7 +32,14 @@ type Turn = {
   events: Frame[];
 };
 type Body = Record<string, unknown>;
-export type ChatOptions = { model: string; challenger?: string; provider?: Provider };
+export type ChatOptions = { model: string; challenger?: string; provider?: Provider; detect?: () => Promise<string> };
+/** How long Chat waits: for the first words (a large model may be loading), between words, and in all. */
+const FIRST_WORDS_MS = 180_000;
+const NEXT_WORDS_MS = 60_000;
+const WHOLE_ANSWER_MS = 720_000;
+/** How much of the conversation goes along with a question, in characters. */
+const HISTORY_CHARS = 24_000;
+
 function payload(req: FastifyRequest): Body {
   if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) reject("Expected a JSON object.");
   return req.body as Body;
@@ -49,7 +56,13 @@ function conflict(reason: string): never {
 }
 const view = ({ events, ...turn }: Turn) => turn;
 
-export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, schemas: Ajv2020) {
+const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
+
+export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions, schemas: Ajv2020) {
+  // Keep the live routes and the qualification probe consistent about implicit tags.
+  const options = { ...configured };
+  if (!options.challenger?.trim() || modelTag(options.challenger) === modelTag(options.model))
+    delete options.challenger;
   const validateStart = schemas.getSchema("ChatStart.json");
   const validateExchange = schemas.getSchema("ChatExchange.json");
   if (!validateStart || !validateExchange) throw new Error("Regenerate the Chat API contract before starting.");
@@ -162,6 +175,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
   });
   app.get("/capabilities", async (req) => {
     const a = await actor(req);
+    // No model was named: use one that is installed. Asked again until there is one, so that
+    // starting the model server is enough.
+    if (!options.model.trim() && options.detect) options.model = await options.detect().catch(() => "");
     return {
       enabled: true,
       model: options.model,
@@ -276,8 +292,18 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
       await save(a, t);
       commits.emit(t.turnId);
     };
-    const timer = setTimeout(() => ctrl.abort(), 120000);
+    let timer: NodeJS.Timeout | undefined;
+    const within = (ms: number, message: string) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => ctrl.abort(new ChatFailure(message)), ms);
+    };
+    const deadline = setTimeout(
+      () => ctrl.abort(new ChatFailure("The answer took too long and was stopped. Ask it to continue.")),
+      WHOLE_ANSWER_MS,
+    );
+    let failure = "Local inference failed. Check the installed model.";
     let checking = false;
+    let misses = 0;
     const check = async () => {
       if (!(await same(req, a)) || (await stopped(db, a))) ctrl.abort();
       ctrl.signal.throwIfAborted();
@@ -286,7 +312,15 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
       if (checking) return;
       checking = true;
       void check()
-        .catch(() => ctrl.abort())
+        .then(() => {
+          misses = 0;
+        })
+        // A brief database pause does not end an answer. Five seconds without a check does.
+        .catch((error: unknown) => {
+          // Signed out, revoked or stopped: end at once.
+          if (error instanceof Refusal || ctrl.signal.aborted) ctrl.abort();
+          else if (++misses >= 20) ctrl.abort(new ChatFailure("Control Rod could not reach its database. Retry."));
+        })
         .finally(() => {
           checking = false;
         });
@@ -321,10 +355,12 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
           if (t.seats)
             await emit({ kind: "stage", text: "Council · " + seat + " · " + (t.seats.indexOf(seat) + 1) + " of 2" });
           let received = false;
+          within(FIRST_WORDS_MS, "The model did not start answering in three minutes. Check the model server, then retry.");
           let buffer = "",
             last = 0;
           for await (const part of generate(seat, structuredClone(messages), ctrl.signal)) {
             ctrl.signal.throwIfAborted();
+            within(NEXT_WORDS_MS, "The model stopped partway through. Retry, or ask it to continue.");
             if (/[\u0000\p{Cs}]/u.test(part)) throw new Error("invalid output");
             if (!part || (!received && !part.trim())) continue;
             if (!received && t.seats)
@@ -332,7 +368,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
             received = true;
             buffer += part;
             if (t.answer.length + buffer.length > 65536 || t.seq > 4096) throw new Error("limit");
-            if (Date.now() - last >= 30 || buffer.length >= 512) {
+            // Every part is saved with the whole answer, so a long answer is saved less often.
+            if (Date.now() - last >= (t.seq < 300 ? 30 : t.seq < 1000 ? 100 : 250) || buffer.length >= 512) {
               await emit({ kind: "delta", text: buffer });
               buffer = "";
               last = Date.now();
@@ -344,16 +381,23 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
       }
       await check();
       t.state = t.answer.trim() ? "completed" : "failed";
-    } catch {
-      t.state = ctrl.signal.aborted ? "cancelled" : "failed";
+    } catch (error) {
+      const cause: unknown = ctrl.signal.aborted ? ctrl.signal.reason : error;
+      if (cause instanceof ChatFailure) failure = cause.message;
+      t.state = ctrl.signal.aborted && !(cause instanceof ChatFailure) ? "cancelled" : "failed";
+      if (t.state === "failed") {
+        t.reason = failure;
+        app.log.warn({ turn: t.turnId, model: t.model, cause: (cause as Error)?.message }, "Chat answer failed");
+      }
     } finally {
       clearInterval(poll);
       clearTimeout(timer);
+      clearTimeout(deadline);
       try {
         await emit({
           kind: "finished",
           state: t.state,
-          text: t.state === "failed" ? "Local inference failed. Check the installed model." : "",
+          text: t.state === "failed" ? failure : "",
         });
       } finally {
         live.delete(t.turnId);
@@ -465,14 +509,21 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
         t.model = "Source check";
         t.reason = "No matching passages. No model call.";
       } else if (depth === "quick") {
+        // The whole visible conversation, newest first, as far as it fits. A stopped or failed answer
+        // counts with the words it has, so "continue" works.
         let next = parent;
-        while (next && history.length < 12) {
+        let room = HISTORY_CHARS;
+        while (next) {
           const p = past.find((x) => x.turnId === next);
-          if (!p || p.state !== "completed" || p.depth !== "quick" || p.model !== t.model || p.challengeOf) break;
-          history.unshift(
-            { role: "user", content: p.question },
-            { role: "assistant", content: p.answer.slice(0, 4096) },
-          );
+          if (!p || p.state === "running") break;
+          const answer = p.answer.trim();
+          room -= p.question.length + answer.length;
+          if (room < 0 && history.length) break;
+          if (answer)
+            history.unshift(
+              { role: "user", content: p.question },
+              { role: "assistant", content: answer.length > HISTORY_CHARS ? answer.slice(-HISTORY_CHARS) : answer },
+            );
           next = p.parentTurnId;
         }
       }
@@ -522,6 +573,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
     if (!Number.isSafeInteger(after) || after < 0 || after > t.seq) reject("Invalid cursor.");
     async function* frames() {
       let dirty = true;
+      let written = Date.now();
       let resume: (() => void) | undefined;
       const wake = () => {
         dirty = true;
@@ -537,9 +589,15 @@ export function chatRoutes(app: FastifyInstance, db: Db, options: ChatOptions, s
           t = await turn(a, id);
           for (const event of t.events.slice(after)) {
             if (!(await same(req, a))) return;
+            written = Date.now();
             yield "data: " + JSON.stringify({ ...event, turnId: id, seq: ++after }) + "\n\n";
           }
           if (t.state !== "running") return;
+          // A comment frame: lets a client tell a quiet model from a dead connection.
+          if (Date.now() - written > 15000) {
+            written = Date.now();
+            yield ": waiting\n\n";
+          }
           if (!dirty && !reply.raw.destroyed) {
             // Periodically recheck identity and durable state even on a stalled socket.
             await new Promise<void>((resolve) => {

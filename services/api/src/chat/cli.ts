@@ -74,20 +74,24 @@ export async function* jsonLines(run: Run, cwd: string): AsyncGenerator<Record<s
     child.once("error", () => resolve(-1));
     child.once("close", resolve);
   });
-  const kill = (signal: NodeJS.Signals) => {
+  // True while anything in the group still runs. A launcher may leave its worker behind.
+  const kill = (signal: NodeJS.Signals): boolean => {
     try {
-      if (process.platform === "win32" || !child.pid) child.kill(signal);
-      else process.kill(-child.pid, signal);
+      if (process.platform === "win32" || !child.pid) return child.kill(signal);
+      return process.kill(-child.pid, signal);
     } catch {
-      /* already gone */
+      return false;
     }
   };
+  let stopping = false;
   const stop = () => {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    kill("SIGTERM");
-    const force = setTimeout(() => kill("SIGKILL"), 1500);
-    force.unref();
-    void closed.then(() => clearTimeout(force));
+    if (stopping) return;
+    stopping = true;
+    if (!kill("SIGTERM")) return void child.stdout.destroy();
+    setTimeout(() => {
+      kill("SIGKILL");
+      child.stdout.destroy();
+    }, 1500);
   };
   run.signal?.addEventListener("abort", stop, { once: true });
   child.stdin.on("error", () => undefined);

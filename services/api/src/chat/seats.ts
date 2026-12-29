@@ -21,10 +21,10 @@ export type Seat = {
 };
 
 /** A model on this computer, as a seat. */
-export function localSeat(id: string, model: () => Promise<string>, provider: Provider): Seat {
+export function localSeat(id: string, model: () => Promise<string>, provider: Provider, called = "On this computer"): Seat {
   return {
     id,
-    name: "On this computer",
+    name: called,
     by: "This computer",
     place: "local",
     web: false,

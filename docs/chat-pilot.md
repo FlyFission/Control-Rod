@@ -52,7 +52,7 @@ Save `chat.json` in the Control Rod data folder (`~/.controlrod`) and restart Co
 }
 ```
 
-`seats` picks a model for an assistant, or `false` leaves it out. `server` and `model` choose the model on this computer: leave them out to use the newest one in [Ollama](https://ollama.com), or point at oMLX, LM Studio, llama.cpp or vLLM. The server address must be on this computer. `{"enabled": false}` switches Chat off, and Control Rod then opens on the Board. `CONTROLROD_CHAT_LOCAL_URL`, `CONTROLROD_CHAT_MODEL` and `CONTROLROD_CHAT=0` do the same and win over the file. The terminal still opens Chat only with `CONTROLROD_CHAT=1`.
+`seats` picks a model for an assistant, or `false` leaves it out. Add `"challenger"` with another model name to seat a second local model. `server` and `model` choose the model on this computer: leave them out to use the newest one in [Ollama](https://ollama.com), or point at oMLX, LM Studio, llama.cpp or vLLM. The server address must be on this computer. `{"enabled": false}` switches Chat off, and Control Rod then opens on the Board. `CONTROLROD_CHAT_LOCAL_URL`, `CONTROLROD_CHAT_MODEL` and `CONTROLROD_CHAT=0` do the same and win over the file. The terminal still opens Chat only with `CONTROLROD_CHAT=1`.
 
 **Terminal command change** · Even with Chat off, `/code` selects Code and `/c` no longer starts a coding agent. Use the exact `/agent` command in Code to launch one. Select a view with the Chat and Code controls or type `/chat` and `/code`. Switching views does not move private conversation text into a task.
 

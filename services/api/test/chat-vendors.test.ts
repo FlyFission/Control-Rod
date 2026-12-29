@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { jsonLines } from "../src/chat/cli.js";
 import { claudeSeat } from "../src/chat/claude.js";
 import { chatGptSeat } from "../src/chat/codex.js";
 import { geminiSeat } from "../src/chat/gemini.js";
@@ -132,6 +133,27 @@ test.each([
   program("claude", claude(init, rest));
   await expect(gather(claudeSeat(dir))).rejects.toThrow(message);
   expect(leftovers()).toEqual([]);
+});
+
+test("Stop ends a worker whose launcher already left, even one that ignores the first request", async () => {
+  const worker = `process.on("SIGTERM", () => {}); process.stdout.write('{"pid":' + process.pid + '}\\n'); setInterval(() => {}, 1000);`;
+  const launcher = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(worker)}], { stdio: ["ignore", "inherit", "ignore"] }).unref(); setTimeout(() => process.exit(0), 50);`;
+  const stop = new AbortController();
+  let pid = 0;
+  const reading = (async () => {
+    for await (const line of jsonLines({ program: process.execPath, args: ["-e", launcher], name: "Test", signal: stop.signal }, dir)) {
+      pid = Number(line.pid);
+      setTimeout(() => stop.abort(new Error("stopped")), 300);
+    }
+  })();
+  await expect(reading).rejects.toThrow();
+  await expect.poll(() => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  }, { timeout: 5000 }).toBe(false);
 });
 
 test("Claude never reads a private page", async () => {

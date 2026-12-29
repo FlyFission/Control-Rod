@@ -47,6 +47,7 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
   const model = pick("CONTROLROD_CHAT_MODEL", "model");
   const provider = server ? openAiLocal(server) : ollama;
   const seats = saved.seats && typeof saved.seats === "object" ? (saved.seats as Record<string, unknown>) : {};
+  const challenger = pick("CONTROLROD_CHAT_CHALLENGER", "challenger");
   const seat = (id: string, make: (model?: string) => Seat): Seat[] => {
     const chosen = seats[id];
     if (chosen === false) return [];
@@ -56,7 +57,7 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
   };
   return {
     model,
-    challenger: pick("CONTROLROD_CHAT_CHALLENGER", "challenger"),
+    challenger,
     provider,
     detect: () => firstModel(server),
     seats: [
@@ -64,6 +65,10 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
       ...seat("claude", (m) => claudeSeat(home, m)),
       ...seat("gemini", (m) => geminiSeat(home, m)),
       ...seat("local", (m) => localSeat("local", async () => m ?? (model || (await firstModel(server))), provider)),
+      // A second model on this computer keeps Council and second opinions available without any cloud assistant.
+      ...(challenger && challenger !== model
+        ? seat("local", () => localSeat("local-2", async () => challenger, provider, "Second local model"))
+        : []),
     ],
   };
 }

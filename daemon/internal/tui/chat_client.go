@@ -301,7 +301,7 @@ func terminalChatState(s string) bool {
 // Process complete SSE frames incrementally, checking the contiguous watermark
 // before any output reaches the reducer. A slow renderer applies backpressure.
 func (c *ChatClient) read(ctx context.Context, r chatResult, cursor *int, out chan<- chatResult) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 13*time.Minute) // longer than the server lets one answer run
 	defer cancel()
 	body, err := c.request(ctx, fmt.Sprintf("turns/%s/events?after=%d", r.turn, *cursor), nil)
 	if err != nil {

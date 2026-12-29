@@ -245,13 +245,15 @@ function useSession() {
     queryKey: ["chat", "capabilities"], queryFn: chat.capabilities, retry: false,
     enabled: probe, staleTime: 60000,
   });
+  // A phone often wakes before its connection does: keep Chat on screen unless access was refused.
+  const refused = caps.isError && (!caps.data || caps.error instanceof ApiError && [401, 403].includes(caps.error.status));
   const [memory] = useState(() => ({
     drafts: new Map<string, Draft>(), scroll: new Map<string, number>(), branches: new Map<string, string>(),
     code: { to: "/" as "/", hash: "", search: {} }, chat: "/chat",
     cardTabs: new Map<string, string>(),
   }));
-  return useMemo(() => ({ caps: probe && !caps.isError && caps.data?.enabled === true ? caps.data : undefined, loading: probe && caps.isPending, memory }),
-    [probe, caps.isError, caps.data, caps.isPending, memory]);
+  return useMemo(() => ({ caps: probe && !refused && caps.data?.enabled === true ? caps.data : undefined, loading: probe && caps.isPending, memory }),
+    [probe, refused, caps.data, caps.isPending, memory]);
 }
 const DestinationContext = createContext<ReturnType<typeof useSession> | null>(null);
 const Context = createContext<(ReturnType<typeof useSession> & { run: ReturnType<typeof useChatRun> }) | null>(null);
@@ -289,6 +291,8 @@ export function useDestinations(path: string) {
   const navigate = useNavigate();
   const onChat = /^\/chat(?:\/|$)/.test(path);
   const enabled = session?.caps?.enabled === true;
+  const ready = enabled && !!session?.caps?.model.trim();
+  const settled = !!session && !session.loading;
   if (session) {
     if (onChat) session.memory.chat = path;
     else if ((path === "/" && !launch) || path.startsWith("/packages/")) {
@@ -296,9 +300,11 @@ export function useDestinations(path: string) {
     }
   }
   useEffect(() => {
-    if (enabled && launch) {
-      void navigate({ to: "/chat", replace: true });
-    }
-  }, [enabled, launch, navigate]);
-  return { enabled, onChat, launching: launch && (enabled || session?.loading) };
+    if (!launch || !settled) return;
+    // Chat is the standard opening. Reloading the Board stays on the Board, and so does a computer
+    // with no model yet, where the Board is the more useful place to start.
+    const reloaded = (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
+    void navigate({ to: ready && !reloaded ? "/chat" : "/", replace: true });
+  }, [settled, ready, launch, navigate]);
+  return { enabled, onChat, launching: launch && (ready || session?.loading) };
 }

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { restartedApp, startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
-import type { Message } from "../src/chat/local.js";
+import { ChatFailure, type Message } from "../src/chat/local.js";
 let h: Harness, cookie: string;
 const packets: Message[][] = [];
 let resume: () => void;
@@ -280,14 +280,13 @@ test("Auto compares several sources once and a solo seat override applies only t
     { depth: "council", seat: "primary" },
     { seat: "unknown" },
     { challengeOf: one.turnId, seat: "challenger" },
-    { question: "search the web", depth: "council" },
   ]) {
     expect((await post(url, { question, requestKey: "bad", ...bad })).statusCode).toBe(400);
   }
   expect(packets.length - before).toBe(3);
 });
 
-test("equivalent reordered requests replay and model switches leave earlier context behind", async () => {
+test("equivalent reordered requests replay, and another model picks up the same conversation", async () => {
   const url = "threads/" + (await open()) + "/turns";
   const one = await post(url, { question: "primary context", requestKey: "one" });
   expect(one.statusCode, one.body).toBe(202);
@@ -298,8 +297,11 @@ test("equivalent reordered requests replay and model switches leave earlier cont
   expect(different.statusCode).toBe(409);
   const next = await post(url, { requestKey: "two", question: "new", seat: "challenger" });
   await read("turns/" + next.json().turnId + "/events");
-  expect(packets.at(-1)).toHaveLength(2);
-  expect(JSON.stringify(packets.at(-1))).not.toContain("primary context");
+  expect(packets.at(-1)!.slice(1)).toEqual([
+    { role: "user", content: "primary context" },
+    { role: "assistant", content: "First useful words and the rest." },
+    { role: "user", content: "new" },
+  ]);
   expect((await read("turns/" + one.json().turnId + "/events?after=1.0")).statusCode).toBe(400);
 });
 
@@ -325,4 +327,63 @@ test("a completed Council requires actual text from both models", async () => {
   const path = "turns/" + result.json().turnId;
   await read(path + "/events");
   expect((await read(path)).json()).toMatchObject({ state: "failed", answer: expect.stringContaining("First useful words") });
+});
+
+test("a stopped answer stays in the conversation, so the next question can build on it", async () => {
+  const url = "threads/" + (await open()) + "/turns";
+  const first = (await post(url, { question: "please cancel this", requestKey: "s1" })).json().turnId;
+  await expect.poll(async () => (await read("turns/" + first)).json().answer).toBe("First useful words");
+  await post("turns/" + first + "/cancel");
+  const next = (await post(url, { question: "continue", requestKey: "s2" })).json().turnId;
+  await read("turns/" + next + "/events");
+  expect(packets.at(-1)!.slice(1)).toEqual([
+    { role: "user", content: "please cancel this" },
+    { role: "assistant", content: "First useful words" },
+    { role: "user", content: "continue" },
+  ]);
+});
+
+test("everyday words such as latest or this report are ordinary questions, sent as typed", async () => {
+  const url = "threads/" + (await open()) + "/turns";
+  const question = "What is the latest thinking on this report format?";
+  const r = await post(url, { question, requestKey: "plain" });
+  expect(r.statusCode, r.body).toBe(202);
+  await read("turns/" + r.json().turnId + "/events");
+  expect(packets.at(-1)!.at(-1)).toEqual({ role: "user", content: question });
+  expect(packets.at(-1)![0]!.content).not.toMatch(/passage|evidence/i);
+});
+
+test("asking for a summary sends the whole attached text, in order", async () => {
+  const url = "threads/" + (await open()) + "/turns";
+  const text = Array.from({ length: 400 }, (_, i) => `Line ${i + 1} of the memo.`).join("\n");
+  const r = await post(url, { question: "Summarize this", requestKey: "whole", sources: [{ title: "Memo", text }] });
+  await read("turns/" + r.json().turnId + "/events");
+  const { passages } = JSON.parse(packets.at(-1)!.at(-1)!.content);
+  expect(passages.length).toBeGreaterThan(1);
+  expect(passages.map((p: { quote: string }) => p.quote).join("\n")).toBe(text);
+  // The locator names the line each passage starts on.
+  for (const p of passages) expect(p.quote.split("\n")[0]).toBe(`Line ${p.location.slice(1)} of the memo.`);
+});
+
+test("a failure says what to do about it", async () => {
+  const id = await open();
+  const app = restartedApp(h.db, process.cwd() + "/../..", {
+    model: "",
+    detect: async () => "found",
+    provider: async function* (model) {
+      yield "Started with " + model;
+      throw new ChatFailure("Start the model server.");
+    },
+  });
+  const inject = (url: string, payload?: object) =>
+    app.inject({ url: "/chat/" + url, method: payload ? "POST" : "GET", headers: { cookie, origin: ORIGIN }, ...(payload ? { payload } : {}) });
+  try {
+    expect((await inject("capabilities")).json()).toMatchObject({ enabled: true, model: "found" });
+    const { turnId } = (await inject("threads/" + id + "/turns", { question: "hi", requestKey: "f" })).json();
+    const events = (await inject("turns/" + turnId + "/events")).body;
+    expect(events).toContain("Start the model server.");
+    expect((await inject("turns/" + turnId)).json()).toMatchObject({ state: "failed", answer: "Started with found", reason: "Start the model server." });
+  } finally {
+    await app.close();
+  }
 });

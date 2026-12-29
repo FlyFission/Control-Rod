@@ -29,6 +29,7 @@ export const chat = {
   capabilities: () => call<Schema["Chat.ChatCapabilities"]>("GET", "/chat/capabilities"),
   history: () => call<Success<"Chat_list">>("GET", "/chat/threads"),
   create: () => call<Success<"Chat_create">>("POST", "/chat/threads", {}),
+  remove: (id: string) => call<{ deleted: true }>("DELETE", "/chat/threads/" + enc(id)),
   read: (id: string) => call<Schema["Chat.ChatThread"]>("GET", "/chat/threads/" + enc(id)),
   start: (id: string, body: Schema["Chat.ChatStart"]) =>
     call<Schema["Chat.ChatAttempt"]>("POST", "/chat/threads/" + enc(id) + "/turns", body),
@@ -44,13 +45,24 @@ export const chat = {
 
 /** A read is replayable. A generation is never retried by the reader. */
 export async function stream(id: string, after: number, signal: AbortSignal, emit: (event: ChatEvent) => void) {
-  const response = await openResponse("/chat/turns/" + enc(id) + "/events?after=" + after,
-    { signal, headers: { accept: "text/event-stream" }, cache: "no-store" });
-  if (!response.ok || !response.body) throw new ApiError(response.status, "unavailable", "Cannot read the answer.");
-  await readEvents(response.body, after, emit, id);
+  // The server writes at least every 15 seconds. A quiet connection is a dead one, common on a phone
+  // that changed networks, and nothing else reports it.
+  const quiet = new AbortController();
+  let timer = window.setTimeout(() => quiet.abort(), QUIET_MS);
+  const heard = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => quiet.abort(), QUIET_MS);
+  };
+  try {
+    const response = await openResponse("/chat/turns/" + enc(id) + "/events?after=" + after,
+      { signal: AbortSignal.any([signal, quiet.signal]), headers: { accept: "text/event-stream" }, cache: "no-store" });
+    if (!response.ok || !response.body) throw new ApiError(response.status, "unavailable", "Cannot read the answer.");
+    await readEvents(response.body, after, emit, id, heard);
+  } finally { window.clearTimeout(timer); }
 }
+const QUIET_MS = 45_000;
 
-export async function readEvents(body: ReadableStream<Uint8Array>, after: number, emit: (event: ChatEvent) => void, turnId?: string) {
+export async function readEvents(body: ReadableStream<Uint8Array>, after: number, emit: (event: ChatEvent) => void, turnId?: string, heard?: () => void) {
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let buffer = "";
@@ -59,6 +71,7 @@ export async function readEvents(body: ReadableStream<Uint8Array>, after: number
     for (;;) {
       const { value, done } = await reader.read();
       if (done) throw new Error("Connection closed before the answer finished.");
+      heard?.();
       buffer += decoder.decode(value, { stream: true });
       if (buffer.length > 1_048_576) throw new Error("Oversized event buffer.");
       const frames = buffer.split(/\r?\n\r?\n/);

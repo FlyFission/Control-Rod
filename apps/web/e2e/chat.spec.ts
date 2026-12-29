@@ -82,6 +82,7 @@ test("neutral launch opens Chat, explicit Board and card routes stay in Code", a
   await page.route("**/chat/capabilities", route => route.fulfill(json({ enabled: true, model: "local", challenge: false })));
   await page.goto("/?launch=1");
   await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+  await expect(page).toHaveURL(/\/chat$/);
   await page.goto("/board");
   await expect(page).toHaveURL(/\/$/);
   await page.goto("/packages/WP-0007#runs");
@@ -187,11 +188,12 @@ for (const end of ["reopen", "stop", "snapshot failure"] as const) {
     await page.goto("/chat/t");
     const button = (name: string) => page.getByRole("button", { name, exact: true });
     const input = page.getByRole("textbox", { name: "Message" });
+    await expect(button("Reconnect")).toBeVisible();
     if (end === "snapshot failure") {
-      await expect(page.getByText("Conversation unavailable")).toBeVisible();
-      await expect(page.getByText("Find the reference")).toHaveCount(0);
+      // A refresh that fails leaves the saved conversation on screen, with Stop in reach.
+      await expect(page.getByText("Find the reference").last()).toBeVisible();
       await expect(button("Stop")).toBeEnabled();
-    } else await expect(button("Reconnect")).toBeVisible();
+    }
     expect(reads).toBe(3);
     await expect.poll(() => snapshots).toBeGreaterThan(1);
     const before = snapshots;
@@ -272,4 +274,52 @@ test("compare saved opinions by keyboard and inspect frozen passages without sen
     await expect(compare).toBeFocused();
   }
   expect(requests).toEqual([]);
+});
+
+test("without a model the Board opens first, and Chat is one press away with the way to add one", async ({ page }) => {
+  await mockChatApp(page);
+  let model = "";
+  await page.route("**/chat/capabilities", route => route.fulfill(json({ enabled: true, model, challenge: false })));
+  await page.goto("/?launch=1");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("navigation", { name: "Places" })).toBeVisible();
+  await page.getByRole("link", { name: "Chat", exact: true }).click();
+  await page.getByRole("button", { name: "Set up a model" }).click();
+  model = "found-model";
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect(page.getByRole("button", { name: /Model · Local · found-model/ })).toBeVisible();
+});
+
+test("copy an answer, and delete a conversation in two presses", async ({ page, context, browserName }) => {
+  if (browserName === "chromium") await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await mockChatApp(page);
+  const answer = "Read the [guide](https://example.com/guide).";
+  const turn = { turnId: "first", parentTurnId: null, question: "Where?", answer, model: "m", depth: "quick", reason: "", seq: 2, citations: [], state: "completed" };
+  const deleted: string[] = [];
+  await page.route("**/chat/**", route => {
+    const req = route.request();
+    if (req.resourceType() === "document") return route.fallback();
+    const path = new URL(req.url()).pathname;
+    if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "m", challenge: false }));
+    if (path === "/chat/threads") return route.fulfill(json({ threads: deleted.length ? [] : [{ id: "thread", title: "Where?" }] }));
+    if (path === "/chat/threads/thread" && req.method() === "DELETE") { deleted.push(path); return route.fulfill(json({ deleted: true })); }
+    if (path === "/chat/threads/thread") return route.fulfill(json({ id: "thread", turns: [turn], proposals: [] }));
+    throw new Error("Unexpected Chat request " + path);
+  });
+  await page.goto("/chat/thread");
+  await expect(page.getByText("Read the guide (https://example.com/guide).")).toBeVisible();
+  if (browserName === "chromium") {
+    await page.getByRole("button", { name: "Copy", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(answer);
+  }
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Delete Where?" }).click();
+  expect(deleted).toEqual([]);
+  const scan = await new AxeBuilder({ page }).include(".chat-panel").analyze();
+  expect(scan.violations.filter(v => v.impact === "critical" || v.impact === "serious")).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath("history-delete.png") });
+  await page.getByRole("button", { name: "Delete for good" }).click();
+  await expect(page).toHaveURL(/\/chat$/);
+  expect(deleted).toEqual(["/chat/threads/thread"]);
 });

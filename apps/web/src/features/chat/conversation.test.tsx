@@ -56,6 +56,18 @@ describe("conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: /Model · No model/ }));
     expect(screen.getByText(/You can still inspect sources and look up a TSV row/)).toBeDefined();
   });
+  it("keeps the conversation on screen when a refresh fails, and hides it when access is refused", async () => {
+    const turn = { turnId: "a", parentTurnId: null, question: "Q", answer: "Saved words", model: "first", depth: "quick", reason: "", state: "failed", seq: 1, citations: [] };
+    const { qc } = await mount(true, true, "first", [{ ...turn, reason: "Start the model server." }]);
+    expect(await screen.findByText("Saved words")).toBeDefined();
+    expect(screen.getByText(/Start the model server/)).toBeDefined();
+    server.use(http.get("*/chat/threads/t", () => HttpResponse.error()), http.get("*/chat/capabilities", () => HttpResponse.error()));
+    await qc.refetchQueries();
+    expect(screen.getByText("Saved words")).toBeDefined();
+    server.use(http.get("*/chat/threads/t", () => HttpResponse.json({ code: "unauthorized", message: "Sign in" }, { status: 401 })));
+    await qc.refetchQueries({ queryKey: ["chat", "thread", "t"] });
+    await waitFor(() => expect(screen.queryByText("Saved words")).toBeNull());
+  });
   it("handles pasted commands as text and never switches destinations", async () => {
     const submit = vi.fn();
     server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {

@@ -174,3 +174,13 @@
 .chat-comparison > details { margin: 0; border-top: 1px solid var(--line); }
 .chat-comparison > details > summary { min-height: 44px; padding-block: 10px; }
 .chat-comparison summary strong { display: block; margin-left: 1.1em; color: var(--text-2); }
+
+.chat-saved { display: flex; align-items: center; gap: 12px; border-top: 1px solid var(--line); }
+.chat-saved .chat-row { flex: 1; min-width: 0; border-top: 0; overflow-wrap: anywhere; }
+.chat-remove { display: flex; gap: 12px; }
+/* A table on a narrow screen scrolls sideways. Its words stay whole. */
+.chat-answer :is(td, th) { overflow-wrap: normal; word-break: normal; min-width: 6ch; }
+@media (pointer: coarse) {
+  .chat-actions .link, .chat-author .link, .chat-saved > .link, .chat-remove .link { min-height: 44px; }
+  .chat-actions { gap: 0 20px; }
+}

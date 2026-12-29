@@ -1,0 +1,48 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { chatSettings, firstModel } from "../src/chat/settings.js";
+
+let home: string;
+let server: Server | undefined;
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), "chat-settings-")); });
+afterEach(() => { rmSync(home, { recursive: true }); server?.close(); server = undefined; vi.restoreAllMocks(); });
+const save = (value: string) => writeFileSync(join(home, "chat.json"), value);
+
+test("Chat is on with nothing configured, and one setting switches it off", () => {
+  expect(chatSettings(home, {})).toMatchObject({ model: "", challenger: "" });
+  for (const off of ["0", "off", "false"]) expect(chatSettings(home, { CONTROLROD_CHAT: off })).toBeUndefined();
+  save('{"enabled":false}');
+  expect(chatSettings(home, {})).toBeUndefined();
+  expect(chatSettings(home, { CONTROLROD_CHAT: "1" })).toBeDefined();
+});
+
+test("choices come from chat.json, and the environment wins", () => {
+  save('{"model":"saved","challenger":"second","server":"http://127.0.0.1:8000"}');
+  expect(chatSettings(home, {})).toMatchObject({ model: "saved", challenger: "second" });
+  expect(chatSettings(home, { CONTROLROD_CHAT_MODEL: "env" })).toMatchObject({ model: "env", challenger: "second" });
+});
+
+test("a broken file or an address on another computer is reported and never stops startup", () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  save("{nope");
+  expect(chatSettings(home, {})).toMatchObject({ model: "" });
+  save('{"server":"http://192.168.1.9:8000"}');
+  expect(chatSettings(home, {})).toBeDefined();
+  expect(error).toHaveBeenCalledTimes(2);
+});
+
+test("without a chosen model, the first installed one that can chat is used", async () => {
+  server = createServer((req, res) => {
+    res.end(JSON.stringify(req.url === "/v1/models"
+      ? { data: [{ id: "text-embed-1" }, { id: "Qwen" }] }
+      : { models: [{ name: "big:cloud", remote_host: "https://example.com" }, { name: "nomic-embed-text" }, { name: "qwen3:8b" }] }));
+  });
+  await new Promise<void>((r) => server!.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  expect(await firstModel("http://127.0.0.1:" + port)).toBe("Qwen");
+  expect(await firstModel("", port)).toBe("qwen3:8b");
+});

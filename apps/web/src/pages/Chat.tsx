@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useMedia } from "../lib/useMedia.js";
+import { ApiError } from "../api/client.js";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn } from "../features/chat/client.js";
 import { ComposerMenus, depths, openMenu } from "../features/chat/ComposerMenus.js";
 import { Comparison, modelTag, originalFor } from "../features/chat/Comparison.js";
-import { Answer, branch, References } from "../features/chat/Transcript.js";
+import { Answer, branch, CopyAnswer, References } from "../features/chat/Transcript.js";
 import { Brief, Challenge, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
 import "../features/chat/chat.css";
 
@@ -25,6 +26,13 @@ export function Chat() {
 function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [checking, setChecking] = useState(false);
+  async function check() {
+    setChecking(true);
+    await qc.refetchQueries({ queryKey: ["chat", "capabilities"] });
+    setChecking(false);
+  }
   const input = useRef<HTMLTextAreaElement>(null);
   const touch = useMedia("(pointer: coarse)");
   const depthMenu = useRef<HTMLDetailsElement>(null);
@@ -44,7 +52,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   });
   const active = run.view && run.view.thread === thread ? run.view : undefined;
   const busy = !!run.view && running(run.view.turn);
-  const unavailable = !!thread && (snapshot.isError || (!!snapshot.data && snapshot.data.id !== thread));
+  // A failed refresh keeps the saved conversation on screen, unless access to it was refused.
+  const lost = snapshot.isError && (!snapshot.data ||
+    snapshot.error instanceof ApiError && [401, 403, 404].includes(snapshot.error.status));
+  const unavailable = !!thread && (lost || (!!snapshot.data && snapshot.data.id !== thread));
   const turns: Turn[] = unavailable ? [] : snapshot.data?.turns ?? [];
   const last = turns.at(-1);
   const persisted = active && turns.find(t => t.turnId === active.turn.turnId && !running(t));
@@ -114,8 +125,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     if (jump || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => { el.scrollTop = el.scrollHeight; });
     ro.observe(el);
+    // Formatting lands a moment after the words do, and can make the answer taller.
+    for (const child of el.children) ro.observe(child);
     return () => ro.disconnect();
-  }, [waiting, head?.answer, head?.state, head?.citations.length, savedScroll, jump, leaf]);
+  }, [waiting, head?.turnId, head?.answer, head?.state, head?.citations.length, savedScroll, jump, leaf]);
 
   function hasDraft(d?: Draft) {
     return d && (d.text.length > 0 || d.sources.length > 0 || d.depth !== "auto" || d.seat !== "primary");
@@ -239,8 +252,12 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     <div className="chat-feed" ref={feed} tabIndex={0} aria-label="Messages" role="region"
       onScroll={e => {
         const el = e.currentTarget;
+        const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+        const up = el.scrollTop < (memory.scroll.get(scope) ?? 0) - 1;
         memory.scroll.set(scope, el.scrollTop);
-        setJump(el.scrollHeight - el.clientHeight - el.scrollTop > 64);
+        // The smallest scroll up holds still. Reaching the end again follows the answer.
+        if (gap <= 8) setJump(false);
+        else if (up || gap > 64) setJump(true);
       }}>
       {waiting ? <p role="status">Opening conversation…</p> : !displayed.length ?
         <div className="chat-empty"><h2>What would you like to know?</h2><p>Ask a question, or attach text to check a passage.</p></div> :
@@ -260,15 +277,16 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             <header className="chat-author">{t.model || "Assistant"}
               <button className="link" onClick={() => inspect(t, "About this answer")}>{t.depth} · Why?</button>
             </header>
-            <Answer text={t.answer} complete={complete} />
+            <Answer text={t.answer} />
             {!complete && <p className="chat-state" role="status">{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
-              t.state === "interrupted" ? "Interrupted" : t.state === "failed" ? "Failed" : live?.status || "Waiting for the model"}{t.answer && !running(t) && " · Partial answer"}</p>}
+              t.state === "interrupted" ? "Interrupted" : t.state === "failed" ? live?.status || t.reason || "Failed" : live?.status || "Waiting for the model"}{t.answer && !running(t) && " · Partial answer"}</p>}
             {live?.error && <p role="alert">{live.error}</p>}
             {t.state === "failed" && !live?.error && !t.lookup && <button className="link" onClick={() => show("Local model setup")}>Check local model setup</button>}
             {live?.disconnected && <button className="btn" onClick={run.reconnect}>Reconnect</button>}
             <References citations={t.citations} open={c => { setCitation(c); show("Source passage"); }} />
             {compare && !original && <p className="chat-state">Comparison unavailable. The original question and passages could not be matched.</p>}
             {!running(t) && <footer className="chat-actions">
+              {t.answer && <CopyAnswer text={t.answer} />}
               {t !== head && hasDraft(memory.drafts.get(scope + t.turnId)) &&
                 <button className="link" disabled={busy} onClick={() => choose(t.turnId)}>Resume draft</button>}
               {t === head && followUp && <button className="link" disabled={busy} onClick={() => choose(followUp.turnId)}>Show follow-up</button>}
@@ -327,17 +345,21 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
 
     {panel && <Panel key={panel} title={panel} close={() => show(null)}>
       {panel === "Local model setup" && <>
-        <p>Chat uses the Ollama service on the Control Rod server. No weights are downloaded by this app.</p>
+        <p>Chat answers from a model running on the Control Rod computer, so conversations stay there.</p>
         <ol>
-          <li>Check that Ollama is running locally on the server. Use <code>ollama list</code> there to find an installed local model tag.</li>
-          <li>Set <code>CONTROLROD_CHAT_MODEL</code> to that exact tag in the server environment. Keep <code>CONTROLROD_CHAT=1</code> enabled.</li>
-          <li>Restart the server when no work is running, then reload Chat. Copy unsent text somewhere safe before reloading.</li>
+          <li>Start a model server on that computer. With Ollama running and a model installed, Chat finds it by itself.</li>
+          <li>For another server, such as oMLX or LM Studio, or to choose a model, save this as <code>chat.json</code> in the Control Rod data folder (<code>~/.controlrod</code>) and restart Control Rod:
+            <pre>{`{
+  "server": "http://127.0.0.1:8000",
+  "model": "exact name from the server's list",
+  "challenger": "a second model, for second opinions"
+}`}</pre></li>
         </ol>
-        <p>For a second opinion, set <code>CONTROLROD_CHAT_CHALLENGER</code> to a different local tag.</p>
+        <button className="btn" disabled={checking} onClick={() => void check()}>{checking ? "Checking…" : "Check again"}</button>{" "}
         <button className="btn" onClick={() => show("Sources")}>Attach a TSV without a model</button>
       </>}
       {panel === "Compare answers" && target && <Comparison turns={snapshot.data?.id === thread ? turns : []} id={target.turnId} />}
-      {panel === "History" && <History open={openThread} />}
+      {panel === "History" && <History open={openThread} current={thread} />}
       {panel === "Sources" && <Sources sources={draft.sources} change={sources => {
         const lookup = sources.some(s => /\.tsv$/i.test(s.title));
         update({ ...draft, sources, depth: lookup || (sources.length && draft.depth === "quick") ? "auto" : draft.depth,

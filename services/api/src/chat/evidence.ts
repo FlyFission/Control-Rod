@@ -152,6 +152,35 @@ export function retrieveEvidence(question: string, sources: readonly TextSource[
   return result;
 }
 
+/** The complete selected text, in order, as at most `limit` consecutive passages. Empty when the
+ * text is too long to send whole, so a caller never presents part of a text as all of it. */
+export function wholeText(sources: readonly TextSource[], limit: number, maxLength = 32_768): Citation[] {
+  const total = sources.reduce((n, s) => n + s.text.length, 0);
+  if (!sources.length || sources.length > limit || total > maxLength || !validScope(sources)) return [];
+  // One passage per source, then the spare ones to whichever source has the longest passages.
+  const parts = sources.map(() => 1);
+  for (let spare = limit - sources.length; spare > 0; spare--) {
+    const sizes = sources.map((s, i) => s.text.length / parts[i]!);
+    const longest = sizes.indexOf(Math.max(...sizes));
+    if (sizes[longest]! <= maxLine) break;
+    parts[longest]!++;
+  }
+  return sources.flatMap((source, i) => {
+    const digest = sha256(source.text);
+    const rows = source.text.split(lines);
+    const size = source.text.length / parts[i]!;
+    const passages: { line: number; rows: string[] }[] = [];
+    let length = 0;
+    for (const [index, row] of rows.entries()) {
+      const wanted = Math.min(parts[i]! - 1, Math.floor(length / size));
+      if (passages.length <= wanted && (row.trim() || !passages.length)) passages.push({ line: index + 1, rows: [] });
+      passages.at(-1)!.rows.push(row);
+      length += row.length + 1;
+    }
+    return passages.filter((p) => p.rows.some((r) => r.trim())).map((p) => citation(source, digest, p.line, p.rows.join("\n")));
+  });
+}
+
 export type ClaimStatus = "unavailable" | "stale" | "unconfirmed" | "disputed" | "quoted";
 
 /** “Quoted” means a verbatim current passage only. Never infer review, factual

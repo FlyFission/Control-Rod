@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, test } from "vitest";
-import type { Message } from "../src/chat/local.js";
+import { prompt, type Message } from "../src/chat/local.js";
 import { ORIGIN, restartedApp, signIn, startHarness, VirtualAuthenticator, type Harness } from "./harness.js";
 
 // Routing and transcript fidelity only. The rubric stays outside both packets.
@@ -104,13 +104,16 @@ test("quick history reaches the original only and a failed second opinion remain
   const challenge = { question, challengeOf: basis, requestKey: "challenge" };
   const review = await send(thread, challenge);
   expect(await send(thread, challenge)).toBe(review);
-  const current = { role: "user", content: JSON.stringify({ question, passages: [] }) };
+  // Without passages the question goes as it was typed, under the conversation instructions.
+  const current = { role: "user", content: question };
+  const chatPolicy = prompt(question, [], [])[0];
+  expect(chatPolicy).not.toEqual(policy);
   expect(calls.slice(start)).toEqual([
     {
       model: "oak",
-      messages: [policy, { role: "user", content: prior }, { role: "assistant", content: suggestion }, current],
+      messages: [chatPolicy, { role: "user", content: prior }, { role: "assistant", content: suggestion }, current],
     },
-    { model: "elm", messages: [policy, current] },
+    { model: "elm", messages: [chatPolicy, current] },
   ]);
   expect((await get(thread)).json().turns).toMatchObject([
     { question: prior, answer: suggestion, state: "completed" },

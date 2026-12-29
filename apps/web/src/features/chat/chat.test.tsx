@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render } from "@testing-library/react";
 import { readEvents, type Turn } from "./client.js";
 import { Answer, branch } from "./Transcript.js";
 import { buildCommands, filterCommands } from "../../places/commands.js";
@@ -41,10 +41,13 @@ describe("private chat", () => {
 
   it("keeps Markdown and partial answers inert", () => {
     const text = '<img src="https://example.invalid"> ![remote](https://example.invalid) [run](javascript:alert(1))';
-    const { container, rerender } = render(<Answer text={text} complete={false} />);
-    expect(screen.getByText(text)).toBeDefined();
-    rerender(<Answer text={text} complete />);
-    expect(container.querySelector("img,a,script,iframe")).toBeNull();
+    // Every prefix is what a streaming answer looks like at some moment.
+    for (let end = 1; end <= text.length; end++) {
+      const { container, unmount } = render(<Answer text={text.slice(0, end)} />);
+      expect(container.querySelector("img,a,script,iframe")).toBeNull();
+      expect(container.textContent).not.toContain("javascript:alert(1) ");
+      unmount();
+    }
   });
 
   it("only exposes destinations with the capability", () => {

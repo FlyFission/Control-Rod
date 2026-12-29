@@ -1,6 +1,8 @@
 # Ship: Chat assistants
 
-Protected surface: `spec/` (chat contract and generated bindings). Roll back with `{"seats": {"chatgpt": false, "claude": false, "gemini": false}}` in `chat.json`, which returns Chat to the local model, or by reverting the change. Stored turns gain optional fields only, so no migration is needed.
+Protected surface: `spec/` (chat contract and generated bindings).
+
+Rollback: set `{"seats": {"chatgpt": false, "claude": false, "gemini": false}}` in `chat.json`, which returns Chat to the local model, or by reverting the change. Stored turns gain optional fields only, so no migration is needed.
 
 Release decision: pending.
 

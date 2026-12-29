@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useActiveProject } from "../lib/projects.js";
+import { useMedia } from "../lib/useMedia.js";
 import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn } from "../features/chat/client.js";
 import { ComposerMenus, depths, openMenu } from "../features/chat/ComposerMenus.js";
@@ -24,6 +25,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
   const input = useRef<HTMLTextAreaElement>(null);
+  const touch = useMedia("(pointer: coarse)");
   const depthMenu = useRef<HTMLDetailsElement>(null);
   const modelMenu = useRef<HTMLDetailsElement>(null);
   const feed = useRef<HTMLDivElement>(null);
@@ -85,6 +87,15 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     }
     if (!jump) el.scrollTop = el.scrollHeight;
   }, [waiting, head?.answer, head?.state, head?.citations.length, savedScroll, jump, leaf]);
+
+  // The keyboard opening on a phone shortens the feed: someone reading the end stays at the end.
+  useEffect(() => {
+    const el = feed.current;
+    if (!el || jump || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { if (restored.current) el.scrollTop = el.scrollHeight; });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [jump, waiting]);
 
   function update(d: Draft) {
     memory.drafts.set(scope + (leaf ?? ""), d);
@@ -250,7 +261,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
           onDrop={() => update({ ...draft, pasted: true })}
           onChange={e => update({ ...draft, text: e.target.value, pasted: !!e.target.value && !!draft.pasted })}
           onKeyDown={e => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            // A touch keyboard has no Shift+Enter: there Return starts a new line and the button sends.
+            if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               if (!e.repeat) send();
             }

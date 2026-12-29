@@ -110,4 +110,46 @@ describe("conversation", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(submit).toHaveBeenCalledTimes(1);
   });
+
+  it("continues a running answer from the last part received when the app comes back to the front", async () => {
+    const asked: (string | null)[] = [];
+    let last!: () => void;
+    const finish = new Promise<void>(r => { last = r; });
+    const frame = (event: object) => "data: " + JSON.stringify({ turnId: "a", ...event }) + "\n\n";
+    server.use(
+      http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })),
+      http.get("*/chat/turns/a/events", ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get("after") ?? request.headers.get("last-event-id"));
+        // The first stream goes silent without an error, as a suspended phone app's does.
+        if (asked.length === 1) return new HttpResponse(new ReadableStream({
+          start(c) { c.enqueue(new TextEncoder().encode(frame({ kind: "delta", seq: 1, text: "The pump " }))); },
+        }), { headers: { "content-type": "text/event-stream" } });
+        last();
+        return new HttpResponse(frame({ kind: "delta", seq: 2, text: "held pressure." }) + frame({ kind: "finished", seq: 3, state: "completed", text: "" }),
+          { headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    await mount();
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "A question" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await screen.findByText("The pump");
+    const now = vi.spyOn(Date, "now");
+    const state = vi.spyOn(document, "visibilityState", "get");
+    try {
+      now.mockReturnValue(1_000_000);
+      state.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      now.mockReturnValue(1_060_000);
+      state.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+    } finally {
+      now.mockRestore();
+      state.mockRestore();
+    }
+    await finish;
+    expect(await screen.findByText("The pump held pressure.")).toBeDefined();
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toBe("1");
+  });
 });

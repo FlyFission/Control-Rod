@@ -5,6 +5,7 @@
 - [quickstart-check.md](quickstart-check.md): run `controlrod check` on any git branch or GitHub PR in 30 seconds, and verify PR receipts offline
 - [getting-started.md](getting-started.md): run it, test it, change it
 - [team.md](team.md): serve a team from one machine: an HTTPS address, invitations, roles and the audit export
+- [phone.md](phone.md): Chat on your phone's Home Screen, reached over Tailscale
 - [status.md](status.md): what works, what is stubbed, [scope focus and frozen areas](status.md#scope-focus-and-frozen-areas), and the known failures
 - [collaboration.md](collaboration.md): issues, branches, reviews, merges, labels, the project board and Dependabot policy
 

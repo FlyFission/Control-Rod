@@ -51,7 +51,7 @@ beforeAll(async () => {
     about: "The repository pump-tools is open.",
     repo: await openRepo("pump-tools", path, home),
     status: async () => ({ did: "Checked what is running", text: "nothing" }),
-    runLog: async (id) => ({ did: "Read a log", text: id }),
+    readRunEnd: async (id) => ({ did: "Read a log", text: id }),
   };
   h = await startHarness({
     chat: {

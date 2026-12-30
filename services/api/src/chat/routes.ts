@@ -15,7 +15,7 @@ import { council, listen, research, unopened, type Reply, type Step } from "./pa
 import { linksIn, modelTag, publicPage, samePage, type Link, type Seat, type Status } from "./seats.js";
 import { atDesk, type Desk } from "./desk.js";
 import { NotFound, openRepo, page, type Repo } from "./repo.js";
-import { runLog, statusText, workStatus, type WorkSource } from "./work-status.js";
+import { readRunEnd, statusText, workStatus, type WorkSource } from "./work-status.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
 
@@ -212,7 +212,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const source = await own(a);
     const picked = id === WORK ? undefined : await pickedRepo(a, id);
     const status = async () => ({ did: "Checked what is running", text: statusText(await workStatus(db, source, a, picked)) });
-    const shared = { status, runLog: (run: string) => runLog(db, a.orgId, run) };
+    const shared = { status, readRunEnd: (run: string) => readRunEnd(db, a.orgId, run) };
     if (!picked)
       return { desk: { ...shared, about: "The person's work in Control Rod is open: the cards agents work on, their runs, and open pull requests." }, about: { id, name: "My work" } };
     const repo: Repo = await openRepo(picked.name, picked.path, picked.folder_path).catch((error: unknown) =>

@@ -13,7 +13,7 @@ export type Desk = {
   about: string;
   repo?: Repo;
   status(): Promise<Found>;
-  runLog(id: string): Promise<Found>;
+  readRunEnd(id: string): Promise<Found>;
 };
 
 const ROUNDS = 12;
@@ -68,7 +68,7 @@ export function parseLook(line: string): Look {
 export async function look(desk: Desk, line: string): Promise<Found> {
   const { verb, rest, within, at, since } = parseLook(line);
   if (verb === "status") return desk.status();
-  if (verb === "runlog") return desk.runLog(rest);
+  if (verb === "runlog") return desk.readRunEnd(rest);
   const repo = desk.repo;
   if (!repo) throw new git.NotFound("No repository is picked, so only status and runlog are available.");
   switch (verb) {

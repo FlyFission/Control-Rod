@@ -99,7 +99,7 @@ export function statusText(s: WorkStatus): string {
 }
 
 /** The end of one agent run's log, already masked when it was stored and masked again here. */
-export async function runLog(db: Db, orgId: string, id: string): Promise<Found> {
+export async function readRunEnd(db: Db, orgId: string, id: string): Promise<Found> {
   const row = /^[\w.:-]{1,128}$/.test(id)
     ? (await db.query<{ package_id: string; role: string; status: string; error: string | null }>(
         `select r.package_id, r.role, r.status, r.body->>'error' as error from runs r

@@ -46,6 +46,34 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
 }
 
 describe("conversation", () => {
+  it("keeps a removal made during another file read out of the submitted question", async () => {
+    const submit = vi.fn();
+    server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
+      submit(await request.json());
+      return HttpResponse.json({ message: "Not ready" }, { status: 409 });
+    }));
+    await mount();
+    const picker = await screen.findByLabelText("Choose files");
+    const input = screen.getByRole("textbox", { name: "Message" });
+    const choose = (name: string, bytes: Promise<ArrayBuffer>) => {
+      const file = Object.assign(new File(["x"], name), { arrayBuffer: () => bytes });
+      fireEvent.change(picker, { target: { files: [file] } });
+    };
+    choose("private.txt", Promise.resolve(new TextEncoder().encode("secret").buffer));
+    const remove = await screen.findByRole("button", { name: "Remove private.txt" });
+    let finish!: (bytes: ArrayBuffer) => void;
+    choose("public.txt", new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(remove);
+    fireEvent.change(input, { target: { value: "Summarize this" } });
+    finish(new TextEncoder().encode("safe").buffer);
+    await screen.findByRole("button", { name: "Remove public.txt" });
+    expect(screen.queryByRole("button", { name: "Remove private.txt" })).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+      question: "Summarize this", sources: [{ title: "public.txt", text: "safe" }],
+    })));
+  });
+
   it("requires explicit consent on each reduced send, including after refusal", async () => {
     const submit = vi.fn();
     server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {

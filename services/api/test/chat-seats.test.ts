@@ -543,3 +543,37 @@ test("a second opinion gets the same picture, or a refusal when that assistant c
   expect(asked[0]!.messages.at(-1)!.images).toEqual([picture]);
   expect(asked[0]!.messages).toHaveLength(2);
 });
+
+test("a sibling second opinion retains the picture and whole document for its own follow-ups", async () => {
+  script = async function* (a) { yield { text: a.id + " read it" }; };
+  const text = "Pump speed and pressure.\n".repeat(3000) + "Final requirement.";
+  const first = await ask({ seats: ["alpha"], pictures: [picture], sources: [{ title: "Pump.pdf", text }] });
+  const second = await ask({ seats: ["beta"], parentTurnId: null, challengeOf: first.turn.turnId }, first.thread);
+  expect(second.turn).toMatchObject({ state: "completed", parentTurnId: null, files: first.turn.files });
+  expect(second.turn.files).toHaveLength(2);
+  expect(JSON.stringify(second.turn)).not.toContain("Final requirement.");
+  expect(asked[0]!.messages).toHaveLength(2);
+  expect(user(asked[0]!)).toContain("Final requirement.");
+  expect(asked[0]!.messages.at(-1)!.images).toEqual([picture]);
+  await ask({ seats: ["beta"], parentTurnId: second.turn.turnId, question: "What next?" }, first.thread);
+  expect(asked[0]!.messages[1]!.images).toEqual([picture]);
+  expect(asked[0]!.messages[1]!.content).toContain("Final requirement.");
+  expect(JSON.stringify(asked)).not.toContain("alpha read it");
+  await ask({ seats: ["gamma"], parentTurnId: second.turn.turnId, question: "What now?" }, first.thread);
+  expect(asked[0]!.messages[1]!.content).toContain("not included now: Pump.pdf, Pump curve.png");
+  expect(JSON.stringify(asked)).not.toContain("Final requirement.");
+});
+
+test("a second opinion cannot replace inherited evidence or borrow files from a different thread", async () => {
+  script = async function* (a) { yield { text: a.id + " read it" }; };
+  const first = await ask({ seats: ["alpha"], pictures: [picture] });
+  const challenge = { seats: ["beta"], challengeOf: first.turn.turnId };
+  expect((await ask({ ...challenge, pictures: [{ ...picture, title: "New.png" }] }, first.thread)).status).toBe(400);
+  expect(asked).toHaveLength(0);
+  expect((await ask(challenge)).status).toBe(409);
+  expect(asked).toHaveLength(0);
+  const second = await ask(challenge, first.thread);
+  expect(second.turn.files).toEqual(first.turn.files);
+  await ask({ seats: ["alpha"], parentTurnId: second.turn.turnId, question: "What changed?" }, first.thread);
+  expect(asked[0]!.messages.flatMap(m => m.images ?? [])).toEqual([picture]);
+});

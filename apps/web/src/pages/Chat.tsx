@@ -245,11 +245,17 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     setReading(true);
     setNotice(files.length === 1 ? "Reading " + (files[0]!.name || "the file") + "…" : "Reading " + files.length + " files…");
     const { next, problems } = await attach(files, draft);
-    settle(next, problems.join(" "));
+    settle(next, problems.join(" "), draft);
   }
-  function settle(attached: Attached, problem: string) {
+  function settle(attached: Attached, problem: string, before?: Attached) {
     const now = memory.drafts.get(draftKey) ?? blank();
-    update({ ...now, sources: attached.sources, pictures: attached.pictures });
+    // attach appends to its starting snapshot. Keep removals and PDF page edits
+    // made during the read by taking only the newly appended files from it.
+    update({
+      ...now,
+      sources: before ? [...now.sources, ...attached.sources.slice(before.sources.length)] : attached.sources,
+      pictures: before ? [...now.pictures, ...attached.pictures.slice(before.pictures.length)] : attached.pictures,
+    });
     setReading(false);
     setNotice(problem);
   }

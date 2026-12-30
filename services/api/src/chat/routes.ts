@@ -656,6 +656,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     if (!validateStart(body)) reject("Invalid Chat request. Check the selected model, depth, message and sources.");
     const { question, key, depth, citations: found, sources, long, lookup } = prepare(body, table.length > 0);
     const seen = pictures(body.pictures);
+    if (seen.length && body.challengeOf !== undefined) reject("Challenge cannot add new evidence.");
     if (seen.length && !table.length) conflict("The local model reads text only.");
     const seats = table.length && !lookup ? await chooseSeats(a, body, depth) : undefined;
     if (!table.length && (body.seats !== undefined || body.web || body.challenge || depth === "deep"))
@@ -766,7 +767,15 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         if (!sees && basis.files?.some((f) => f.kind === "image")) conflict(`${seats[0]!.name} cannot see the picture in this question.`);
         // The same files as the first assistant had. Text already quoted as passages is not sent twice.
         const files = basis.files?.filter((f) => f.kind === "image" || !basis.citations.length);
-        if (files?.length) asks = (await recall(c, [{ question, answer: "", files }], room))[0]!;
+        if (files?.length) {
+          asks = (await recall(c, [{ question, answer: "", files }], {
+            ...room,
+            onMissing: () => conflict("This assistant cannot read all the original attachments. Choose another assistant."),
+          }))[0]!;
+          // Sibling branches do not traverse the basis. Reuse its same-thread references
+          // so follow-ups see exactly the files passed to this assistant, without copying bytes.
+          t.files = files;
+        }
         t.challengeOf = basis.turnId;
         t.citations = basis.citations;
         t.depth = basis.depth;

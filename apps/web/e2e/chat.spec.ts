@@ -302,3 +302,56 @@ test("voice needs a tap, keeps slash commands in the draft and reads a new answe
   await page.getByRole("link", { name: "Code", exact: true }).click();
   await expect(button("Stop audio")).toHaveCount(0);
 });
+
+test("leaving for Code before thread creation cancels automatic speech", async ({ page }) => {
+  await mockChatApp(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "speechSynthesis", { value: Object.assign(new EventTarget(), {
+      getVoices: () => [{ name: "Local", voiceURI: "device", lang: "en-US", localService: true }],
+      speak: () => { document.documentElement.dataset.spoken = "yes"; }, cancel: () => {},
+    }) });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(public text: string) {} } });
+  });
+  let create!: () => void, finish!: () => void;
+  const creating = new Promise<void>(resolve => { create = resolve; });
+  const answering = new Promise<void>(resolve => { finish = resolve; });
+  const turn = { turnId: "slow", question: "Private question", answer: "", seq: 0, state: "running", citations: [], model: "local", parentTurnId: null, depth: "quick" };
+  await page.route("**/chat/**", async route => {
+    const req = route.request();
+    if (req.resourceType() === "document") return route.fallback();
+    const path = new URL(req.url()).pathname;
+    if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "local", challenge: false }));
+    if (path === "/chat/threads" && req.method() === "POST") {
+      await creating;
+      return route.fulfill(json({ id: "waiting" }));
+    }
+    if (path === "/chat/threads/waiting") return route.fulfill(json({ id: "waiting", turns: [turn], proposals: [] }));
+    if (path === "/chat/threads/waiting/turns") return route.fulfill(json({ turnId: "slow" }));
+    if (path === "/chat/turns/slow/events") {
+      await answering;
+      Object.assign(turn, { seq: 2, state: "completed", answer: "Private answer" });
+      return route.fulfill({ contentType: "text/event-stream", body: [
+        { seq: 1, kind: "delta", text: turn.answer }, { seq: 2, kind: "finished", state: "completed", text: "" },
+      ].map(e => "data: " + JSON.stringify({ ...e, turnId: "slow" }) + "\n\n").join("") });
+    }
+    return route.fallback();
+  });
+  await page.goto("/chat");
+  await page.getByRole("button", { name: "Voice", exact: true }).click();
+  await page.getByLabel("Read new replies aloud in this chat").check();
+  await page.getByLabel("Message", { exact: true }).fill(turn.question);
+  const pending = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/chat/threads"));
+  await page.getByRole("button", { name: "Send ↑" }).click();
+  await pending;
+  await page.getByRole("link", { name: "Code", exact: true }).click();
+  await expect(page.getByRole("navigation", { name: "Places" })).toBeVisible();
+  create();
+  const back = page.getByRole("link", { name: "Chat", exact: true });
+  await expect(back).toHaveAttribute("href", "/chat/waiting");
+  await back.click();
+  await expect(page.getByText(turn.question, { exact: true }).last()).toBeVisible();
+  finish();
+  await expect(page.getByRole("button", { name: "Listen", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Read new replies aloud in this chat")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.dataset.spoken)).toBeUndefined();
+});

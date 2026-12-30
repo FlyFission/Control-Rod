@@ -39,9 +39,10 @@ export const Answer = memo(function Answer({ text, openPlace }: { text: string; 
 
 /** `path:line`, or a range or list of lines, of which the first is opened. */
 function codePlace(text: string) {
-  const m = /^(\S+?:\d+)(?:[-–,]\s?\d+)*$/.exec(text.trim());
-  const [part, ...rest] = m ? logParts(m[1]!) : [];
-  return part?.kind === "file" && !rest.length ? part : undefined;
+  // One read at another version names it: `src/app.ts@0123456789ab:42`.
+  const m = /^(\S+?)(@[0-9a-f]{12})?(:\d+)(?:[-–,]\s?\d+)*$/.exec(text.trim());
+  const [part, ...rest] = m ? logParts(m[1]! + m[3]!) : [];
+  return part?.kind === "file" && !rest.length ? { path: part.path + (m![2] ?? ""), line: part.line } : undefined;
 }
 
 /** What the answer rests on: every look-up, in the order it was made. */

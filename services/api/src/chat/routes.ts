@@ -14,7 +14,7 @@ import { asking, keep, LOCAL_TEXT_ROOM, MAX_FILES, pictures, recall, TEXT_ROOM, 
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
 import { linksIn, modelTag, publicPage, samePage, type Link, type Seat, type Status } from "./seats.js";
 import { atDesk, type Desk } from "./desk.js";
-import { named, NotFound, openRepo, page, type Repo } from "./repo.js";
+import { named, NotFound, openRepo, page, versionIn, type Repo } from "./repo.js";
 import { readRunEnd, statusText, workStatus, type WorkSource } from "./work-status.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
@@ -859,7 +859,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const picked = await pickedRepo(a, about.id);
     try {
       const repo: Repo = { name: picked.name, path: picked.path, root: picked.folder_path, branch: "", commit: about.commit, github: null };
-      return await page(repo, await named(repo, checked(path, 4096), looked ?? []), Math.max(1, at - 60), at + 240);
+      const wanted = versionIn(checked(path, 4096));
+      return await page(repo, await named(repo, wanted.path, looked ?? [], wanted.ref), Math.max(1, at - 60), at + 240, wanted.ref);
     } catch (error) {
       if (error instanceof NotFound) throw new Refusal(404, "not-found", error.message);
       throw error;

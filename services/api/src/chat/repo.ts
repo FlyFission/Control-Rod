@@ -159,7 +159,24 @@ export async function named(repo: Repo, file: string, read: string[]): Promise<s
   return one && !others.length ? one : path;
 }
 
-export type Page = { path: string; commit: string; from: number; to: number; total: number; lines: string[] };
+export type SourceRead = { path: string; commit: string; from: number; to: number };
+export type Page = SourceRead & { total: number; lines: string[] };
+
+/** Only structured reads made by this turn can select a different commit. A short name
+ * or overlapping line read at two revisions is not enough to choose one of them. */
+export async function citedPage(repo: Repo, file: string, line: number, reads: SourceRead[] | undefined, legacy: string[]) {
+  const path = inRepo(file);
+  const matching = reads?.filter((r) => r.path === path || r.path.endsWith("/" + path)) ?? [];
+  const exact = matching.filter((r) => r.path === path);
+  const candidates = exact.length ? exact : matching;
+  const covering = candidates.filter((r) => r.from <= line && line <= r.to);
+  const [one, ...others] = covering.length ? covering : candidates;
+  if (one && others.some((r) => r.commit !== one.commit || r.path !== one.path))
+    return no("More than one file or revision matches that citation. Ask for a single version.");
+  const source = one ? { ...repo, commit: one.commit } : repo;
+  const target = one?.path ?? await named(repo, path, reads ? [] : legacy);
+  return page(source, target, Math.max(1, line - 60), line + 240);
+}
 
 /** A file's lines with secrets hidden, or nothing when it is too large to be read here. */
 async function masked(repo: Repo, commit: string, path: string): Promise<string[] | undefined> {
@@ -185,12 +202,14 @@ export async function page(repo: Repo, file: string, from = 1, to?: number, ref?
   return { path, commit, from: start, to: end, total: lines.length, lines: lines.slice(start - 1, end).map((l) => l.slice(0, 2000)) };
 }
 
-export async function read(repo: Repo, file: string, from?: number, to?: number, ref?: string): Promise<Found> {
+export async function read(repo: Repo, file: string, from?: number, to?: number, ref?: string): Promise<Found & { source: SourceRead }> {
   const p = await page(repo, file, from, to, ref);
   const whole = p.from === 1 && p.to === p.total;
+  const revision = ref ? ` at ${p.commit.slice(0, 12)}` : "";
   return {
-    did: `Read ${p.path}${whole ? "" : ` lines ${p.from} to ${p.to}`}`,
-    text: `${p.path}, lines ${p.from} to ${p.to} of ${p.total}:\n` + p.lines.map((l, i) => `${p.from + i}\t${l}`).join("\n"),
+    source: { path: p.path, commit: p.commit, from: p.from, to: p.to },
+    did: `Read ${p.path}${whole ? "" : ` lines ${p.from} to ${p.to}`}${revision}`,
+    text: `${p.path}${revision}, lines ${p.from} to ${p.to} of ${p.total}:\n` + p.lines.map((l, i) => `${p.from + i}\t${l}`).join("\n"),
   };
 }
 

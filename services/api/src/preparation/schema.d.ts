@@ -3118,6 +3118,8 @@ export interface components {
             finished: components["schemas"]["Chat.ChatStatusItem"][];
             /** @description Open pull requests of the repositories used last. */
             pulls: components["schemas"]["Chat.ChatPull"][];
+            /** @description Repositories whose pull requests were read. */
+            read: string[];
             /** @description Repositories whose pull requests could not be read just now. */
             unread: string[];
         };

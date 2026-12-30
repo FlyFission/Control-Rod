@@ -135,6 +135,9 @@ namespace Chat {
     /** Open pull requests of the repositories used last. */
     pulls: ChatPull[];
 
+    /** Repositories whose pull requests were read. */
+    read: string[];
+
     /** Repositories whose pull requests could not be read just now. */
     unread: string[];
   }

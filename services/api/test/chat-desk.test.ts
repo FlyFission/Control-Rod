@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
 import { atDesk, look, parseLook, type Desk } from "../src/chat/desk.js";
-import { inRepo, openRepo, page } from "../src/chat/repo.js";
-import type { Ask, Part, Seat } from "../src/chat/seats.js";
+import { inRepo, named, openRepo, page } from "../src/chat/repo.js";
+import { Reached, type Ask, type Part, type Seat } from "../src/chat/seats.js";
 
 const KEY = "-----BEGIN PRIVATE KEY-----\n" + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n".repeat(3) + "-----END PRIVATE KEY-----";
 const TOKEN = "ghp_" + "a1B2".repeat(9);
@@ -75,6 +75,10 @@ test("a repository is read at its commit, with line numbers that match the file"
   expect(await found("read src/pump.ts:3-3 at:HEAD~1")).toContain("limit = 3");
   expect(await found("search limit in:src")).toContain("src/pump.ts:3: export const limit = 4;");
   expect(await found("grep limit = [0-9]")).toContain("src/pump.ts:3:");
+  expect(await found("search -i 'LIMIT = 4'")).toContain("src/pump.ts:3:");
+  expect(await found("search -iE \"limit|nothing\" in:src")).toContain("src/pump.ts:3:");
+  expect(await named(desk.repo!, "pump.ts", [])).toBe("src/pump.ts");
+  expect(await named(desk.repo!, "missing.ts", [])).toBe("missing.ts");
   expect(await found("find pump ts")).toBe("src/pump.ts");
   expect(await found("tree src")).toBe("src/pump.ts");
   expect(await found("log")).toMatch(/Raise the limit\n.*First version/);
@@ -91,6 +95,9 @@ test("files that hold secrets, and secrets inside other files, never come back",
     expect(text, line).not.toMatch(/a1B2a1B2|changed-value|MIIEvQ/);
   }
   expect(await found("show HEAD")).toContain("1 files that usually hold passwords or keys were left out");
+  // Searching for a hidden value answers the same whether the guess is right or wrong.
+  for (const line of ["search ghp_a1", "grep ghp_a1", "search TOKEN=g", "search MIIEvQ", "grep a1B2", "search changed-value"]) expect(await found(line), line).toBe("Nothing matches.");
+  expect(await found("search After ghp_")).toContain("After ghp_[secret hidden]");
   expect(await found("read notes/key.md")).toMatch(/1\tBefore[\s\S]*After ghp_\[secret hidden\]/);
 });
 
@@ -138,6 +145,33 @@ test("an assistant that only looks is stopped, and a small model gets small resu
   expect(asked.at(-1)!.messages.reduce((n, m) => n + m.content.length, 0)).toBeLessThan(90_000);
 });
 
+test("a cut log keeps its end, where the error is", async () => {
+  const log = "building\n".repeat(3000) + "Error: the valve test failed";
+  const long: Desk = { ...desk, readRunEnd: async () => ({ did: "Read a log", text: "Writing, failed.", logs: [{ title: "Last lines:", text: log }] }) };
+  asked.length = 0;
+  script = (_a, turn) => (turn ? ["Done."] : ["```look\nrunlog r1\n```"]);
+  await answer(atDesk(seat("local", "local"), long));
+  const got = asked[1]!.messages.at(-1)!.content;
+  expect(got).toContain("Writing, failed.\n\nLast lines:\n… the start is cut.");
+  expect(got).toContain("Error: the valve test failed");
+  expect(got.length).toBeLessThan(7000);
+});
+
+test("an assistant that reaches for a tool of its own is told how to look and goes on, twice at most", async () => {
+  const reaching = (times: number): Seat => {
+    let n = 0;
+    return { ...seat("alpha"), async *ask(ask) {
+      asked.push(ask);
+      if (n++ < times) { yield { text: "Let me see." }; throw new Reached("Stopped."); }
+      yield { text: "The limit is 4." };
+    } };
+  };
+  asked.length = 0;
+  expect((await answer(atDesk(reaching(2), desk))).text).toBe("The limit is 4.");
+  expect(asked[1]!.messages.at(-1)!.content).toContain("You have no tools of your own here");
+  await expect(answer(atDesk(reaching(3), desk))).rejects.toThrow("Stopped.");
+});
+
 const post = (url: string, payload: Record<string, unknown> = {}) => h.app.inject({ method: "POST", url: "/chat/" + url, headers: { cookie, origin: ORIGIN }, payload });
 const get = (url: string) => h.app.inject({ method: "GET", url: "/chat/" + url, headers: { cookie } });
 let n = 0;
@@ -161,6 +195,8 @@ test("the owner picks a repository, and the answer keeps its version and what wa
   const shown = (await get(`turns/${turn.turnId}/page?path=src/pump.ts&line=3`)).json();
   expect(shown.lines[2]).toBe("export const limit = 4;");
   expect((await get(`turns/${turn.turnId}/page?path=.env`)).statusCode).toBe(404);
+  // A short name in an answer opens the file it was read from.
+  expect((await get(`turns/${turn.turnId}/page?path=pump.ts&line=3`)).json().path).toBe("src/pump.ts");
   const both = await send({ seats: ["alpha", "beta"], depth: "council", about });
   expect(both.turn.looked).toEqual(expect.arrayContaining(["Alpha: Read src/pump.ts lines 3 to 3", "Beta: Read src/pump.ts lines 3 to 3"]));
 });
@@ -173,5 +209,15 @@ test("looking into work keeps the web off, and a place that is not on the list i
   expect((await send({ seats: ["alpha"], about: "/etc" })).status).toBe(400);
   expect((await h.app.inject({ method: "GET", url: "/chat/status" })).statusCode).toBe(401);
   const status = (await get("status")).json();
-  expect(status).toMatchObject({ needsYou: [{ title: "Approve the plan", card: "WP-1" }], running: [], finished: [], pulls: [] });
+  expect(status).toMatchObject({ needsYou: [{ title: "Approve the plan", card: "WP-1" }], running: [], finished: [], pulls: [], read: [], unread: [] });
+  // A link that came with a look-up is not said to be from memory. One that did not come from there is.
+  const real = "https://github.com/example/pump/pull/7";
+  put("LINKS.md", real + "\n");
+  g("add", "LINKS.md");
+  g("commit", "-qm", "Add a link");
+  const repo = (await get("places")).json().places[1].id;
+  for (const [link, said] of [[real, false], ["https://example.com/other", true]] as const) {
+    script = (_a, turn) => (turn ? [`See ${link}`] : ["```look\nread LINKS.md\n```"]);
+    expect((await send({ seats: ["alpha"], about: repo })).turn.answer.includes("from memory")).toBe(said);
+  }
 });

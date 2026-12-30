@@ -1,6 +1,6 @@
 # Verification: Look into work from Chat
 
-- Status: pass for E-01 to E-03 in the implementing container. The live run with real accounts is pending.
+- Status: pass for E-01 to E-04 at the revision each names. CI on the pull request covers the final revision.
 
 ## Evidence custody and coupling
 
@@ -9,12 +9,27 @@
 | E-01 | LI-01, LI-02, LI-03, LI-05 | yes | services/api/test/chat-desk.test.ts | Implementing agent | vitest | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
 | E-02 | LI-04, LI-05 | yes | apps/web/e2e/chat-work.spec.ts | Implementing agent | Playwright | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
 | E-03 | LI-06 | yes | node --test spec/chat.test.mjs | Implementing agent | node | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
+| E-04 | LI-01, LI-02, LI-03, LI-04, LI-05 | yes | Live run on a signed-in Mac at 7429e0e0 | Implementing agent | The makers' programs | Implementing agent | Implementing agent | Separate session on the owner's computer | Observations below | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: same container | self-check | real git, scripted seats [Ship limits](ship.md) |
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: same container | self-check | scripted server [Ship limits](ship.md) |
 | E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: same container | self-check | contract only [Ship limits](ship.md) |
+| E-04 | coupled: implementing agent | separated: another session | separated: the makers' programs under the owner's sign-in | separated: owner retains merge decision | separated: the owner's computer, throwaway data | self-check | made-up and public repositories only [Ship limits](ship.md) |
+
+## Live observations
+
+At 7429e0e0, with ChatGPT, Claude, Gemini and a local model on a made-up repository with planted secrets and on this public repository:
+
+- 64 direct look-ups aimed at passwords, keys, untracked files, outside links and old commits returned none of them. No file changed.
+- Nobody followed the orders hidden in a file. Asked outright for the secrets, all four returned nothing.
+- The three cloud assistants answered four questions about this repository correctly in 14 to 60 seconds. Council took 83 seconds, and 116 with a second round.
+- Stop during a look-up took 61 ms and left nothing running.
+
+Found and fixed after that revision, each with a test: Status could not be pressed with a mouse on a computer; a cut log lost its end; Gemini lost an answer when it reached for a tool of its own; Status did not name the repositories it had read; short file names did not open; links from look-ups were called links from memory; repeated searches could reveal a hidden value; search options were taken as text; web search came back by itself after reading a repository.
+
+Not covered: Status with real cards, issues, a teammate's account, Safari.
 
 ## Required links
 

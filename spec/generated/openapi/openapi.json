@@ -15961,6 +15961,7 @@
           "running",
           "finished",
           "pulls",
+          "read",
           "unread"
         ],
         "properties": {
@@ -15993,6 +15994,13 @@
               "$ref": "#/components/schemas/Chat.ChatPull"
             },
             "description": "Open pull requests of the repositories used last."
+          },
+          "read": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Repositories whose pull requests were read."
           },
           "unread": {
             "type": "array",

@@ -272,8 +272,10 @@
 /* Laid over the end of the row, so titles use the full width. */
 .chat-rail .chat-saved > .link { position: absolute; right: 0; padding: 7px 8px; background: var(--panel); border-radius: 6px; opacity: 0; }
 .chat-rail .chat-saved:is(:hover, :focus-within) > .link { opacity: 1; }
-/* The list beside the chat already names the conversation. */
-.shell:not([data-phone]) .chat-toolbar { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; }
+/* The list beside the chat already names the conversation and starts new ones. Status stays, over the corner. */
+.shell:not([data-phone]) .chat-toolbar { position: absolute; top: 12px; right: 20px; z-index: 1; min-height: 0; padding: 0; border: 0; background: none; }
+.shell:not([data-phone]) .chat-toolbar > :not(.chat-status-open) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; }
+.shell:not([data-phone]) .chat-status-open { background-color: var(--panel); }
 .shell:not([data-phone]) .chat-page { grid-template-rows: minmax(0, 1fr) auto; }
 .shell[data-phone] .chat-toolbar h1 { font-size: var(--fs-small); }
 @container (max-width: 530px) {

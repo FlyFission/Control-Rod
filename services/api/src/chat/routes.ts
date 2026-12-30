@@ -14,7 +14,7 @@ import { asking, keep, LOCAL_TEXT_ROOM, MAX_FILES, pictures, recall, TEXT_ROOM, 
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
 import { linksIn, modelTag, publicPage, samePage, type Link, type Seat, type Status } from "./seats.js";
 import { atDesk, type Desk } from "./desk.js";
-import { NotFound, openRepo, page, type Repo } from "./repo.js";
+import { named, NotFound, openRepo, page, type Repo } from "./repo.js";
 import { readRunEnd, statusText, workStatus, type WorkSource } from "./work-status.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
@@ -571,14 +571,18 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         else if (t.depth === "deep")
           await research(at, panel.seats, { question: panel.asks.content, history: panel.history, citations: t.citations });
         else {
+          const found = new Set<string>();
           const answer = await listen(panel.seats[0]!, messages, !!t.web, ctrl.signal, {
             text: (text) => emit({ kind: "delta", text }),
             stage: (text) => emit({ kind: "stage", text }),
             link: (link) => emit({ kind: "link", text: link.title, link }),
             moved: (url) => void moved.add(samePage(url)),
-            looked: (text) => emit({ kind: "look", text }),
+            looked: (text, links) => {
+              for (const l of links) found.add(samePage(l.url));
+              return emit({ kind: "look", text });
+            },
           });
-          const note = unopened(panel.seats[0]!, !!t.web, answer);
+          const note = unopened(panel.seats[0]!, !!t.web, answer, found);
           if (note) await emit({ kind: "delta", text: note });
         }
         // Sources are the pages reported by the seat, and any it linked in its answer.
@@ -846,7 +850,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
   /** The lines behind a `path:line` in an answer, at the version the assistants read. */
   app.get("/turns/:id/page", async (req) => {
     const a = await actor(req);
-    const { about } = await turn(a, param(req));
+    const { about, looked } = await turn(a, param(req));
     if (!about?.commit) missing();
     const { path, line } = req.query as Body;
     if (line !== undefined && (typeof line !== "string" || !/^[1-9]\d{0,8}$/.test(line))) reject("Invalid line.");
@@ -854,7 +858,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const picked = await pickedRepo(a, about.id);
     try {
       const repo: Repo = { name: picked.name, path: picked.path, root: picked.folder_path, branch: "", commit: about.commit, github: null };
-      return await page(repo, checked(path, 4096), Math.max(1, at - 60), at + 240);
+      return await page(repo, await named(repo, checked(path, 4096), looked ?? []), Math.max(1, at - 60), at + 240);
     } catch (error) {
       if (error instanceof NotFound) throw new Refusal(404, "not-found", error.message);
       throw error;

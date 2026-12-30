@@ -28,7 +28,7 @@ function Menu({ trigger, name, label, children }: { trigger: Popup; name: string
 
 const place = (s: Seat) => s.place === "local" ? s.model ?? "Private, on this computer" : s.by + (s.model ? " · " + modelName(s.model) : "");
 
-export function ComposerMenus({ draft, update, focus, attach, setup, seats, choice, choose, table, about, look }: {
+export function ComposerMenus({ draft, update, focus, attach, setup, seats, choice, choose, table, web, setWeb, about, look }: {
   draft: Draft;
   update: (next: Draft) => void;
   focus: () => void;
@@ -38,6 +38,9 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
   choice: Choice;
   choose: (next: Choice) => void;
   table: boolean;
+  /** Whether assistants may search the web for this question. */
+  web: boolean;
+  setWeb: (on: boolean) => void;
   /** What is picked to look into, and how to change it. Absent for someone who cannot. */
   about: About | null;
   look?: ((next: About | null) => void) | undefined;
@@ -91,7 +94,7 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
       <button className="link" type="button" onClick={() => { if (menu.current) menu.current.open = false; setup(); }}>Set up assistants</button>
     </Menu>
     {draft.mode !== "deep" && !table && !about && asked.some(s => s.web) &&
-      <button type="button" className="chat-web" aria-pressed={choice.web} title={choice.web ? "Web search is on" : "Web search is off"}
-        onClick={() => choose({ ...choice, web: !choice.web })}>Web</button>}
+      <button type="button" className="chat-web" aria-pressed={web} title={web ? "Web search is on" : "Web search is off"}
+        onClick={() => setWeb(!web)}>Web</button>}
   </>;
 }

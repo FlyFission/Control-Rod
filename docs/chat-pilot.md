@@ -47,7 +47,7 @@ To keep a question on this computer, choose **On this computer**.
 
 ## Look into your work
 
-**Status** shows what needs you, what is running, your open pull requests and what finished in the last day. It comes straight from the records, with no assistant involved.
+**Status** shows what needs you, what is running, the open pull requests of up to eight repositories you used last, and what finished in the last day. It comes straight from the records, with no assistant involved.
 
 **Look into** lets the assistants you ask read one thing you pick:
 
@@ -61,7 +61,7 @@ Then ask in plain words: *why did the checks on 12 fail*, *where is the retry li
 - Look-ups only read. Control Rod makes each one itself and sends the text to the assistants named beside Send.
 - Only the owner of the computer can use this, and only what is picked can be read. The pick stays for follow-up questions until you change it.
 - Files come out of git, so files git does not follow are never read. Files that usually hold passwords or keys are left out by name, and passwords and keys found inside other files are hidden. A secret in an unusual form can still get through, so keep secrets out of git.
-- Web search is off while an assistant looks into something, so nothing it reads can end up in a search.
+- Web search is off while an assistant looks into something, so nothing it reads can end up in a search. It stays off for the rest of that chat until you press **Web**.
 - The code is read as it is on this computer. Fetch first to read the newest version.
 
 ## What stays private

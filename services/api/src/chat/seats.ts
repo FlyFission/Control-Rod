@@ -3,9 +3,12 @@ import { ChatFailure } from "./local.js";
 
 export type Link = { url: string; title: string };
 /** What a seat sends back while it works. */
-export type Part = { text: string } | { link: Link } | { stage: string } | { moved: string } | { looked: string };
+export type Part = { text: string } | { link: Link } | { stage: string } | { moved: string } | { looked: string; links?: Link[] };
 export type Ask = { messages: Message[]; web: boolean; signal: AbortSignal };
 export type Status = { ready: boolean; model?: string; note?: string };
+
+/** A seat reached for something other than words, and was stopped before it ran. */
+export class Reached extends ChatFailure {}
 
 /** One assistant at the table. A cloud seat runs its vendor's own program under the owner's own sign-in. */
 export type Seat = {

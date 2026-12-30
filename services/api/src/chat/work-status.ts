@@ -1,3 +1,5 @@
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { Db } from "../db/index.js";
 import { activeRunSummaries, runLogRead } from "../run-reads.js";
 import type { LocalRepoView } from "../prompt.js";
@@ -14,6 +16,8 @@ export type WorkStatus = {
   running: StatusItem[];
   finished: StatusItem[];
   pulls: (Pull & { repo: string })[];
+  /** Repositories whose pull requests were read, so nobody takes the others for having none. */
+  read: string[];
   /** Repositories whose pull requests could not be read just now. */
   unread: string[];
 };
@@ -25,7 +29,7 @@ export type WorkSource = {
 
 /** How far back "finished" looks, and how many repositories' pull requests are read. */
 const RECENT_MS = 24 * 60 * 60 * 1000;
-const PULL_REPOS = 5;
+const PULL_REPOS = 8;
 const ROLE: Record<string, string> = { author: "Writing", "pre-check": "Checking", intake: "Planning" };
 const role = (r: unknown) => ROLE[String(r)] ?? String(r);
 
@@ -50,7 +54,8 @@ export async function workStatus(db: Db, source: WorkSource, who: { orgId: strin
     ),
     only ? [only] : source.repos(who.orgId),
   ]);
-  const looked = (only ? repos : repos.filter((r) => r.kind === "git" && r.last_used_at).slice(0, PULL_REPOS));
+  const looked = only ? repos : await latest(repos);
+  const read: string[] = [];
   const pulls: WorkStatus["pulls"] = [];
   const unread: string[] = [];
   await Promise.all(
@@ -59,6 +64,7 @@ export async function workStatus(db: Db, source: WorkSource, who: { orgId: strin
       if (!github) return;
       try {
         pulls.push(...(await openPulls({ github }, 20)).map((p) => ({ ...p, repo: r.name })));
+        read.push(r.name);
       } catch {
         unread.push(r.name);
       }
@@ -81,8 +87,18 @@ export async function workStatus(db: Db, source: WorkSource, who: { orgId: strin
       run: r.id,
     })),
     pulls: pulls.sort((a, b) => b.updated.localeCompare(a.updated)),
+    read: read.sort(),
     unread: unread.sort(),
   };
+}
+
+/** The repositories used last: in Control Rod first, then by when git last touched them on this computer. */
+async function latest(repos: LocalRepoView[]): Promise<LocalRepoView[]> {
+  const git = repos.filter((r) => r.kind === "git");
+  const used = git.filter((r) => r.last_used_at);
+  const touched = async (r: LocalRepoView) => ({ r, at: (await stat(join(r.path, ".git", "index")).catch(() => undefined))?.mtimeMs ?? 0 });
+  const rest = used.length < PULL_REPOS ? await Promise.all(git.filter((r) => !r.last_used_at).map(touched)) : [];
+  return [...used, ...rest.sort((a, b) => b.at - a.at).map((x) => x.r)].slice(0, PULL_REPOS);
 }
 
 export function statusText(s: WorkStatus): string {
@@ -93,7 +109,8 @@ export function statusText(s: WorkStatus): string {
     "Needs the person:\n" + list(s.needsYou),
     "Running or next in line:\n" + list(s.running),
     "Finished in the last 24 hours:\n" + list(s.finished),
-    "Open pull requests:\n" + (s.pulls.map((p) => `- ${p.repo} #${p.number} ${p.title} | ${p.draft ? "draft" : "ready"} | checks ${p.checks} | ${p.updated} | ${p.url}`).join("\n") || "- none") +
+    "Open pull requests:\n" + (s.pulls.map((p) => `- ${p.repo} #${p.number} ${p.title} | ${p.draft ? "draft" : "ready"} | checks ${p.checks} | ${p.updated} | ${p.url}`).join("\n") || "- none in the repositories read") +
+      `\nRepositories read for this: ${s.read.join(", ") || "none"}. Say so when it matters: others were not looked at.` +
       (s.unread.length ? `\nCould not be read just now: ${s.unread.join(", ")}` : ""),
   ].join("\n\n");
 }
@@ -110,6 +127,7 @@ export async function readRunEnd(db: Db, orgId: string, id: string): Promise<Fou
   const lines = (log.lines ?? []).slice(-300);
   return {
     did: `Read the log of agent run ${id}`,
-    text: `${role(row.role)}, ${row.status}${row.error ? `: ${row.error}` : ""}. Last ${lines.length} of ${log.total} lines:\n` + clean(lines.join("\n")),
+    text: `${role(row.role)}, ${row.status}${row.error ? `: ${row.error}` : ""}.`,
+    logs: [{ title: `Last ${lines.length} of ${log.total} lines:`, text: clean(lines.join("\n")) }],
   };
 }

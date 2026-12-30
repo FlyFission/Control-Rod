@@ -8,7 +8,7 @@ const about = { id: repo, name: "pump-tools", branch: "main", commit: "012345678
 type Sent = { question: string; about?: string; web?: boolean };
 const at = "2026-03-04T15:00:00Z";
 const status = {
-  readAt: at, unread: ["old-tools"], running: [{ title: "Add a flow check", detail: "Writing: reading the plan", card: "WP-2", run: "r2" }],
+  readAt: at, read: ["pump-tools"], unread: ["old-tools"], running: [{ title: "Add a flow check", detail: "Writing: reading the plan", card: "WP-2", run: "r2" }],
   needsYou: [{ title: "Raise the pump limit", detail: "Pre-check passed. Review and accept.", at, card: "WP-1" }],
   finished: [], pulls: [{ repo: "pump-tools", number: 12, title: "Show the pump limit", url: "https://github.com/example/pump-tools/pull/12", draft: true, checks: "failing", review: "", branch: "limit", updated: at }],
 };
@@ -82,10 +82,18 @@ test("a picked repository is read, the place behind the answer opens, and a foll
   expect(sent.some(s => s.web)).toBe(false);
   await page.getByRole("button", { name: /^Look into/ }).click();
   await page.getByRole("button", { name: "Look into nothing" }).click();
+  // The web stays off after reading the work, until it is pressed.
+  await expect(page.getByRole("button", { name: "Web" })).toHaveAttribute("aria-pressed", "false");
   await input.fill("And in general?");
   await input.press("Enter");
   await expect.poll(() => sent.length).toBe(3);
   expect(sent[2]!.about).toBeUndefined();
+  expect(sent[2]!.web).toBeUndefined();
+  await page.getByRole("button", { name: "Web" }).click();
+  await input.fill("And elsewhere?");
+  await input.press("Enter");
+  await expect.poll(() => sent.length).toBe(4);
+  expect(sent[3]!.web).toBe(true);
   expect(errors).toEqual([]);
 });
 
@@ -102,7 +110,24 @@ test("status shows what needs the person, on a phone too, and leads into a quest
   await expect(panel).toContainText("GitHub did not answer for old-tools.");
   await shot(page, "phone-status");
   await page.getByRole("button", { name: "Ask about this" }).click();
-  await page.getByRole("textbox", { name: "Message" }).fill("What first?");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("What needs me now, and what should I look at first?");
   await page.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => sent[0]?.about).toBe("work");
+});
+
+test("Status opens with a mouse on a computer, on a new chat and beside an answer", async ({ page }) => {
+  await open(page);
+  const button = page.getByRole("button", { name: "Status" });
+  // A real press at the middle of the button. A clipped button would not take it.
+  const box = (await button.boundingBox())!;
+  expect(box.width).toBeGreaterThan(40);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator(".chat-status")).toContainText("From pump-tools.");
+  await shot(page, "computer-status");
+  await page.keyboard.press("Escape");
+  await page.getByRole("textbox", { name: "Message" }).fill("Hello?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("The limit is 4")).toBeVisible();
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await shot(page, "computer-answer");
 });

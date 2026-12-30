@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { explain, findProgram, instructions, jsonLines, output, transcript, workFolder } from "./cli.js";
 import { ChatFailure } from "./local.js";
-import type { Part, Seat } from "./seats.js";
+import { Reached, type Part, type Seat } from "./seats.js";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const NAME = "Gemini";
@@ -96,7 +96,7 @@ export function geminiSeat(home: string, model = "gemini-4-neon-medium"): Seat {
             const tool = s.tool_name ?? s.tool_info?.name;
             if (tool || s.step_type === "tool") {
               if (!web || tool !== "search_web")
-                throw new ChatFailure("Gemini tried to use a tool Chat does not allow, so the answer was stopped.");
+                throw new Reached("Gemini tried to use a tool Chat does not allow, so the answer was stopped.");
               if (s.state === "ACTIVE" || s.state === "DONE") yield { stage: "Gemini is searching the web" };
             } else if (s.step_type === "agent_response" && s.text_delta) {
               if (!opened) throw new ChatFailure("Antigravity started differently than Chat asked, so the question was stopped.");

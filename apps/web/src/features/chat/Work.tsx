@@ -57,10 +57,11 @@ export function Status({ ask }: { ask: () => void }) {
     <Items title="Needs you" items={s.needsYou} empty="Nothing is waiting on you." />
     <Items title="Running" items={s.running} empty="No agent is running." />
     <section aria-label="Open pull requests"><h3>Open pull requests{s.pulls.length ? " · " + s.pulls.length : ""}</h3>
-      {s.pulls.length ? <ul>{s.pulls.map(p => <li key={p.url}>
+      {s.pulls.length ? <><ul>{s.pulls.map(p => <li key={p.url}>
         <a href={p.url} target="_blank" rel="noopener noreferrer">{p.title}</a>
         <p>{p.repo} #{p.number} · {p.checks === "none" ? "no checks" : "checks " + p.checks}{p.draft && " · draft"}{p.review === "CHANGES_REQUESTED" && " · changes requested"}</p>
-      </li>)}</ul> : !s.unread.length && <p>None in the repositories you used last.</p>}
+      </li>)}</ul><p><small>From {s.read.join(", ")}.</small></p></> : !!s.read.length && <p>None in {s.read.join(", ")}.</p>}
+      {!s.read.length && !s.unread.length && <p>None of your repositories is on GitHub yet.</p>}
       {!!s.unread.length && <p>GitHub did not answer for {s.unread.join(", ")}.</p>}
     </section>
     <Items title="Finished in the last day" items={s.finished} empty="Nothing finished in the last day." />

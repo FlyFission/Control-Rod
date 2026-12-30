@@ -42,7 +42,7 @@ export async function listen(
   messages: Message[],
   web: boolean,
   signal: AbortSignal,
-  to: { text?(text: string): Promise<void>; stage?(text: string): Promise<void>; link?(link: Link): Promise<void>; moved?(url: string): void; looked?(text: string): Promise<void> } = {},
+  to: { text?(text: string): Promise<void>; stage?(text: string): Promise<void>; link?(link: Link): Promise<void>; moved?(url: string): void; looked?(text: string, links: Link[]): Promise<void> } = {},
 ): Promise<string> {
   const ctrl = new AbortController();
   const stop = () => ctrl.abort(signal.reason);
@@ -70,7 +70,7 @@ export async function listen(
       within(NEXT_MS);
       if ("link" in part) await to.link?.(part.link);
       else if ("moved" in part) to.moved?.(part.moved);
-      else if ("looked" in part) await to.looked?.(part.looked);
+      else if ("looked" in part) await to.looked?.(part.looked, part.links ?? []);
       else if ("stage" in part) await to.stage?.(part.stage);
       else {
         const text = part.text.replace(/[\u0000\p{Cs}]/gu, "");
@@ -97,9 +97,9 @@ export async function listen(
   }
 }
 
-/** Said under an answer whose links the seat never opened. */
-export function unopened(seat: Seat, web: boolean, text: string): string {
-  if ((web && seat.web && !seat.searchOnly) || !linksIn(text).length) return "";
+/** Said under an answer whose links the seat never opened. A link that came with a look-up is known to be real. */
+export function unopened(seat: Seat, web: boolean, text: string, found = new Set<string>()): string {
+  if ((web && seat.web && !seat.searchOnly) || linksIn(text).every((l) => found.has(samePage(l.url)))) return "";
   return web && seat.web
     ? `\n\n*${seat.name} found these links by searching and did not open them.*`
     : `\n\n*${seat.name} gave these links from memory. Web search was off, so nobody opened them.*`;
@@ -110,6 +110,7 @@ async function reply(table: Table, seat: Seat, id: string, name: string, message
   table.replies.push(entry);
   await table.emit({ kind: "reply", seat: id, text: name, state: "running" });
   let doing = "";
+  const found = new Set<string>();
   try {
     const answer = await listen(seat, messages, web, table.signal, {
       stage: async (text) => {
@@ -120,11 +121,14 @@ async function reply(table: Table, seat: Seat, id: string, name: string, message
         await table.emit({ kind: "stage", seat: id, text: step });
       },
       moved: (url) => void table.moved.add(samePage(url)),
-      looked: (text) => table.emit({ kind: "look", seat: id, text }),
+      looked: (text, links) => {
+        for (const l of links) found.add(samePage(l.url));
+        return table.emit({ kind: "look", seat: id, text });
+      },
       text: (text) => table.emit({ kind: "delta", seat: id, text }),
       link: (link) => table.emit({ kind: "link", text: link.title, link }),
     });
-    const note = unopened(seat, web, answer);
+    const note = unopened(seat, web, answer, found);
     if (note) await table.emit({ kind: "delta", seat: id, text: note });
     entry.state = "answered";
     await table.emit({ kind: "reply", seat: id, text: name, state: "answered" });

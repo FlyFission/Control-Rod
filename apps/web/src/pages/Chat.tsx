@@ -18,6 +18,7 @@ import "../features/chat/chat.css";
 
 type View = "Assistants" | "History" | "Attached text" | "Attachment" | "Brief" | "Source passage" | "Status" | "Code";
 const WORK: About = { id: "work", name: "My work" };
+const NEXT = "What needs me now, and what should I look at first?";
 /** A longer paste, such as a log, is attached instead of filling the message box. */
 const LONG_PASTE = 4000;
 /** What is asked when files are sent without a word. */
@@ -70,6 +71,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const [edit, setEdit] = useState<Turn>();
   const [file, setFile] = useState<TurnFile>();
   const [place, setPlace] = useState<{ turn: string; path: string; line: number }>();
+  const [searchAgain, setSearchAgain] = useState(false);
   const [reading, setReading] = useState(false);
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -128,7 +130,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   // A follow-up keeps looking into the same place until another one, or none, is picked.
   const kept = head?.about ? { id: head.about.id, name: head.about.name } : null;
   const about = caps?.enabled && caps.work && mode !== "deep" && !table ? draft.about === undefined ? kept : draft.about : null;
-  const web = mode !== "deep" && !about && choice.web && asked.some(s => s.web);
+  // Once this chat has read the person's work, searching the web again is their press, not a default.
+  const read = displayed.some(t => t.about);
+  const search = choice.web && (!read || searchAgain);
+  const web = mode !== "deep" && !about && search && asked.some(s => s.web);
   const enough = table || asked.length >= (mode === "council" ? 2 : 1);
   const ready = enough && !busy && !waiting;
   const savedScroll = memory.scroll.get(scope);
@@ -319,7 +324,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   return <section className="chat-page" aria-label="Conversation">
     <header className="chat-toolbar">
       <h1>{displayed[0]?.question || "New chat"}</h1>
-      {caps?.enabled && caps.work && <button className="btn small" onClick={() => show("Status")}>Status</button>}
+      {caps?.enabled && caps.work && <button className="btn small chat-status-open" onClick={() => show("Status")}>Status</button>}
       <button className="btn small chat-history" onClick={() => show("History")}>History</button>
       <button className="btn small" disabled={busy && !thread} onClick={() => openThread("")}>+ New chat</button>
     </header>
@@ -339,8 +344,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             {STARTERS.filter(s => s.mode === "chat" || chosen(s.mode, choice, seats).length >= (s.mode === "council" ? 2 : 1)).map(s =>
               <button key={s.mode} type="button" onClick={() => { update({ ...draft, text: s.text, mode: s.mode }); input.current?.focus(); }}>
                 <small>{MODES[s.mode].name}</small>{s.text}</button>)}
-            {caps?.enabled && caps.work && <button type="button" onClick={() => { update({ ...draft, text: "What needs me now, and what should I look at first?", mode: "chat", about: WORK }); input.current?.focus(); }}>
-              <small>My work</small>What needs me now, and what should I look at first?</button>}
+            {caps?.enabled && caps.work && <button type="button" onClick={() => { update({ ...draft, text: NEXT, mode: "chat", about: WORK }); input.current?.focus(); }}>
+              <small>My work</small>{NEXT}</button>}
           </div> : <p>No assistant is ready yet. <button className="link" onClick={() => show("Assistants")}>Set up assistants</button></p>}
         </div> :
         displayed.map(t => {
@@ -424,6 +429,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         <div className="chat-controls">
           <ComposerMenus draft={{ ...draft, mode }} update={update} attach={() => picker.current?.click()} focus={() => input.current?.focus()}
             setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table}
+            web={search} setWeb={on => { if (read) setSearchAgain(on); if (!read || on) choose({ ...choice, web: on }); }}
             about={about} look={caps?.enabled && caps.work ? next => { update({ ...draft, about: next }); input.current?.focus(); } : undefined} />
           {busy ? stopButton :
             <button type="submit" className="btn primary" disabled={reading || !!refused || !(draft.text.trim() || filesOnly) || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
@@ -438,7 +444,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     {panel && <Panel key={panel} title={panel} close={() => show(null)}>
       {panel === "Assistants" && <Assistants seats={seats} checking={checking} check={() => void check()} />}
       {panel === "History" && <History open={openThread} current={thread} />}
-      {panel === "Status" && <Status ask={() => { show(null); update({ ...draft, mode: "chat", about: WORK }); input.current?.focus(); }} />}
+      {panel === "Status" && <Status ask={() => { show(null); update({ ...draft, text: draft.text || NEXT, mode: "chat", about: WORK }); input.current?.focus(); }} />}
       {panel === "Code" && place && <CodePage {...place} />}
       {panel === "Attachment" && file && <FileView file={file} />}
       {panel === "Attached text" && <Sources choose={() => picker.current?.click()} sources={draft.sources} change={sources => update({ ...draft, sources })} close={() => show(null)} />}

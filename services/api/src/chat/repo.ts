@@ -12,7 +12,7 @@ import { environmentSecrets, HIDDEN, maskLines, secretFileName } from "../secret
  */
 export type Repo = { name: string; path: string; root: string; branch: string; commit: string; github: string | null };
 /** A look-up the person can be told about in plain words. */
-export type Found = { did: string; text: string };
+export type Found = { did: string; text: string; /** Logs that go after the text. What went wrong is at their end, so a cut keeps that. */ logs?: { title: string; text: string }[] };
 
 export class NotFound extends Error {}
 const no = (message: string): never => {
@@ -109,24 +109,33 @@ export async function search(repo: Repo, text: string, folder: string, regex: bo
     (error: unknown) => ((error as { code?: unknown }).code === 1 ? "" : no(regex ? "That pattern could not be searched. Try plain text." : "That search gave too much or took too long. Narrow it with in:folder.")),
   );
   const hits: string[] = [];
-  let left = 0;
   let total = 0;
   for (const line of out.split("\n")) {
     const [at, n, body] = line.split("\0");
     if (body === undefined) continue;
     const path = at!.slice(commit.length + 1);
-    if (hidden(path)) {
-      left++;
-      continue;
-    }
+    if (hidden(path)) continue;
+    // One line of a key says nothing about being one, so any long unbroken run of its letters is hidden.
+    const masked = /^\s*[A-Za-z0-9+/=]{40,}\s*$/.test(body) ? HIDDEN : clean(body);
+    // A match on what was hidden would let someone guess it letter by letter, so it is not told apart from none.
+    if (masked !== body && (regex || !masked.toLowerCase().includes(text.toLowerCase()))) continue;
     total++;
     if (hits.length >= MATCHES) continue;
-    // One line of a key says nothing about being one, so any long unbroken run of its letters is hidden.
-    const shown = /^\s*[A-Za-z0-9+/=]{40,}\s*$/.test(body) ? HIDDEN : clean(body).slice(0, 300);
+    const shown = masked.slice(0, 300);
     hits.push(`${path}:${n}: ${shown}`);
   }
-  const notes = [total > hits.length ? `… ${total - hits.length} more matches. Narrow it with in:folder.` : "", left ? `${left} matches in files that usually hold passwords or keys were left out.` : ""].filter(Boolean);
+  const notes = total > hits.length ? [`… ${total - hits.length} more matches. Narrow it with in:folder.`] : [];
   return { did: `Searched for “${text}”${under ? ` in ${under}` : ""}`, text: [hits.length ? hits.join("\n") : "Nothing matches.", ...notes].join("\n") };
+}
+
+/** The file a short name such as `app.ts` stands for: the one that was read, or the only one so named. */
+export async function named(repo: Repo, file: string, read: string[]): Promise<string> {
+  const path = inRepo(file);
+  const all = (await files(repo, repo.commit, "")).filter((f) => f === path || f.endsWith("/" + path));
+  if (all.includes(path)) return path;
+  const seen = all.filter((f) => read.some((r) => (r + " ").includes(`Read ${f} `)));
+  const [one, ...others] = seen.length ? seen : all;
+  return one && !others.length ? one : path;
 }
 
 export type Page = { path: string; commit: string; from: number; to: number; total: number; lines: string[] };
@@ -279,18 +288,19 @@ export async function prdiff(repo: Repo, n: string): Promise<Found> {
 export async function checks(repo: Repo, n: string): Promise<Found> {
   const p = JSON.parse(await hub(repo, ["pr", "view", number(n), "--json", "statusCheckRollup,headRefOid"])) as Json;
   const all = checkList(p.statusCheckRollup);
-  const logs: string[] = [];
+  const logs: NonNullable<Found["logs"]> = [];
   for (const c of all.filter((x) => FAILED.has(x.result))) {
     const job = /^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+\/job\/(\d+)/.exec(c.url)?.[1];
     if (!job || logs.length >= 2) continue;
     const text = await hub(repo, ["run", "view", "--job", job, "--log-failed"], 45_000).catch(() => "");
     // Each line starts with the job, the step and a time.
     const lines = text.split("\n").map((l) => l.split("\t").slice(2).join("\t").replace(/^\uFEFF?\S+Z /, "").replace(/\u001b\[[0-9;]*m/g, ""));
-    if (text) logs.push(`Log of ${c.name}, last ${Math.min(lines.length, 200)} lines of the failed step:\n${clean(lines.slice(-200).join("\n"))}`);
+    if (text) logs.push({ title: `Log of ${c.name}, last ${Math.min(lines.length, 200)} lines of the failed step:`, text: clean(lines.slice(-200).join("\n")) });
   }
   return {
     did: `Read the checks of pull request ${number(n)}`,
-    text: [`At ${String(p.headRefOid).slice(0, 8)}:\n` + (all.map((c) => `${c.name}: ${c.result.toLowerCase()}`).join("\n") || "No checks."), ...logs].join("\n\n"),
+    text: `At ${String(p.headRefOid).slice(0, 8)}:\n` + (all.map((c) => `${c.name}: ${c.result.toLowerCase()}`).join("\n") || "No checks."),
+    logs,
   };
 }
 export async function issues(repo: Repo): Promise<Found> {

@@ -17,7 +17,7 @@ Monitoring: watch for refusals that name an unexpected tool after a maker update
 
 The first entry records build direction only. The second covers only the published contract and generated schemas. The protected diff is unchanged between ef22daa and 33bf01d. Merge and release remain separate decisions.
 
-Attachments extend the contract again (`ChatPicture`, `ChatFile`, `ChatStart.pictures`, `ChatTurn.files`, `ChatSeat.pictures`, `GET /chat/files/{id}`, and longer `ChatSource` text). The maintainer's yes for that part is pending on its own pull request.
+Attachments extend the contract again (`ChatPicture`, `ChatFile`, `ChatStart.pictures`, `ChatTurn.files`, `ChatSeat.pictures`, `GET /chat/files/{id}`, and longer `ChatSource` text). The maintainer approved that part and its merge with PR #605 at 99c55a79, recorded in `.nuclear/changes/chat-look-into/ship.md`.
 
 ## Required links
 

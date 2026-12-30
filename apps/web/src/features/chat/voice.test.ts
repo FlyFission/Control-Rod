@@ -25,3 +25,14 @@ test("withdrawing read-aloud while the server creates a thread prevents later pl
   result.current.disable();
   expect(readback.consumed).toBe(true);
 });
+
+test("Strict Mode replay retains consent but leaving the thread consumes it", async () => {
+  const readback = { consumed: false };
+  const active = { thread: "new", turn: { state: "running" } as Turn, readback };
+  const { unmount } = renderHook(() => useVoice("new", active, true, () => {}, () => {}), { reactStrictMode: true });
+  await Promise.resolve();
+  expect(readback.consumed).toBe(false);
+  unmount();
+  await Promise.resolve();
+  expect(readback.consumed).toBe(true);
+});

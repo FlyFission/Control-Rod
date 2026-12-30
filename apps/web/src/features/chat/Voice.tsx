@@ -82,14 +82,21 @@ export function useVoice(scope: string, active: { thread: string; turn: Turn; re
   // Only the initial handoff to the new thread may carry the unused token.
   const token = active?.readback;
   const attached = !!active?.thread;
+  const bound = useRef<Readback | undefined>(undefined);
   const disable = () => { if (token) token.consumed = true; };
   useEffect(() => {
     if (!token) return;
+    bound.current = token;
     const discard = () => { if (document.hidden) token.consumed = true; };
     document.addEventListener("visibilitychange", discard);
     return () => {
       document.removeEventListener("visibilitychange", discard);
-      if (attached) token.consumed = true;
+      bound.current = undefined;
+      // Strict Mode reattaches this same token synchronously on the same hook.
+      // A real departure leaves this ref empty, even if another thread mounts.
+      if (attached) queueMicrotask(() => {
+        if (bound.current !== token) token.consumed = true;
+      });
     };
   }, [token, attached]);
 

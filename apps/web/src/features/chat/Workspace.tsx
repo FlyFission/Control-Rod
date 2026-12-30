@@ -2,7 +2,8 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client.js";
 import { CardLink, useCardPanel } from "../../components/CardPanel.js";
-import type { WorkPackage } from "../../api/types.js";
+import { useDestinationMemory } from "./session.js";
+import { changeNote, observation } from "./reviewState.js";
 import { STATUS_LABEL } from "../../lib/format.js";
 import { useLastCard } from "../../lib/lastCard.js";
 import { useMode } from "../../lib/mode.js";
@@ -40,21 +41,24 @@ function useTasks(enabled: boolean) {
   return { list, tasks };
 }
 
-function TaskState({ task }: { task: WorkPackage }) {
-  const user = useContext(WorkspaceProjectUser);
-  const inbox = useQuery({ queryKey: ["inbox", user ?? "", "badge"], queryFn: () => api.inbox(), enabled: false });
-  const live = useLiveStatus();
-  if (live.status === "unknown" || !inbox.isSuccess || inbox.dataUpdatedAt <= (live.droppedAt ?? 0)) return "Status unavailable";
-  const waiting = inbox.isSuccess && inbox.data.items.find(i => i.package_id === task.id && i.package_revision === task.revision);
-  if (waiting) return <span className="work-attention">{waiting.kind === "accept" ? "Needs approval" : "Needs you"}</span>;
-  return STATUS_LABEL[task.status];
+// A view is not a sign-off. Remember the comparison point only for this signed-in session.
+function useObservation(scope: string | undefined, row?: NextWork) {
+  const opened = useDestinationMemory()?.memory.openedTasks;
+  const key = scope && row && JSON.stringify([scope, row.task.id]);
+  const current = row && observation(row);
+  return {
+    note: changeNote(key ? opened?.get(key) : undefined, current),
+    record: () => { if (key && current) opened?.set(key, current); },
+  };
 }
 
-function WorkRow({ row, last }: { row: NextWork; last: boolean }) {
+function WorkRow({ row, last, scope }: { row: NextWork; last: boolean; scope: string }) {
+  const { note, record } = useObservation(scope, row);
   const { task, state, agents, run, item } = row;
   const target = item?.href.to === "/packages/$id" ? item.href.hash : !item && run ? "run-" + run.id : "";
-  return <CardLink id={task.id} className="work-row" {...(target ? { hash: target } : {})}>
-    <small><b data-state={state}>{row.label}</b> · {task.id}{last && " · Last opened"}</small>
+  return <CardLink id={task.id} className="work-row" onOpen={record} {...(target ? { hash: target } : {})}>
+    <small><b data-state={state}>{row.label}</b> · {task.id}{state !== "stale" && " · Rev " + task.revision}{last && " · Last opened"}</small>
+    {note && <strong className="work-change">{note} since you opened this task</strong>}
     <strong>{task.title}</strong>
     <span className="work-reason">{row.detail}</span>
     {!!agents.length && <small>{run ? "Agent" : "Assigned"} · {agents.join(", ")}</small>}
@@ -87,7 +91,7 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
   </select>;
   const problem = list.isError && <p role="status">Tasks unavailable. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>;
   if (!thread && !rows.length) return <>{picker}{problem}{children}</>;
-  const links = rows.map(row => <WorkRow key={row.task.id} row={row} last={last?.id === row.task.id} />);
+  const links = rows.map(row => <WorkRow key={row.task.id} scope={key} row={row} last={last?.id === row.task.id} />);
   return <section className="work-resume" aria-label="Continue working">
     {picker}
     <h2>{rows[0]?.state === "needs-you" ? "Waiting on you" : "Pick up where you left off"}</h2>
@@ -121,20 +125,47 @@ function TaskPicker({ storage, open }: { storage: string; open: (id: string) => 
   usePopover(ref);
   const { list, tasks } = useTasks(expanded || !!id);
   const selected = tasks.find(p => p.id === id);
+  const { key, mode, project, user } = useScope();
+  const inbox = useQuery({ queryKey: ["inbox", user ?? "", "badge"], queryFn: () => api.inbox(), enabled: false });
+  const { status, droppedAt } = useLiveStatus();
+  const observedAt = Math.min(list.dataUpdatedAt, inbox.dataUpdatedAt);
+  const stale = status === "unknown" || !inbox.isSuccess || observedAt <= (droppedAt ?? 0);
+  const row = selected && nextWork({ packages: [selected], mode, project, inbox: inbox.data, stale })[0];
+  const { note, record } = useObservation(key, row);
+  const label = stale ? "Status unavailable" : row?.label ?? (selected && STATUS_LABEL[selected.status]);
   const matches = tasks.filter(p => (p.id + " " + p.title + " " + (p.project ?? "")).toLowerCase().includes(filter.toLowerCase().trim()));
+  const memory = useDestinationMemory()?.memory;
   function choose(next: string) {
     setId(next);
     writeString(storage, next);
     if (ref.current) ref.current.open = false;
-    if (next) open(next);
+    if (next) {
+      const task = tasks.find(t => t.id === next);
+      if (task && key && !stale) {
+        const current = nextWork({ packages: [task], mode, project, inbox: inbox.data })[0];
+        const seen = current && observation(current);
+        if (seen) memory?.openedTasks.set(JSON.stringify([key, next]), seen);
+      }
+      open(next);
+    }
   }
   return <div className="work-line">
-    {selected && <CardLink className="work-current" id={selected.id} title={selected.title}>
-      {selected.id} · <TaskState task={selected} /> · {selected.title}
+    {selected && <CardLink className="work-current" id={selected.id} title={selected.title} onOpen={record}>
+      {selected.id} · <span className={row?.state === "needs-you" ? "work-attention" : undefined}>{label}</span>
+      {!stale && <> · {note ?? "Rev " + selected.revision}</>} · {selected.title}
     </CardLink>}
     <details className="chat-menu" ref={ref} onToggle={e => { expand(e.currentTarget.open); search(""); }}>
       <summary>{selected ? "Change task" : "Open task"} ▴</summary>
       {expanded && <div className="chat-popup">
+        {selected && !filter && <section className="work-observation" aria-label="Task status">
+          <strong>{selected.title}</strong>
+          <div>{selected.id} · {label}{!stale && " · Rev " + selected.revision}</div>
+          {note && <strong className="work-change">{note} since you opened this task</strong>}
+          {!stale && <>
+            {row && <div>{row.detail}</div>}
+            <small>Checked <time dateTime={new Date(observedAt).toISOString()}>{new Date(observedAt).toLocaleString()}</time></small>
+          </>}
+        </section>}
         <h3>Open alongside this chat</h3>
         <p>This device remembers the shortcut. Task details stay out of the conversation.</p>
         <input type="search" aria-label="Find a task" placeholder="Find by title, project or ID" value={filter} onChange={e => search(e.target.value)} />
@@ -142,7 +173,7 @@ function TaskPicker({ storage, open }: { storage: string; open: (id: string) => 
         {list.isPending ? <p role="status">Loading tasks…</p> : list.isError ?
           <p role="alert">Tasks unavailable. <button className="link" onClick={() => void list.refetch()}>Retry</button></p> :
           matches.length ? matches.map(p => <button key={p.id} className="chat-row" onClick={() => choose(p.id)}>
-            <strong>{p.title}</strong><span>{p.id} · {STATUS_LABEL[p.status]}</span>
+            <strong>{p.title}</strong><span>{p.id} · {stale ? "Status unavailable" : STATUS_LABEL[p.status]}</span>
           </button>) : <p>{filter ? "No matching tasks." : "No tasks in this workspace."}</p>}
       </div>}
     </details>

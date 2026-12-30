@@ -87,3 +87,40 @@ for (const width of [1440, 390]) {
     await expect(task.getByText(/Review work/)).toHaveCount(0);
   });
 }
+
+for (const width of [1440, 390]) test("the linked task warns on changed evidence and hides stale details at " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 880 });
+  const writes = await prepare(page, true);
+  let digest = "a";
+  await page.route("**/inbox", route => route.fulfill(json({
+    items: [{ kind: "accept", package_id: "WP-0007", package_revision: 1,
+      title: "Check the pump", detail: "Confirm the pump curve before approval.",
+      since: "2026-01-01T00:00:00Z", risk: { rank: 2, label: "Check" },
+      subject_digest: { algorithm: "sha256", value: digest.repeat(64) },
+      href: { to: "/packages/$id", id: "WP-0007", hash: "decide" } }],
+    waiting_on_others: [],
+  })));
+  await page.route("**/chat/threads/t", route => route.fulfill(json({ id: "t", turns: [{
+    turnId: "previous", state: "completed", question: "What needs a second look?", model: "Local",
+    answer: "Check the assumptions against the design basis.", citations: [],
+  }] })));
+  await page.goto("/chat/t");
+  const task = page.getByRole("link", { name: /WP-0007 · Needs approval/ });
+  await expect(task).toContainText("Rev 1");
+  await task.click();
+  await expect(page.getByRole("link", { name: /Open the full case/ })).toBeVisible();
+  await page.keyboard.press("Escape");
+  digest = "b";
+  await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
+  await expect(task).toContainText("Review evidence changed", { timeout: 12000 });
+  await page.getByText("Change task", { exact: false }).first().click();
+  const panel = page.getByRole("region", { name: "Task status" });
+  await expect(panel).toContainText("Review evidence changed since you opened this task");
+  await expect(panel).toContainText("Confirm the pump curve");
+  await expect(panel.getByText(/Checked/)).toBeVisible();
+  await page.screenshot({ animations: "disabled", path: test.info().outputPath("review-" + width + ".png") });
+  await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
+  await expect(panel).toContainText("Status unavailable");
+  await expect(panel).not.toContainText("Confirm the pump curve");
+  expect(writes).toEqual([]);
+});

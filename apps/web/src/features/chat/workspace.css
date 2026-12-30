@@ -46,3 +46,9 @@
 .work-row:hover .work-action { text-decoration: underline; }
 .work-resume details { border-top: 1px solid var(--line); }
 .work-resume { padding-top: 10px; }
+.work-observation {
+  display: grid; gap: 5px; padding: 6px 6px 12px; margin-bottom: 12px;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.work-observation strong { color: var(--text); }
+.work-observation .work-change, .work-resume .work-row strong.work-change { color: var(--accent); font-size: var(--fs-small); }

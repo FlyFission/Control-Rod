@@ -60,3 +60,11 @@ describe("private chat", () => {
     expect(filterCommands(commands, "code")[0]?.target.to).toBe("/");
   });
 });
+
+it("a place read at another version opens that version", () => {
+  const opened: [string, number][] = [];
+  const { getByRole, unmount } = render(<Answer text={"It was 3 (`src/pump.ts@0123456789ab:3-5`)."} openPlace={(path, line) => opened.push([path, line])} />);
+  getByRole("button").click();
+  expect(opened).toEqual([["src/pump.ts@0123456789ab", 3]]);
+  unmount();
+});

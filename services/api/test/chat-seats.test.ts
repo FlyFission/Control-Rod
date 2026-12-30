@@ -15,6 +15,8 @@ const seat = (id: keyof typeof ready, name: string, by: string, web = true): Sea
   by,
   web,
   place: id === "local" ? "local" : "cloud",
+  ...(id === "gamma" ? { room: 40_000 } : {}),
+  ...(id === "alpha" || id === "beta" ? { pictures: true as const } : {}),
   status: async () => (ready[id] ? { ready: true, model: id + "-1" } : { ready: false, note: "Sign in." }),
   ask(ask) {
     asked.push({ ...ask, id });
@@ -293,4 +295,88 @@ test("old clients cannot implicitly route a question to a cloud assistant", asyn
     expect((await ask(body)).status).toBe(409);
     expect(asked).toHaveLength(0);
   }
+});
+
+const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(40, 1)]).toString("base64");
+const picture = { title: "Pump curve.png", type: "image/png", data: png };
+
+test("a picture goes to assistants that can see, stays for the follow-up and is readable by its owner only", async () => {
+  script = async function* (a) { yield { text: a.id + " looked" }; };
+  const first = await ask({ seats: ["alpha"], question: "What is this?", pictures: [picture] });
+  expect(first.turn.state).toBe("completed");
+  expect(asked[0]!.messages.at(-1)!.images).toEqual([picture]);
+  expect(first.turn.files).toEqual([{ id: expect.any(String), title: "Pump curve.png", kind: "image", type: "image/png", size: 48 }]);
+  expect(JSON.stringify(first.turn)).not.toContain(png);
+  // Another assistant that can see is asked next, and still has the picture.
+  await ask({ seats: ["beta"], question: "And the peak?" }, first.thread);
+  expect(asked[0]!.messages[1]!.images).toEqual([picture]);
+  // One that cannot is told what it is missing.
+  await ask({ seats: ["gamma"], question: "And now?" }, first.thread);
+  expect(asked[0]!.messages.some((m) => m.images)).toBe(false);
+  expect(asked[0]!.messages[1]!.content).toContain("not included now: Pump curve.png");
+  const file = await read("files/" + first.turn.files[0].id);
+  expect(file.rawPayload.toString("base64")).toBe(png);
+  expect(file.headers["content-type"]).toBe("application/octet-stream");
+  expect((await read("files/nope")).statusCode).toBe(404);
+  expect((await h.app.inject({ method: "GET", url: "/chat/files/" + first.turn.files[0].id })).statusCode).toBe(401);
+  await h.app.inject({ method: "DELETE", url: "/chat/threads/" + first.thread, headers: { cookie, origin: ORIGIN } });
+  expect((await read("files/" + first.turn.files[0].id)).statusCode).toBe(404);
+});
+
+test("a picture is refused by name where it cannot be seen, and when its bytes are something else", async () => {
+  const blind = await ask({ depth: "council", seats: ["alpha", "gamma"], pictures: [picture] });
+  expect(blind.error).toContain("Gamma cannot see pictures");
+  expect((await ask({ depth: "deep", seats: ["alpha"], pictures: [picture] })).error).toContain("text only");
+  const fake = await ask({ seats: ["alpha"], pictures: [{ ...picture, data: Buffer.from("<svg onload=x>").toString("base64") }] });
+  expect(fake.error).toContain("not a PNG");
+  expect(asked).toHaveLength(0);
+});
+
+test("every seat of a council sees the picture, in both rounds and when the answers are combined", async () => {
+  script = async function* (a) { yield { text: a.id + " view" }; };
+  const r = await ask({ depth: "council", seats: ["alpha", "beta"], challenge: true, pictures: [picture] });
+  expect(r.turn.state).toBe("completed");
+  expect(asked).toHaveLength(5);
+  expect(asked.every((a) => a.messages.at(-1)!.images?.length === 1)).toBe(true);
+});
+
+test("a long document reaches a cloud assistant whole and stays for the follow-up", async () => {
+  script = async function* (a) { yield { text: a.id + " read it" }; };
+  const text = "[Page 1]\n" + "Relief valve set at the design pressure.\n".repeat(2000) + "[Page 9]\nThe last line.";
+  const first = await ask({ seats: ["alpha"], question: "What matters here?", sources: [{ title: "Spec.pdf", text }] });
+  expect(first.turn.state).toBe("completed");
+  expect(asked[0]!.messages.at(-1)!.content).toContain("The last line.\n</document>");
+  expect(system(asked[0]!)).toContain("name the document and the page");
+  expect(first.turn.citations).toEqual([]);
+  expect(JSON.stringify(first.turn).length).toBeLessThan(2000);
+  await ask({ seats: ["beta"], question: "And page 9?" }, first.thread);
+  expect(asked[0]!.messages[1]!.content).toContain("The last line.");
+  // A model on this computer reads less. It is told what it did not get.
+  await ask({ seats: ["local"], question: "Anything else?" }, first.thread);
+  expect(asked[0]!.messages[1]!.content).toContain("not included now: Spec.pdf");
+  const over = await ask({ seats: ["alpha"], sources: [1, 2].map((i) => ({ title: `Book ${i}`, text: "x y\n".repeat(60000) })) });
+  expect(over.error).toContain("more text than one question can carry");
+  // One that takes less is named, before anyone is asked. As a follow-up it is told what it did not get.
+  const small = await ask({ depth: "council", seats: ["alpha", "gamma"], sources: [{ title: "Spec.pdf", text }] });
+  expect(small.error).toContain("Gamma reads about 20 pages at a time");
+  expect(asked).toEqual([]);
+  // Its limit counts bytes, which other alphabets use more of.
+  expect((await ask({ seats: ["gamma"], sources: [{ title: "Doc.txt", text: "Насос ".repeat(6000) }] })).error).toContain("Gamma reads about 20 pages");
+  await ask({ seats: ["gamma"], question: "And you?" }, first.thread);
+  expect(asked[0]!.messages[1]!.content).toContain("not included now: Spec.pdf");
+});
+
+test("a private file never follows into a cloud question", async () => {
+  script = async function* (a) { yield { text: a.id + " ok" }; };
+  const local = await ask({ seats: ["local"], question: "Summarize this", sources: [{ title: "Private.txt", text: "Secret alloy" }] });
+  await ask({ seats: ["alpha"], question: "Hello?" }, local.thread);
+  expect(JSON.stringify(asked)).not.toMatch(/Secret alloy|Private\.txt/);
+});
+
+test("a second opinion gets the same picture, or a refusal when that assistant cannot see it", async () => {
+  script = async function* (a) { yield { text: a.id + " looked" }; };
+  const first = await ask({ seats: ["alpha"], question: "What is this?", pictures: [picture] });
+  await ask({ seats: ["beta"], question: "What is this?", challengeOf: first.turn.turnId }, first.thread);
+  expect(asked[0]!.messages.at(-1)!.images).toEqual([picture]);
+  expect(asked[0]!.messages).toHaveLength(2);
 });

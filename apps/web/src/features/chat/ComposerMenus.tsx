@@ -1,6 +1,7 @@
 import { useRef, type ReactNode, type RefObject } from "react";
 import { usePopover } from "../../lib/popover.js";
-import type { Draft } from "./session.js";
+import type { About, Draft } from "./session.js";
+import { LookInto } from "./Work.js";
 import { chosen, modelName, MODES, names, type Choice, type Mode, type Seat } from "./seats.js";
 
 type Popup = RefObject<HTMLDetailsElement | null>;
@@ -27,7 +28,7 @@ function Menu({ trigger, name, label, children }: { trigger: Popup; name: string
 
 const place = (s: Seat) => s.place === "local" ? s.model ?? "Private, on this computer" : s.by + (s.model ? " · " + modelName(s.model) : "");
 
-export function ComposerMenus({ draft, update, focus, attach, setup, seats, choice, choose, table }: {
+export function ComposerMenus({ draft, update, focus, attach, setup, seats, choice, choose, table, web, setWeb, about, look }: {
   draft: Draft;
   update: (next: Draft) => void;
   focus: () => void;
@@ -37,9 +38,15 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
   choice: Choice;
   choose: (next: Choice) => void;
   table: boolean;
+  /** Whether assistants may search the web for this question. */
+  web: boolean;
+  setWeb: (on: boolean) => void;
+  /** What is picked to look into, and how to change it. Absent for someone who cannot. */
+  about: About | null;
+  look?: ((next: About | null) => void) | undefined;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
-  const count = draft.sources.length;
+  const count = draft.sources.length + draft.pictures.length;
   const asked = chosen(draft.mode, choice, seats);
   const ready = seats.filter(s => s.ready);
   const blocked = (m: Mode) =>
@@ -53,9 +60,10 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
     choose({ ...choice, [draft.mode]: ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id].slice(0, 4) });
   }
   return <>
-    <button type="button" className="chat-attach" onClick={attach} aria-label={count ? count + (count === 1 ? " file" : " files") : "Add text or a file"}>
+    <button type="button" className="chat-attach" onClick={attach} aria-label={count ? `Attach files, ${count} attached` : "Attach files"} title="Attach files, or drop or paste them here">
       <span aria-hidden="true">＋</span>{count || ""}
     </button>
+    {look && draft.mode !== "deep" && !table && <LookInto about={about} choose={look} />}
     <div className="chat-modes" role="group" aria-label="How to answer">
       {(Object.keys(MODES) as Mode[]).map(m => {
         const why = blocked(m);
@@ -85,8 +93,8 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
         </>}
       <button className="link" type="button" onClick={() => { if (menu.current) menu.current.open = false; setup(); }}>Set up assistants</button>
     </Menu>
-    {draft.mode !== "deep" && !table && asked.some(s => s.web) &&
-      <button type="button" className="chat-web" aria-pressed={choice.web} title={choice.web ? "Web search is on" : "Web search is off"}
-        onClick={() => choose({ ...choice, web: !choice.web })}>Web</button>}
+    {draft.mode !== "deep" && !table && !about && asked.some(s => s.web) &&
+      <button type="button" className="chat-web" aria-pressed={web} title={web ? "Web search is on" : "Web search is off"}
+        onClick={() => setWeb(!web)}>Web</button>}
   </>;
 }

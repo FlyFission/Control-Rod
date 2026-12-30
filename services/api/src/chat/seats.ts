@@ -3,9 +3,12 @@ import { ChatFailure } from "./local.js";
 
 export type Link = { url: string; title: string };
 /** What a seat sends back while it works. */
-export type Part = { text: string } | { link: Link } | { stage: string } | { moved: string };
+export type Part = { text: string } | { link: Link } | { stage: string } | { moved: string } | { looked: string; links?: Link[] };
 export type Ask = { messages: Message[]; web: boolean; signal: AbortSignal };
 export type Status = { ready: boolean; model?: string; note?: string };
+
+/** A seat reached for something other than words, and was stopped before it ran. */
+export class Reached extends ChatFailure {}
 
 /** One assistant at the table. A cloud seat runs its vendor's own program under the owner's own sign-in. */
 export type Seat = {
@@ -16,6 +19,12 @@ export type Seat = {
   web: boolean;
   /** It searches but cannot open a page, so what it finds still needs checking at the source. */
   searchOnly?: true;
+  /** It can see pictures. */
+  pictures?: true;
+  /** How much attached text it takes in one question, in bytes, when that is less than Chat allows. */
+  room?: number;
+  /** The same assistant without look-ups, for work that must rest on what is already written. */
+  alone?: Seat;
   status(): Promise<Status>;
   ask(ask: Ask): AsyncIterable<Part>;
 };
@@ -24,13 +33,14 @@ export type Seat = {
 export const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
 
 /** A model on this computer, as a seat. */
-export function localSeat(id: string, model: () => Promise<string>, provider: Provider, called = "On this computer"): Seat {
+export function localSeat(id: string, model: () => Promise<string>, provider: Provider, called = "On this computer", pictures = false): Seat {
   return {
     id,
     name: called,
     by: "This computer",
     place: "local",
     web: false,
+    ...(pictures ? { pictures: true as const } : {}),
     async status() {
       const name = await model().catch(() => "");
       return name ? { ready: true, model: name } : { ready: false, note: "Start a model server on this computer." };

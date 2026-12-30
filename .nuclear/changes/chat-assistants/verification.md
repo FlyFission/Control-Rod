@@ -1,6 +1,6 @@
 # Verification: Chat assistants
 
-- Status: pass for E-01 to E-04 at the revision each names. CI on the pull request covers the final revision.
+- Status: pass for E-01 to E-06 at the revision each names. CI on the pull request covers the final revision.
 
 ## Evidence custody and coupling
 
@@ -10,6 +10,8 @@
 | E-02 | CA-05 | yes | apps/web chat unit and browser tests, daemon/internal/tui tests | Implementing agent | vitest, Playwright, go test | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
 | E-03 | CA-06 | yes | node --test spec/chat.test.mjs, 5 passed | Implementing agent | node | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
 | E-04 | CA-01, CA-02, CA-03 | yes | Live runs on a signed-in Mac at 24e134c, 0678c47 and b80d9c7 | Implementing agent | The makers' programs | Implementing agent | Implementing agent | Separate session on the owner's computer | Observations below | Implementing agent | Self-check |
+| E-05 | CA-06, CA-07, CA-08 | yes | Chat API tests, contract tests and apps/web/e2e/chat-files.spec.ts | Implementing agent | vitest, node, Playwright | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
+| E-06 | CA-07, CA-08 | yes | Live runs on a signed-in Mac at 0332b611 and db027a24: screenshots, PDF, Word, Excel, long files, Council with a picture, follow-ups | Implementing agent | The makers' programs | Implementing agent | Implementing agent | Separate session on the owner's computer | Reports to the implementing session | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
@@ -17,6 +19,8 @@
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: same container | self-check | scripted server [Ship limits](ship.md) |
 | E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: same container | self-check | contract only [Ship limits](ship.md) |
 | E-04 | coupled: implementing agent | separated: another session ran it | separated: the makers' own services | separated: owner retains merge decision | separated: owner's computer | self-check | one computer, one day [Ship limits](ship.md) |
+| E-05 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: same container | self-check | scripted programs and server [Ship limits](ship.md) |
+| E-06 | coupled: implementing agent | separated: another session ran it | separated: the makers' own services | separated: owner retains merge decision | separated: owner's computer, throwaway data | self-check | made-up files only [Ship limits](ship.md) |
 
 ## Live observations
 

@@ -104,7 +104,7 @@ describe("conversation", () => {
     }));
     await mount();
     const input = await screen.findByRole("textbox", { name: "Message" });
-    fireEvent.paste(input);
+    fireEvent.paste(input, { clipboardData: { files: [], getData: () => "/code" } });
     fireEvent.change(input, { target: { value: "/code" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ question: "/code" })));

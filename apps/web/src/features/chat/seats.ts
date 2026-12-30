@@ -66,11 +66,41 @@ export function isPrivate(turn: { model: string; lookup?: boolean }, seats: Seat
   return !!turn.lookup || !seats.some(s => s.place === "cloud" && asked.includes(s.name));
 }
 
+/** Text longer than this goes whole to assistants with room for it. A model on this computer gets the parts that match. */
+const LONG = 32_768;
+
+const utf8 = new TextEncoder();
+/** How long a text is for Chat, and for an assistant whose program counts bytes. */
+export type Size = { text: number; bytes: number };
+export const sizeOf = (texts: string[]): Size => ({ text: texts.reduce((n, t) => n + t.length, 0), bytes: texts.reduce((n, t) => n + utf8.encode(t).length, 0) });
+
+/** Why the chosen assistants cannot take what is attached, if so, and who can. */
+export function cannotTake(mode: Mode, asked: Seat[], seats: Seat[], pictures: number, { text, bytes }: Size): { why: string; instead: Seat[] } | undefined {
+  if (pictures && mode === "deep") return { why: "Deep research reads text only. Ask about a picture in Chat or Council.", instead: [] };
+  const whole = text > LONG && asked.every(s => s.place === "cloud");
+  const sees = (s: Seat) => !pictures || !!s.pictures;
+  const holds = (s: Seat) => !whole || bytes <= (s.room ?? Infinity);
+  const blind = asked.filter(s => !sees(s));
+  const small = asked.filter(s => !holds(s));
+  if (!blind.length && !small.length) return undefined;
+  const able = (s: Seat) => s.ready && sees(s) && holds(s) && (mode !== "deep" || s.web);
+  const kept = asked.filter(able);
+  const least = mode === "council" ? 2 : 1;
+  const others = seats.filter(s => able(s) && s.place === "cloud" && !kept.includes(s));
+  const instead = [...kept, ...others.slice(0, Math.max(0, least - kept.length))];
+  return {
+    why: blind.length ? names(blind) + " cannot see pictures here." :
+      `${names(small)} ${small.length > 1 ? "read" : "reads"} about ${Math.round(Math.min(...small.map(s => s.room!)) / 2000)} pages at a time. This is about ${Math.round(bytes / 2000)}.`,
+    instead: instead.length >= least ? instead : [],
+  };
+}
+
 /** Where a question goes, in one line beside Send. */
-export function destination(mode: Mode, seats: Seat[], web: boolean, keepsPrivate = false) {
+export function destination(mode: Mode, seats: Seat[], web: boolean, keepsPrivate = false, about = "", text = 0) {
   if (!seats.length) return "";
   const cloud = seats.filter(s => s.place === "cloud");
   const search = mode === "deep" ? " · searches the web" : web && seats.some(s => s.web) ? " · can search the web" : "";
   const held = cloud.length && keepsPrivate ? ", without the private answers above" : "";
-  return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") + held : "Stays on this computer") + search;
+  return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") + held : "Stays on this computer") + search + (about ? " · can look into " + about : "") +
+    (text > LONG && seats.some(s => s.place === "local") ? " · reads the parts that match your question" : "");
 }

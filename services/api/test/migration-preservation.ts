@@ -24,13 +24,14 @@ import { WORKFLOW_SPECS_DOWN_SQL } from "../src/db/migrations/029-workflow-specs
 import { CONTROL_ROOM_V2_DOWN_SQL } from "../src/db/migrations/030-control-room-v2.js";
 import { EVENT_SUBJECT_INDEX_DOWN_SQL } from "../src/db/migrations/031-event-subject-index.js";
 import { CHAT_DOWN_SQL } from "../src/db/migrations/033-chat.js";
+import { CHAT_FILES_DOWN_SQL } from "../src/db/migrations/034-chat-files.js";
 import { RUN_LOG_TOTAL_DOWN_SQL } from "../src/db/migrations/032-run-log-total.js";
 import { verifyChain } from "../src/events.js";
 import { TEST_ROLE_SECRETS } from "./harness.js";
 
 /** Tables that existed before migrations 009 and 010, except the event log, compared separately. */
 async function legacyTables(db: Db): Promise<string[]> {
-  const added = new Set<string>(["chat_threads","chat_turns","chat_holds", ...TENANCY_TABLES, ...WORKBENCH_TABLES.map((t) => t.name), "delegation_revocations", "member_invitations", "package_dependencies", "run_events", "scram_restarts", "quarantine_reviews", "scram_quarantine", "scram_quarantine_batches", "scram_runs", "chain_seals", "checker_attempts", "checker_recheck_overrides", "checker_recheck_uses", "checker_queued_digests", "daemon_signing_keys", "attestation_nonces", "workflow_specs", "workflow_custom_packs", "usage_limit_snapshots", "provider_pauses", "schema_migrations", "events"]);
+  const added = new Set<string>(["chat_threads","chat_turns","chat_holds","chat_files", ...TENANCY_TABLES, ...WORKBENCH_TABLES.map((t) => t.name), "delegation_revocations", "member_invitations", "package_dependencies", "run_events", "scram_restarts", "quarantine_reviews", "scram_quarantine", "scram_quarantine_batches", "scram_runs", "chain_seals", "checker_attempts", "checker_recheck_overrides", "checker_recheck_uses", "checker_queued_digests", "daemon_signing_keys", "attestation_nonces", "workflow_specs", "workflow_custom_packs", "usage_limit_snapshots", "provider_pauses", "schema_migrations", "events"]);
   const r = await db.query<{ t: string }>(
     "select table_name as t from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name",
   );
@@ -64,6 +65,7 @@ export async function assertMigrationsPreserveHistory(db: Db, nonEmpty: string[]
   const before = await snapshot(db, tables);
   for (const t of [...nonEmpty, "events"]) expect(before[t]?.length ?? 0, `${t} must hold history`).toBeGreaterThan(0);
   expect((await verifyChain(db)).ok).toBe(true);
+  await db.query(CHAT_FILES_DOWN_SQL);
   await db.query(CHAT_DOWN_SQL);
   await db.query(RUN_LOG_TOTAL_DOWN_SQL);
   await db.query(EVENT_SUBJECT_INDEX_DOWN_SQL);

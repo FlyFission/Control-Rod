@@ -45,15 +45,17 @@ const talk: Message[] = [
   { role: "assistant", content: "Yes." },
   { role: "user", content: "Why?" },
 ];
-async function gather(seat: Seat, web = false, signal = AbortSignal.timeout(10_000)) {
+async function gather(seat: Seat, web = false, signal = AbortSignal.timeout(10_000), messages = talk) {
   const parts: Part[] = [];
-  for await (const p of seat.ask({ messages: talk, web, signal })) parts.push(p);
+  for await (const p of seat.ask({ messages, web, signal })) parts.push(p);
   return {
     text: parts.map((p) => ("text" in p ? p.text : "")).join(""),
     links: parts.flatMap((p) => ("link" in p ? [p.link.url] : [])),
     stages: parts.flatMap((p) => ("stage" in p ? [p.stage] : [])),
   };
 }
+const picture = { title: "Pump curve.png", type: "image/png", data: "iVBORw0KGgo=" };
+const shown: Message[] = [talk[0]!, { ...talk[1]!, images: [picture] }, talk[2]!, { ...talk[3]!, images: [{ ...picture, type: "image/jpeg", data: "/9j/" }] }];
 const leftovers = () => (existsSync(join(dir, "chat-work")) ? readdirSync(join(dir, "chat-work")) : []);
 
 const claude = (init: string, rest: string) => `
@@ -68,6 +70,15 @@ const plain = `{ tools: args[args.indexOf("--tools") + 1].split(",").filter(Bool
 const delta = (text: string) =>
   `say({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: ${JSON.stringify(text)} } } });`;
 const block = (kind: string) => `say({ type: "stream_event", event: { type: "content_block_start", content_block: ${kind} } });`;
+
+test("Claude receives pictures in order under their names, as one message", async () => {
+  program("claude", claude(plain, delta("Red") + `say({ type: "result", subtype: "success" });`));
+  expect((await gather(claudeSeat(dir), false, undefined, shown)).text).toBe("Red");
+  const [call] = seen();
+  expect(call.args[call.args.indexOf("--input-format") + 1]).toBe("stream-json");
+  const { content } = JSON.parse(call.input).message;
+  expect(content.map((c: any) => c.source?.media_type ?? c.text.slice(0, 23))).toEqual(["Picture: Pump curve.png", "image/png", "Picture: Pump curve.png", "image/jpeg", "The conversation so far"]);
+});
 
 test("Claude answers on the plan, with no tools, no metered key and the conversation on its input", async () => {
   process.env.ANTHROPIC_API_KEY = "never-pass-this";
@@ -207,6 +218,14 @@ test("ChatGPT answers on the plan with every helper in the owner's settings swit
   expect(leftovers()).toEqual([]);
 });
 
+test("ChatGPT receives a picture with its question, and earlier pictures with theirs", async () => {
+  program("codex", codex());
+  await gather(chatGptSeat(dir), false, undefined, shown);
+  const sent = seen().filter((s) => s.method);
+  expect(sent.find((s) => s.method === "thread/inject_items").params.items[0].content[0]).toEqual({ type: "input_image", image_url: "data:image/png;base64,iVBORw0KGgo=" });
+  expect(sent.at(-1).params.input).toEqual([{ type: "image", url: "data:image/jpeg;base64,/9j/" }, { type: "text", text: "Why?" }]);
+});
+
 test.each([
   ["a helper that is still on", { tools: `[{ name: "x", tools: { run: {} } }]` }, "helper Chat did not ask for"],
   ["a command", { turn: `say({ method: "item/started", params: { item: { type: "commandExecution" } } });` }, "does not allow"],
@@ -299,6 +318,12 @@ test("Stop ends the vendor's program", async () => {
 test("Gemini cannot complete a reply before confirming the selected agent", async () => {
   program("agy", `lines(() => say({ event: "result", result: { status: "SUCCESS", response: "Unconfirmed" } }));`);
   await expect(gather(geminiSeat(dir))).rejects.toThrow("did not confirm");
+});
+
+test("Gemini is never sent more than Antigravity passes on, because the question comes last", async () => {
+  program("agy", "");
+  const ask = geminiSeat(dir).ask({ messages: [{ role: "user", content: "x".repeat(180_001) }], web: false, signal: new AbortController().signal });
+  await expect(async () => { for await (const _ of ask); }).rejects.toThrow("more than Gemini can read at once");
 });
 
 test("Claude checks the active sign-in again before sending conversation text", async () => {

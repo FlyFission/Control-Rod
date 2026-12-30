@@ -15,6 +15,8 @@ import { localSeat, modelTag, type Seat } from "./seats.js";
  *
  *   { "model": "qwen3:8b", "challenger": "gemma3:12b", "server": "http://127.0.0.1:8000", "enabled": true }
  *
+ * "pictures": true says the models on this computer can see pictures.
+ *
  * Assistants the owner has signed in to on this computer appear by themselves. "seats" adjusts them:
  *
  *   { "seats": { "claude": { "model": "opus" }, "gemini": false } }
@@ -61,6 +63,7 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
     // A name that starts with a dash would be read as an option by the vendor's program.
     return [make(typeof named === "string" && /^[A-Za-z0-9][\w .()/:-]{0,95}$/.test(named) ? named : undefined)];
   };
+  const pictures = saved.pictures === true;
   const first = async (named?: string) => named ?? (model || (await firstModel(server)));
   return {
     model,
@@ -71,12 +74,12 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
       ...seat("chatgpt", (m) => chatGptSeat(home, m)),
       ...seat("claude", (m) => claudeSeat(home, m)),
       ...seat("gemini", (m) => geminiSeat(home, m)),
-      ...seat("local", (m) => localSeat("local", () => first(m), provider)),
+      ...seat("local", (m) => localSeat("local", () => first(m), provider, undefined, pictures)),
       // A second model on this computer keeps Council and second opinions available without any cloud assistant.
       // It stays out while it is the very model the first seat runs, however that one was named or found.
       ...(challenger && modelTag(challenger) !== modelTag(model)
         ? seat("local", (m) =>
-            localSeat("local-2", async () => (modelTag(await first(m)) === modelTag(challenger) ? "" : challenger), provider, "Second local model"))
+            localSeat("local-2", async () => (modelTag(await first(m)) === modelTag(challenger) ? "" : challenger), provider, "Second local model", pictures))
         : []),
     ],
   };

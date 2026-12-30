@@ -62,6 +62,7 @@ for (const width of [1440, 390]) test("only reviewed text reaches Code at " + wi
   await expect(objective).toHaveValue(question + "\n\n" + brief);
   expect(await dialog.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true);
   expect(posts).toEqual([]);
+  await page.screenshot({ animations: "disabled", path: test.info().outputPath("handoff-" + width + ".png") });
   await objective.fill("Implement change tracking.\n\n" + brief);
   const request = page.waitForRequest(r => r.method() === "POST" && r.url().endsWith("/captures"));
   await dialog.getByRole("button", { name: "Add card" }).click();
@@ -70,4 +71,29 @@ for (const width of [1440, 390]) test("only reviewed text reaches Code at " + wi
   expect(posts).toEqual(["/captures"]);
   await expect(page).toHaveURL(/\/$/);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("Private version");
+});
+
+test("drop a live model into Code and save the reviewed roles without starting work", async ({ page }) => {
+  const posts = await start(page);
+  await page.route("**/runtimes", route => route.fulfill(json({ runtimes: [
+    { runtime: "claude", ready: true, version: "2.1.0", login_checked: false, models: ["default", "sonnet"] },
+    { runtime: "codex", ready: true, models: ["default", "o3"] },
+  ] })));
+  await page.getByRole("button", { name: "Open in Code" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "More settings" }).click();
+  const models = dialog.getByRole("combobox", { name: "Model to assign" });
+  await models.selectOption("claude/sonnet");
+  await dialog.getByText("Drag to a role").dragTo(dialog.getByRole("button", { name: "Assign to author" }));
+  await expect(dialog.locator("#author-model")).toHaveValue("sonnet");
+  await dialog.getByText("Ready · 2.1.0").click();
+  await expect(dialog.getByText("Login unverified").first()).toBeVisible();
+  await models.selectOption("codex/o3");
+  await dialog.getByRole("button", { name: "Assign to checker" }).press("Enter");
+  await expect(dialog.locator("#checker-model")).toHaveValue("o3");
+  await dialog.getByRole("button", { name: "Save as my defaults" }).click();
+  const defaults = await page.evaluate(() => localStorage.getItem("cr.work-defaults.software")!);
+  expect(JSON.parse(defaults)).toMatchObject({ author: { model: "sonnet" }, checker: { model: "o3" } });
+  expect(defaults).not.toContain(question);
+  expect(posts).toEqual([]);
 });

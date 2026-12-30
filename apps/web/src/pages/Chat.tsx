@@ -14,6 +14,7 @@ import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/
 import { again as fetchAgain, attach, without, type Attached } from "../features/chat/attach.js";
 import { Chips, Files, FileView } from "../features/chat/Attachments.js";
 import { useVoice } from "../features/chat/Voice.js";
+import { ModelDefaults } from "../features/chat/ModelDefaults.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
 import { cannotTake, chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, sizeOf, type Mode } from "../features/chat/seats.js";
@@ -22,7 +23,7 @@ import { Assistants, Brief, History, Panel, Passage, Sources } from "../features
 import { CodePage, Status } from "../features/chat/Work.js";
 import "../features/chat/chat.css";
 
-type View = "Assistants" | "History" | "Attached text" | "Attachment" | "Brief" | "Source passage" | "Status" | "Code";
+type View = "Model defaults" | "Assistants" | "History" | "Attached text" | "Attachment" | "Brief" | "Source passage" | "Status" | "Code";
 const WORK: About = { id: "work", name: "My work" };
 const NEXT = "What needs me now, and what should I look at first?";
 /** A longer paste, such as a log, is attached instead of filling the message box. */
@@ -529,7 +530,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
           }} />
         <div className="chat-controls">
           <ComposerMenus draft={{ ...draft, mode }} update={update} attach={() => picker.current?.click()} focus={() => input.current?.focus()}
-            setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table}
+            defaults={() => show("Model defaults")} setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table}
             web={search} setWeb={on => { if (read) setSearchAgain(on); if (!read || on) choose({ ...choice, web: on }); }}
             about={about} look={caps?.enabled && caps.work ? next => { update({ ...draft, about: next }); input.current?.focus(); } : undefined} />
           {voice.trigger}
@@ -548,6 +549,14 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     </div>
 
     {panel && <Panel key={panel} title={panel} close={() => show(null)}>
+      {panel === "Model defaults" && <ModelDefaults seats={seats} saved={saved} close={() => show(null)}
+        save={next => {
+          setInstead("usual");
+          saveChoice(next);
+          setSaved(next);
+          setNotice("");
+          show(null);
+        }} />}
       {panel === "Assistants" && <Assistants seats={seats} checking={checking} check={() => void check()} />}
       {panel === "History" && <History open={openThread} current={thread} />}
       {panel === "Status" && <Status ask={() => { show(null); update({ ...draft, text: draft.text || NEXT, mode: "chat", about: WORK }); input.current?.focus(); }} />}

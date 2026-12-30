@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ModelTray } from "./ModelTray.js";
 import { CloseX } from "./CloseX.js";
 import { backdropClose } from "../lib/dismiss.js";
 
@@ -6,7 +7,7 @@ import { suggestBranchName } from "../lib/branch.js";
 import { useActionLock } from "../lib/scramLock.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../api/client.js";
-import type { DataLane, NewCapture, WorkspaceProject } from "../api/types.js";
+import type { DataLane, NewCapture, RuntimeStatus, WorkspaceProject } from "../api/types.js";
 import { CAPTURE_LIMIT } from "../lib/attachments.js";
 import { LOCAL_ONLY, LanePicker } from "./LanePicker.js";
 import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
@@ -63,7 +64,7 @@ interface PrepareSnapshot {
 }
 
 type RuntimeSelectionPatch =
-  | { ecosystem: CliEcosystemId }
+  | { ecosystem: CliEcosystemId; model?: string }
   | { model: string }
   | { reasoning: ReasoningLevel };
 
@@ -407,8 +408,8 @@ export function NewWorkModal({ open, mode, onClose, onCaptured, prefill }: NewWo
         if (!eco.runnable) return prev;
         return {
           ecosystem: eco.id,
-          model: eco.defaultModel,
-          reasoning: eco.defaultReasoning,
+          model: patch.model ?? eco.defaultModel,
+          reasoning: patch.model ? resolveReasoningForModel(eco.id, patch.model, eco.defaultReasoning) : eco.defaultReasoning,
         };
       }
       if ("model" in patch) {
@@ -865,23 +866,21 @@ export function NewWorkModal({ open, mode, onClose, onCaptured, prefill }: NewWo
 
               <fieldset className="cr-custody-fieldset">
                 <legend className="small">Agent custody</legend>
-                <div className="cr-runtime-grid">
-                  <RuntimePickerCard
-                    title={copy.custodyRoles[0]}
-                    idPrefix="author"
-                    value={author}
-                    checkoutBound={Boolean(repo)}
-                    liveModels={liveModelsByEco[author.ecosystem]}
-                    onChange={(patch) => updateRuntimeSelection("author", patch)}
-                  />
-                  <RuntimePickerCard
-                    title={copy.custodyRoles[1]}
-                    idPrefix="checker"
-                    value={checker}
-                    liveModels={liveModelsByEco[checker.ecosystem]}
-                    onChange={(patch) => updateRuntimeSelection("checker", patch)}
-                  />
-                </div>
+                <ModelTray live={liveModelsByEco} checkout={Boolean(repo)}
+                  assign={updateRuntimeSelection}>
+                  {role => {
+                    const value = role === "author" ? author : checker;
+                    return <RuntimePickerCard
+                      title={copy.custodyRoles[role === "author" ? 0 : 1]}
+                      idPrefix={role}
+                      value={value}
+                      checkoutBound={role === "author" && Boolean(repo)}
+                      liveModels={liveModelsByEco[value.ecosystem]}
+                      runtime={runtimesQuery.data?.runtimes.find(r => r.runtime === value.ecosystem)}
+                      onChange={patch => updateRuntimeSelection(role, patch)}
+                    />;
+                  }}
+                </ModelTray>
                 {independent && (
                   <p className="small muted" style={{ margin: "8px 0 0" }}>
                     Distinct ecosystems (baselines checked at run time).
@@ -955,6 +954,7 @@ function RuntimePickerCard({
   idPrefix,
   value,
   liveModels,
+  runtime,
   onChange,
   checkoutBound = false,
 }: {
@@ -963,6 +963,7 @@ function RuntimePickerCard({
   value: AgentRuntimeSelection;
   checkoutBound?: boolean;
   liveModels?: readonly string[] | undefined;
+  runtime?: RuntimeStatus | undefined;
   onChange: (patch: RuntimeSelectionPatch) => void;
 }) {
   const platform = useAgentPlatform();
@@ -977,6 +978,13 @@ function RuntimePickerCard({
   return (
     <div className="cr-runtime-card">
       <div className="cr-runtime-title">{title}</div>
+      <details className="runtime-info small muted">
+        <summary>{!runtime ? "Status unknown" : runtime.ready ? "Ready" : "Not ready"} · {runtime?.version || "Version unknown"}</summary>
+        {runtime?.reason && <div>{runtime.reason}</div>}
+        <div>{runtime?.login_checked ? "Login checked" : "Login unverified"}</div>
+        <div>Executable · {runtime?.artifact?.path || "Unknown"}</div>
+        {runtime?.artifact && <div className="mono">SHA-256 · {runtime.artifact.digest.value}</div>}
+      </details>
       <label className="field">
         <span>CLI Ecosystem</span>
         <select

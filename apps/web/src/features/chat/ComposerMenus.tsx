@@ -28,12 +28,13 @@ function Menu({ trigger, name, label, children }: { trigger: Popup; name: string
 
 const place = (s: Seat) => s.place === "local" ? s.model ?? "Private, on this computer" : s.by + (s.model ? " · " + modelName(s.model) : "");
 
-export function ComposerMenus({ draft, update, focus, attach, setup, seats, choice, choose, table, web, setWeb, about, look }: {
+export function ComposerMenus({ draft, update, focus, attach, setup, defaults, seats, choice, choose, table, web, setWeb, about, look }: {
   draft: Draft;
   update: (next: Draft) => void;
   focus: () => void;
   attach: () => void;
   setup: () => void;
+  defaults: () => void;
   seats: Seat[];
   choice: Choice;
   choose: (next: Choice) => void;
@@ -99,7 +100,10 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
           </label>}
           {draft.mode === "deep" && !!asked.length && <p>{asked[0]!.name} leads and writes the report.</p>}
         </>}
-      <button className="link" type="button" onClick={() => { if (menu.current) menu.current.open = false; setup(); }}>Set up assistants</button>
+      <div className="model-menu-actions">
+        <button className="link" type="button" onClick={() => { if (menu.current) menu.current.open = false; defaults(); }}>Model defaults</button>
+        <button className="link" type="button" onClick={() => { if (menu.current) menu.current.open = false; setup(); }}>Set up assistants</button>
+      </div>
     </Menu>
     {draft.mode !== "deep" && !table && !about && asked.some(s => s.web) &&
       <button type="button" className="chat-web" aria-pressed={web} title={web ? "Web search is on" : "Web search is off"}

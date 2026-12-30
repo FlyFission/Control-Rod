@@ -1,0 +1,11 @@
+.runtime-source, .runtime-grip { display: flex; align-items: center; gap: 8px; }
+.runtime-source { flex-wrap: wrap; margin: 6px 0 12px; }
+.runtime-source select { flex: 1 1 220px; min-width: 0; max-width: 100%; }
+.runtime-grip { padding: 6px 10px; border: 1px solid var(--accent); border-radius: 8px; font-size: var(--fs-small); cursor: grab; }
+.runtime-target { min-width: 0; }
+.runtime-target > button { margin: 0 0 8px; width: 100%; }
+.runtime-target[data-active="true"] .cr-runtime-card { border-color: var(--accent); border-style: dashed; }
+.runtime-target[data-active="true"]:hover .cr-runtime-card { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.runtime-info { margin: 0 0 10px; overflow-wrap: anywhere; }
+.runtime-info summary { cursor: pointer; }
+.runtime-info > div { margin: 4px 0; }

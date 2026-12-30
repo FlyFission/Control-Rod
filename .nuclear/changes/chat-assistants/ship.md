@@ -13,8 +13,9 @@ Monitoring: watch for refusals that name an unexpected tool after a maker update
 | Decision | Question or request | Maintainer's words | When and where | Recorded by |
 |---|---|---|---|---|
 | Build direction | None. The maintainer's own request. | I want to have it talk to ChatGPT or Claude or Gemini. | Maintainer chat with Claude, 2026-12-28 (America/New_York). | Claude, agent transcription |
+| Approved protected spec/ files at ef22daa | Control Rod’s docs/collaboration.md requires your recorded review of protected files. Do you approve the Chat API contract and generated schemas under spec/ in PR #601 at ef22daa? It adds provider selection, web access, Council and research events. This covers those files only and leaves the PR unmerged. https://github.com/FlyFission/Control-Rod/pull/601/files | Yes, approve the spec/ contract and generated schemas in #601 at ef22daa | 2026-12-29 19:34 EST (America/New_York), maintainer chat with Codex, PR #601 review | Codex, agent transcription |
 
-This entry sets the direction. It grants no merge and no approval of the protected files.
+The first entry records build direction only. The second covers only the published contract and generated schemas. The protected diff is unchanged between ef22daa and 33bf01d. Merge and release remain separate decisions.
 
 ## Required links
 

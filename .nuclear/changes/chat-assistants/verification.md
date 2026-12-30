@@ -32,6 +32,8 @@
 
 Reviewed ef22daa and tested the corrections in this revision on Linux with Node 24 and Go 1.24.7. The Chat API suite passed 98 tests on isolated PostgreSQL 17.10. Chat web unit tests passed 23 tests. The terminal UI package, five contract tests and both TypeScript checks passed. Vendor tests use scripted programs. They verify the requests and responses exercised by those fixtures, not billing or live accounts.
 
+At 33bf01d, 19 Chromium tests passed across Chat, Council and the phone layout using the built web app and mocked API. The local full web suite passed 2,179 of 2,180 tests. One Roster assertion failed to find the Roles region and all five Roster tests passed on isolated rerun. The GitHub TypeScript job passed. The Apple Silicon build passed the [signature, install and launch checks](https://github.com/FlyFission/Control-Rod/actions/runs/52646015270). The PR installer is ad hoc signed.
+
 Before release, repeat the signed-in checks on the revised Mac build and the [phone handoff](../../../docs/phone.md#verify-the-handoff). Confirm account eligibility, Stop, reconnect and device access. Earlier live observations cover earlier revisions.
 
 ## Required links

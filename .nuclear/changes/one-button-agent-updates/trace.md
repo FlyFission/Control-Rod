@@ -12,6 +12,10 @@
 | OB-09 | Pickers mark an agent refused on this machine. | `apps/web/src/lib/useAgents.ts` `useRuntimeHolds`, BoardView, NewWorkModal, ProjectModal | `runtime-holds.test.tsx` |
 | OB-07 | No "not offered for work until qualified" wording anywhere. | `AgentUpdates.tsx`, `daemon/cmd/controlrod/agents.go` | `agents_test.go` `TestUpdateRunsTheAgentsOwnUpdaterAfterYes`; web "no doctor step after Codex" |
 
+## PR #610 follow-up, 2026-12-30
+
+OB-01, OB-03 and OB-04. The browser regression is in `apps/web/e2e/agent-update-notices.spec.ts`. The macOS test in `apps/web/e2e/live/codex-update.spec.ts` covers the click through the API, daemon and installer.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

@@ -36,6 +36,10 @@ Tests: `TestAnUpdateThatBreaksAnNpmAgentPutsTheOldVersionBack`, `TestASlowFirstS
 
 CI on PR #557 failed once in `TestFinalFlushSendsEveryLineBeforeCompletion` (1073 of 1201 lines). The run had been stopped with "no contact with the control plane for a whole lease". `custodyDaemon` in `daemon/internal/runner/custody_test.go` set a 60 ms heartbeat, so the lease was three heartbeats, 180 ms, which a busy machine can use up before the script finishes. The helper now uses 2 s. Under the same load (eight copies at once, race detector on) that test failed 5 of 200 runs before and 0 of 200 after. Test code only; the daemon is unchanged.
 
+## PR #610 follow-up, 2026-12-30
+
+The old layout intercepted the button center in a Chromium fixture. The stacked layout sent one Codex request. The two existing component suites passed 23 tests. A separate Linux npm run advanced the CLI from 0.179.0 to 0.180.0. Require both macOS job logs on the current PR commit before claiming macOS verification.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

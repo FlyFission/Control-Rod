@@ -41,6 +41,14 @@ function useChatRun() {
   const [view, setView] = useState<Run>();
   const active = useRef<Run | undefined>(undefined);
   const reader = useRef<AbortController | undefined>(undefined);
+  // This session survives navigation, including while chat.create() has no ID.
+  // Only the handoff into the same answer's thread may keep automatic speech.
+  useEffect(() => router.subscribe("onBeforeNavigate", ({ toLocation }) => {
+    const r = active.current;
+    if (!r?.readback) return;
+    const target = r.thread ? "/chat/" + encodeURIComponent(r.thread) : "/chat";
+    if (toLocation.pathname !== target) r.readback.consumed = true;
+  }), [router]);
   useEffect(() => () => {
     reader.current?.abort();
     active.current = undefined;

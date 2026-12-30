@@ -12,6 +12,8 @@ export type Desk = {
   /** What is open, in one or two sentences for the assistant. */
   about: string;
   repo?: Repo;
+  /** Private per-turn index, shared by all seats. Never retain file contents here. */
+  sourceReads?: git.SourceRead[];
   status(): Promise<Found>;
   readRunEnd(id: string): Promise<Found>;
 };
@@ -100,7 +102,9 @@ export async function look(desk: Desk, line: string): Promise<Found> {
       const m = /^(.*?)(?:(?::|\s+)L?(\d+)(?:\s*-\s*L?(\d+))?)?$/.exec(rest)!;
       const from = m[2] ? Number(m[2]) : undefined;
       // One line alone means the lines around it.
-      return git.read(repo, m[1]!, from && !m[3] ? Math.max(1, from - 20) : from, m[3] ? Number(m[3]) : from ? from + 40 : undefined, at);
+      const result = await git.read(repo, m[1]!, from && !m[3] ? Math.max(1, from - 20) : from, m[3] ? Number(m[3]) : from ? from + 40 : undefined, at);
+      desk.sourceReads?.push(result.source);
+      return result;
     }
     case "log":
       return git.log(repo, rest || within, since, at);

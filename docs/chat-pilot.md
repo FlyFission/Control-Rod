@@ -19,7 +19,7 @@ An assistant that is not ready is listed with the one thing it needs. The line u
 
 | Choice | What happens | Typical time |
 |---|---|---|
-| **Chat** | One assistant answers. Switch between cloud assistants to continue with recent cloud history. A local answer or table lookup starts a privacy boundary. | Seconds |
+| **Chat** | One assistant answers. Switch between cloud assistants to continue with recent cloud history. Local answers and table lookups stay private and are left out. | Seconds |
 | **Council** | Two to four assistants answer on their own, side by side. With **Second round** on, each then tests the others' answers with the names hidden. One of them sets out what they agree on, where they differ and what the evidence supports. | One to two minutes |
 | **Deep research** | One assistant plans, several research separate parts, one looks for gaps, and an assistant from another company checks the main claims against their sources. You get a cited report. | About five to ten minutes |
 
@@ -35,7 +35,7 @@ Every answer stays under the name that wrote it. If an assistant fails or reache
 - Assistants answer only the owner of the computer. Teammates use the model on this computer.
 - Each question runs in an empty temporary folder with file, command and connector tools switched off. If a program reports using anything beyond web search, Chat stops it and shows no answer from that point.
 - API keys are removed from each program's surroundings, and an assistant set to a metered key is refused. Chat stops when Claude reports paid extra usage. This can occur after usage begins. Check spending and extra-credit settings with each provider before using Council or research. Gemini readiness checks the installed program, not the billing status of your Google account.
-- The named companies receive the question, selected evidence and recent cloud conversation. Automatic history stops at the most recent local-only, table or older unclassified turn. A mixed Council counts as cloud. Editing and resending a question explicitly shares its text with the new selection. Antigravity also keeps its own history on this computer.
+- The named companies receive the question, selected evidence and recent cloud conversation. Local-only, table and older unclassified turns are left out of that history, and the line beside Send says so. A mixed Council counts as cloud. Editing and resending a question explicitly shares its text with the new selection. Antigravity also keeps its own history on this computer.
 
 ## Adjust the assistants
 
@@ -85,7 +85,7 @@ Type `/pair` and press Enter first. Enter the one-time code only at the masked p
 ## Walkthrough
 
 1. Ask a simple question. The words appear as they are written. Try Stop and check that a partial answer remains marked incomplete.
-2. Switch between two cloud assistants and ask a follow-up. Then ask a local-only question and verify a cloud follow-up starts fresh.
+2. Switch between two cloud assistants and ask a follow-up. Then ask a local-only question and verify that a cloud follow-up knows the cloud part and nothing of the private one.
 3. Try Council, then open **After reading the others** on a card to see what the second round changed.
 4. Use `/threads` to resume a conversation in the terminal. Use `/code` to see work and `/chat` to return. Never paste a grant in a normal composer.
 5. For a deterministic table lookup in the browser, attach a single pasted source named `sample.tsv`. Use literal tabs, a header with units such as `Length [m]`, and unique keys in column one. Ask for the exact key and column label. The response copies cells directly with row and column references. No assistant is called. Quoted fields and ambiguous row selection are refused.

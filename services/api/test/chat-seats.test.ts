@@ -252,7 +252,7 @@ test("one page under several spellings counts once, and a page that leads to ano
     .toBe("See the preview (this address now leads to another site) and [B](https://b.example/).");
 });
 
-test("local exchanges form a boundary for cloud history in both clients", async () => {
+test("cloud history leaves out private exchanges and keeps the rest", async () => {
   script = async function* (a) { yield { text: a.id + " response" }; };
   const local = await ask({ seats: ["local"], question: "Private original" });
   expect(local.turn.state).toBe("completed");
@@ -261,6 +261,12 @@ test("local exchanges form a boundary for cloud history in both clients", async 
   expect(JSON.stringify(asked)).not.toMatch(/Private original|local response/);
   expect(next.turn).not.toHaveProperty("sharedWithCloud");
   expect((await read("threads/" + local.thread)).body).not.toContain("sharedWithCloud");
+  // A private question in between does not cost a cloud assistant what it was already told.
+  await ask({ seats: ["local"], question: "Private again" }, local.thread);
+  expect(JSON.stringify(asked)).toContain("Private original");
+  expect(JSON.stringify(asked)).toContain("beta response");
+  await ask({ seats: ["alpha"], question: "And now?" }, local.thread);
+  expect(asked[0]!.messages.slice(1).map((m) => m.content)).toEqual(["Public follow-up", "beta response", "And now?"]);
 });
 
 test("a second opinion cannot follow a changed recipient", async () => {

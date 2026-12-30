@@ -75,14 +75,19 @@ function conflict(reason: string): never {
 const view = ({ events, sharedWithCloud, ...turn }: Turn) => turn;
 
 /** The whole visible conversation, newest first, as far as it fits. A stopped or failed answer counts
- * with the words it has, so "continue" works. */
+ * with the words it has, so "continue" works. A cloud assistant gets the cloud part of it: private turns
+ * are left out, and no cloud answer was ever built on one. */
 function earlier(past: Turn[], from: string | null, cloud = false): Message[] {
   const history: Message[] = [];
   let next = from;
   let room = HISTORY_CHARS;
   while (next) {
     const p = past.find((x) => x.turnId === next);
-    if (!p || p.state === "running" || (cloud && !p.sharedWithCloud)) break;
+    if (!p || p.state === "running") break;
+    if (cloud && !p.sharedWithCloud) {
+      next = p.parentTurnId;
+      continue;
+    }
     const answer = p.answer.trim();
     room -= p.question.length + answer.length;
     if (room < 0 && history.length) break;

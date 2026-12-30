@@ -9,7 +9,7 @@
 | A stopped question keeps running | Each program runs in its own process group, ended on Stop, SCRAM, timeout or shutdown. |
 | Agreement mistaken for proof | Every answer keeps its author. The combined answer reports the split, names who combined it, and tags claims whose page was not opened. |
 | Sign-in exposure | Control Rod never opens, copies or stores a maker's credentials. |
-| Text leaves the computer unnoticed | The browser and terminal pin selected recipients. An unavailable saved solo choice cannot fall back. Local-only and legacy history stop automatic cloud forwarding. Switching cloud providers shares recent cloud context. |
+| Text leaves the computer unnoticed | The browser and terminal pin selected recipients. An unavailable saved solo choice cannot fall back. Local-only and legacy turns are never forwarded to a cloud assistant, and the line beside Send says so. Switching cloud providers shares recent cloud context. |
 
 ## Selected mode
 

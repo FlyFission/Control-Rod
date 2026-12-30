@@ -8,7 +8,7 @@ import { blank, running, threadKey, useChat, type Draft } from "../features/chat
 import { chat, type Citation, type Turn } from "../features/chat/client.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
-import { chosen, destination, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
+import { chosen, destination, isPrivate, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
 import { Answer, branch, CopyAnswer, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
 import "../features/chat/chat.css";
@@ -333,7 +333,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       </form>
       <div className="chat-hint">
         {/* The answer above says who is being asked. This line is about the next question. */}
-        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web)}</span>
+        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)))}</span>
       </div>
     </div>
 

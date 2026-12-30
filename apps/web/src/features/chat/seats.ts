@@ -60,10 +60,17 @@ export function names(seats: Seat[], key: "name" | "by" = "name") {
   return new Intl.ListFormat("en-US", { type: "conjunction" }).format([...new Set(seats.map(s => s[key]))]);
 }
 
+/** Whether an answer never left this computer. The server keeps these out of what a cloud assistant is told. */
+export function isPrivate(turn: { model: string; lookup?: boolean }, seats: Seat[]) {
+  const asked = turn.model.split(", ");
+  return !!turn.lookup || !seats.some(s => s.place === "cloud" && asked.includes(s.name));
+}
+
 /** Where a question goes, in one line beside Send. */
-export function destination(mode: Mode, seats: Seat[], web: boolean) {
+export function destination(mode: Mode, seats: Seat[], web: boolean, keepsPrivate = false) {
   if (!seats.length) return "";
   const cloud = seats.filter(s => s.place === "cloud");
   const search = mode === "deep" ? " · searches the web" : web && seats.some(s => s.web) ? " · can search the web" : "";
-  return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") : "Stays on this computer") + search;
+  const held = cloud.length && keepsPrivate ? ", without the private answers above" : "";
+  return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") + held : "Stays on this computer") + search;
 }

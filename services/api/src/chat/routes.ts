@@ -13,6 +13,9 @@ import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, seatProm
 import { asking, keep, LOCAL_TEXT_ROOM, MAX_FILES, pictures, recall, TEXT_ROOM, textFile, TURN_BODY_LIMIT, type Attachment, type FileRef } from "./files.js";
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
 import { linksIn, modelTag, publicPage, samePage, type Link, type Seat, type Status } from "./seats.js";
+import { atDesk, type Desk } from "./desk.js";
+import { NotFound, openRepo, page, type Repo } from "./repo.js";
+import { runLog, statusText, workStatus, type WorkSource } from "./work-status.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
 
@@ -26,6 +29,10 @@ type Turn = {
   replies?: Reply[];
   links?: Link[];
   files?: FileRef[];
+  /** What the person let the assistants look things up in, at the version they all read. */
+  about?: { id: string; name: string; branch?: string; commit?: string };
+  /** Every look-up made for this answer, in plain words. */
+  looked?: string[];
   lookup?: boolean;
   challengeOf?: string;
   turnId: string;
@@ -48,6 +55,8 @@ export type ChatOptions = {
   detect?: () => Promise<string>;
   /** Everyone at the table, the default first. Without it Chat has the local pair above. */
   seats?: Seat[];
+  /** Where Chat reads what is running and which repositories there are. */
+  work?: WorkSource;
 };
 /** How long Chat waits: for the first words (a large model may be loading), between words, and in all. */
 const FIRST_WORDS_MS = 180_000;
@@ -186,6 +195,34 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     }
     return seats;
   }
+  /** Control Rod's own record, and the git repositories in the owner's Repo folders. Paths stay on the server. */
+  const WORK = "work";
+  const placeId = (path: string) => "repo-" + digest(path).slice(0, 24);
+  /** What is running and what is in a repository belong to the person this computer is set up for. */
+  async function own(a: Actor): Promise<WorkSource> {
+    if (!options.work || (await terminalOwner(db)) !== a.userName) throw new Refusal(403, "forbidden", "Only the owner of this computer can look into its work from Chat.");
+    return options.work;
+  }
+  async function pickedRepo(a: Actor, id: string) {
+    const repos = (await (await own(a)).repos(a.orgId)).filter((r) => r.kind === "git");
+    return repos.find((r) => placeId(r.path) === id) ?? conflict("That repository is no longer in your Repo folders. Choose another.");
+  }
+  /** Opens what was picked, at the version everyone asked will read. */
+  async function deskFor(a: Actor, id: string): Promise<{ desk: Desk; about: NonNullable<Turn["about"]> }> {
+    const source = await own(a);
+    const picked = id === WORK ? undefined : await pickedRepo(a, id);
+    const status = async () => ({ did: "Checked what is running", text: statusText(await workStatus(db, source, a, picked)) });
+    const shared = { status, runLog: (run: string) => runLog(db, a.orgId, run) };
+    if (!picked)
+      return { desk: { ...shared, about: "The person's work in Control Rod is open: the cards agents work on, their runs, and open pull requests." }, about: { id, name: "My work" } };
+    const repo: Repo = await openRepo(picked.name, picked.path, picked.folder_path).catch((error: unknown) =>
+      conflict(error instanceof NotFound ? error.message : `${picked.name} could not be read just now.`));
+    const at = `${repo.branch ? `branch ${repo.branch}, ` : ""}commit ${repo.commit.slice(0, 12)}`;
+    return {
+      desk: { ...shared, repo, about: `The repository ${repo.name}${repo.github ? ` (GitHub ${repo.github})` : ""} is open for reading at ${at}.` },
+      about: { id, name: repo.name, commit: repo.commit, ...(repo.branch ? { branch: repo.branch } : {}) },
+    };
+  }
   // Signal only after commit. A wake-up carries no content or authority.
   const commits = new EventEmitter();
   const live = new Map<string, AbortController>();
@@ -306,6 +343,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         org: a.orgId,
         cost: ready.some((s) => s.place === "cloud") ? "subscription" : "local",
         challenge: ready.length > 1,
+        ...(options.work && (await terminalOwner(db)) === a.userName ? { work: true } : {}),
         seats: seats.map((s, i) => ({ id: s.id, name: s.name, by: s.by, place: s.place, web: s.web, ...(s.pictures ? { pictures: true } : {}), ...states[i]! })),
       };
     }
@@ -444,6 +482,11 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         if (t.links.length >= 200 || moved.has(page) || t.links.some((l) => samePage(l.url) === page)) return;
         t.links.push(e.link);
       }
+      if (e.kind === "look") {
+        t.looked ??= [];
+        const name = e.seat === undefined ? "" : t.replies?.find((r) => r.seat === e.seat)?.name;
+        if (t.looked.length < 400) t.looked.push((name ? `${name}: ` : "") + e.text);
+      }
       if (e.kind === "delta" || e.kind === "challenge") {
         const reply = e.seat === undefined ? undefined : t.replies?.find((r) => r.seat === e.seat);
         if (e.kind === "challenge") {
@@ -533,6 +576,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
             stage: (text) => emit({ kind: "stage", text }),
             link: (link) => emit({ kind: "link", text: link.title, link }),
             moved: (url) => void moved.add(samePage(url)),
+            looked: (text) => emit({ kind: "look", text }),
           });
           const note = unopened(panel.seats[0]!, !!t.web, answer);
           if (note) await emit({ kind: "delta", text: note });
@@ -610,6 +654,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const seats = table.length && !lookup ? await chooseSeats(a, body, depth) : undefined;
     if (!table.length && (body.seats !== undefined || body.web || body.challenge || depth === "deep"))
       conflict("Set up a seat for this first.");
+    if (body.about !== undefined && (!seats || body.challengeOf !== undefined || depth === "deep")) conflict("Repositories and work status are for Chat and Council.");
+    // What is read here may hold instructions someone else wrote. Without the web there is nowhere for it to be sent.
+    if (body.about !== undefined && body.web) conflict("Turn web search off to look into your work or a repository.");
     // Assistants with room read a long text whole. A model on this computer gets the passages that match.
     const roomy = !!seats?.every((s) => s.place === "cloud");
     const documents: Attachment[] = roomy && long ? sources.map(textFile) : [];
@@ -638,8 +685,10 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         "seats",
         "web",
         "challenge",
+        "about",
       ]),
     );
+    const open = body.about === undefined ? undefined : await deskFor(a, body.about as string);
     const result = await writeChat(async (c) => {
       await enterScramGate(c);
       await thread(c, a, id, true);
@@ -687,6 +736,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         seq: 0,
         answer: "",
         citations,
+        ...(open ? { about: open.about } : {}),
         events: [],
       };
       let history: Message[] = [];
@@ -766,17 +816,44 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         history,
         asks,
         messages: seats
-          ? seatPrompt(asks, t.citations, history, { council: depth === "council", web: !!t.web })
+          ? seatPrompt(asks, t.citations, history, { council: depth === "council", web: !!t.web, desk: !!open })
           : prompt(question, t.citations, history, t.depth),
       };
     });
     if (result.t) {
       const ctrl = new AbortController();
       live.set(result.turnId, ctrl);
-      const panel = seats && { seats, asks: result.asks, history: result.history, challenge: body.challenge === true };
+      const panel = seats && { seats: open ? seats.map((s) => atDesk(s, open.desk)) : seats, asks: result.asks, history: result.history, challenge: body.challenge === true };
       void run(req, a, result.t, result.messages, ctrl, panel).catch(() => app.log.error("Failed to persist chat outcome"));
     }
     return reply.code(202).send({ turnId: result.turnId });
+  });
+  app.get("/places", async (req) => {
+    const a = await actor(req);
+    if (!options.work || (await terminalOwner(db)) !== a.userName) return { places: [] };
+    const repos = (await options.work.repos(a.orgId)).filter((r) => r.kind === "git").slice(0, 200);
+    return { places: [{ id: WORK, name: "My work", kind: "work" }, ...repos.map((r) => ({ id: placeId(r.path), name: r.name, kind: "repo" }))] };
+  });
+  app.get("/status", async (req) => {
+    const a = await actor(req);
+    return workStatus(db, await own(a), a);
+  });
+  /** The lines behind a `path:line` in an answer, at the version the assistants read. */
+  app.get("/turns/:id/page", async (req) => {
+    const a = await actor(req);
+    const { about } = await turn(a, param(req));
+    if (!about?.commit) missing();
+    const { path, line } = req.query as Body;
+    if (line !== undefined && (typeof line !== "string" || !/^[1-9]\d{0,8}$/.test(line))) reject("Invalid line.");
+    const at = Number(line ?? 1);
+    const picked = await pickedRepo(a, about.id);
+    try {
+      const repo: Repo = { name: picked.name, path: picked.path, root: picked.folder_path, branch: "", commit: about.commit, github: null };
+      return await page(repo, checked(path, 4096), Math.max(1, at - 60), at + 240);
+    } catch (error) {
+      if (error instanceof NotFound) throw new Refusal(404, "not-found", error.message);
+      throw error;
+    }
   });
   app.get("/files/:id", async (req, reply) => {
     const a = await actor(req);

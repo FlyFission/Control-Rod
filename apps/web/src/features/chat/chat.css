@@ -216,6 +216,17 @@
 .chat-starters button:hover { border-color: var(--accent); }
 .chat-starters small { display: block; color: var(--text-2); margin-bottom: 2px; }
 
+.chat-about { margin: -12px 0 20px; color: var(--text-2); font-size: var(--fs-small); }
+.chat-panel .folder-file-lines { padding-inline-start: 6ch; }
+.chat-panel .folder-file-lines li { margin: 0; }
+.chat-place { display: inline; color: var(--accent); padding: 0; text-align: left; overflow-wrap: anywhere; }
+.chat-popup input[type=search] { width: 100%; padding: 8px 10px; margin: 0 0 8px; font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--line-2); border-radius: 6px; }
+.chat-status section { margin-bottom: 24px; }
+.chat-status h3 { font-size: var(--fs-ui); margin-bottom: 8px; }
+.chat-status ul { list-style: none; padding: 0; margin: 0; }
+.chat-status li { border-top: 1px solid var(--line); padding-block: 10px; margin: 0; }
+.chat-status p { margin: 2px 0 0; color: var(--text-2); }
+
 .chat-answer a, .chat-links a { color: var(--accent); }
 
 /* Each assistant's own answer, side by side where there is room. The row may be wider than the text. */

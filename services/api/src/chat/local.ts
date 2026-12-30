@@ -42,7 +42,7 @@ export function prepare(body: Record<string, unknown>, whole = false) {
   if (
     !/^[a-zA-Z0-9_-]+$/.test(key) ||
     Object.keys(body).some(
-      (k) => !["question", "requestKey", "depth", "parentTurnId", "challengeOf", "sources", "pictures", "seat", "seats", "web", "challenge"].includes(k),
+      (k) => !["question", "requestKey", "depth", "parentTurnId", "challengeOf", "sources", "pictures", "seat", "seats", "web", "challenge", "about"].includes(k),
     )
   )
     reject("Invalid turn request.");
@@ -148,7 +148,7 @@ export function prompt(question: string, citations: Citation[], history: Message
 }
 
 /** What a seat is asked. The seat is a capable assistant, so this says what it may use and little else. */
-export function seatPrompt(question: Message, citations: Citation[], history: Message[], mode: { council: boolean; web: boolean }): Message[] {
+export function seatPrompt(question: Message, citations: Citation[], history: Message[], mode: { council: boolean; web: boolean; desk?: boolean }): Message[] {
   const files = [...history, question].some((m) => m.images?.length || m.content.includes("\n<document title="));
   return [
     {
@@ -158,6 +158,8 @@ export function seatPrompt(question: Message, citations: Citation[], history: Me
         "You are answering in a private chat. Answer directly in Markdown, at the length the question calls for. " +
         (mode.web
           ? "You can search the web. Settled knowledge, such as textbook explanations, writing help and reasoning, needs no search: answer it at once. Search when the answer depends on current or disputed facts, on a specific document, or when a source is asked for. Then open the pages you rely on and link each on the exact claim it supports, in Markdown. "
+          : mode.desk
+          ? "You have no web access. "
           : "You have no web access and no tools for this question. If the answer may have changed recently, say so and give what you know. ") +
         "Never claim to have done something you did not do. Do not invent engineering values: give a value only with its source. " +
         (citations.length

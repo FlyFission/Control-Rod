@@ -3,7 +3,7 @@ import { ChatFailure } from "./local.js";
 
 export type Link = { url: string; title: string };
 /** What a seat sends back while it works. */
-export type Part = { text: string } | { link: Link } | { stage: string } | { moved: string };
+export type Part = { text: string } | { link: Link } | { stage: string } | { moved: string } | { looked: string };
 export type Ask = { messages: Message[]; web: boolean; signal: AbortSignal };
 export type Status = { ready: boolean; model?: string; note?: string };
 
@@ -18,6 +18,8 @@ export type Seat = {
   searchOnly?: true;
   /** It can see pictures. */
   pictures?: true;
+  /** The same assistant without look-ups, for work that must rest on what is already written. */
+  alone?: Seat;
   status(): Promise<Status>;
   ask(ask: Ask): AsyncIterable<Part>;
 };

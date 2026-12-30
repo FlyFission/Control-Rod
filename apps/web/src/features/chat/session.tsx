@@ -7,7 +7,10 @@ import { pictureUrl } from "./attach.js";
 import type { Mode } from "./seats.js";
 import { chat, stream, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
 
-export type Draft = { pasted?: boolean; text: string; sources: Source[]; pictures: Picture[]; mode: Mode };
+/** What the assistants may look into. */
+export type About = { id: string; name: string };
+/** Without a choice of its own, a question keeps the place the conversation is about. Null means none. */
+export type Draft = { about?: About | null; pasted?: boolean; text: string; sources: Source[]; pictures: Picture[]; mode: Mode };
 export function blank(): Draft { return { text: "", sources: [], pictures: [], mode: "chat" }; }
 const modeOf = (depth: Depth): Mode => depth === "council" || depth === "deep" ? depth : "chat";
 export const running = (t: Turn) => t.state === "running" || t.state === "pending";
@@ -114,6 +117,12 @@ function useChatRun() {
           }
           if (event.kind === "challenge") t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, challenge: event.text } : x);
           if (event.kind === "link" && !t.links?.some(l => l.url === event.link.url)) t.links = [...(t.links ?? []), event.link];
+          if (event.kind === "look") {
+            const name = event.seat === undefined ? undefined : t.replies?.find(x => x.seat === event.seat)?.name;
+            t.looked = [...(t.looked ?? []), (name ? name + ": " : "") + event.text];
+            if (event.seat === undefined) r.status = event.text;
+            else r.steps = { ...r.steps, [event.seat]: event.text };
+          }
           if (event.kind === "delta" && event.seat !== undefined) {
             t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, text: x.text + event.text } : x);
             frame ??= requestAnimationFrame(flush);
@@ -198,7 +207,7 @@ function useChatRun() {
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string) {
+  async function submit(thread: string, question: Question, model: string, about?: About) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
@@ -210,6 +219,7 @@ function useChatRun() {
           ...(question.sources ?? []).map(s => ({ id: "", title: s.title, kind: "text" as const, type: "text/plain", size: s.text.length })),
           ...(question.pictures ?? []).map(p => ({ id: "", title: p.title, kind: "image" as const, type: p.type, size: 0, shown: pictureUrl(p) })),
         ],
+        ...(about ? { about } : {}),
         ...(question.challengeOf ? { challengeOf: question.challengeOf } : {}),
         ...(question.sources?.some(s => /\.tsv$/i.test(s.title)) ? { lookup: true } : {}) },
     };
@@ -249,7 +259,7 @@ function useChatRun() {
       r.turn.state = "failed";
       r.stopping = false;
       if (!question.challengeOf) {
-        r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [], pictures: question.pictures ?? [] };
+        r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [], pictures: question.pictures ?? [], about: about ?? null };
       }
       const refused = error instanceof ApiError && error.status === 409;
       r.status = refused ? "Not sent" : "Send not confirmed";

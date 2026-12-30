@@ -155,6 +155,36 @@
                 },
                 "kind": {
                     "type": "string",
+                    "const": "look"
+                },
+                "seat": {
+                    "type": "string",
+                    "description": "Present when one of several assistants made the look-up."
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
                     "const": "link"
                 },
                 "link": {

@@ -4,18 +4,20 @@ import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
 import { useActiveProject } from "../lib/projects.js";
-import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
+import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
 import { again as fetchAgain, attach, type Attached } from "../features/chat/attach.js";
 import { Chips, Files, FileView } from "../features/chat/Attachments.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
 import { cannotSee, chosen, destination, isPrivate, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
-import { Answer, branch, CopyAnswer, References } from "../features/chat/Transcript.js";
+import { Answer, branch, CopyAnswer, Looked, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
+import { CodePage, Status } from "../features/chat/Work.js";
 import "../features/chat/chat.css";
 
-type View = "Assistants" | "History" | "Attached text" | "Attachment" | "Brief" | "Source passage";
+type View = "Assistants" | "History" | "Attached text" | "Attachment" | "Brief" | "Source passage" | "Status" | "Code";
+const WORK: About = { id: "work", name: "My work" };
 /** A longer paste, such as a log, is attached instead of filling the message box. */
 const LONG_PASTE = 4000;
 const STARTERS: { mode: Mode; text: string }[] = [
@@ -56,6 +58,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const [leaf, setLeaf] = useState(memory.branches.get(scope));
   const [edit, setEdit] = useState<Turn>();
   const [file, setFile] = useState<TurnFile>();
+  const [place, setPlace] = useState<{ turn: string; path: string; line: number }>();
   const [reading, setReading] = useState(false);
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -109,7 +112,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const mode: Mode = table ? "chat" : draft.mode;
   const asked = chosen(mode, choice, seats);
   const blind = cannotSee(mode, asked, draft.pictures.length);
-  const web = mode !== "deep" && choice.web && asked.some(s => s.web);
+  // A follow-up keeps looking into the same place until another one, or none, is picked.
+  const kept = head?.about ? { id: head.about.id, name: head.about.name } : null;
+  const about = caps?.enabled && caps.work && mode !== "deep" && !table ? draft.about === undefined ? kept : draft.about : null;
+  const web = mode !== "deep" && !about && choice.web && asked.some(s => s.web);
   const enough = table || asked.length >= (mode === "council" ? 2 : 1);
   const ready = enough && !busy && !waiting;
   const savedScroll = memory.scroll.get(scope);
@@ -153,7 +159,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }, [waiting, head?.turnId, head?.answer, head?.state, head?.citations.length, head?.replies, savedScroll, jump, leaf]);
 
   function hasDraft(d?: Draft) {
-    return d && (d.text.length > 0 || d.sources.length > 0 || d.pictures.length > 0 || d.mode !== "chat");
+    return d && (d.text.length > 0 || d.sources.length > 0 || d.pictures.length > 0 || d.about !== undefined || d.mode !== "chat");
   }
   function update(d: Draft) {
     // A terminal can append new answers while this draft is being composed.
@@ -242,7 +248,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       ...(mode === "council" && choice.challenge ? { challenge: true } : {}),
       ...(draft.sources.length ? { sources: draft.sources } : {}),
       ...(draft.pictures.length ? { pictures: draft.pictures } : {}),
-    }, table ? "Table lookup" : asked.map(s => s.name).join(", "));
+      ...(about ? { about: about.id } : {}),
+    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined);
     update(blank());
     memory.branches.delete(scope);
     follow.current = "question";
@@ -257,7 +264,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   function again(t: Turn, as?: Mode) {
     const live = preview?.turn === t ? preview.retryDraft : undefined;
     const before: Mode = t.depth === "council" || t.depth === "deep" ? t.depth : "chat";
-    update({ ...(live ?? { ...draft, text: t.question, pasted: true, sources: [], pictures: [] }), mode: as ?? before });
+    update({ ...(live ?? { ...draft, text: t.question, pasted: true, sources: [], pictures: [], about: t.about ? { id: t.about.id, name: t.about.name } : null }), mode: as ?? before });
     setEdit(t);
     input.current?.focus();
     // The question goes again with everything it had. What cannot be fetched is said, never left out quietly.
@@ -285,6 +292,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     }}>
     <header className="chat-toolbar">
       <h1>{displayed[0]?.question || "New chat"}</h1>
+      {caps?.enabled && caps.work && <button className="btn small" onClick={() => show("Status")}>Status</button>}
       <button className="btn small chat-history" onClick={() => show("History")}>History</button>
       <button className="btn small" disabled={busy && !thread} onClick={() => openThread("")}>+ New chat</button>
     </header>
@@ -304,6 +312,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             {STARTERS.filter(s => s.mode === "chat" || chosen(s.mode, choice, seats).length >= (s.mode === "council" ? 2 : 1)).map(s =>
               <button key={s.mode} type="button" onClick={() => { update({ ...draft, text: s.text, mode: s.mode }); input.current?.focus(); }}>
                 <small>{MODES[s.mode].name}</small>{s.text}</button>)}
+            {caps?.enabled && caps.work && <button type="button" onClick={() => { update({ ...draft, text: "What needs me now, and what should I look at first?", mode: "chat", about: WORK }); input.current?.focus(); }}>
+              <small>My work</small>What needs me now, and what should I look at first?</button>}
           </div> : <p>No assistant is ready yet. <button className="link" onClick={() => show("Assistants")}>Set up assistants</button></p>}
         </div> :
         displayed.map(t => {
@@ -312,6 +322,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
           const complete = t.state === "completed";
           const council = t.depth === "council";
           const kind = council ? "Council" : t.depth === "deep" ? "Deep research" : "";
+          const openPlace = t.about?.commit && t.turnId ? (path: string, line: number) => { setPlace({ turn: t.turnId, path, line }); show("Code"); } : undefined;
           return <article className="chat-turn" key={t.turnId || "pending"}>
             <header className="chat-author">You
               {siblings.length > 1 && <select aria-label="Answer version" value={t.turnId} disabled={busy} onChange={e => select(e.target.value)}>
@@ -319,16 +330,18 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
               </select>}
             </header>
             <p className="chat-plain chat-question">{t.question}</p>
+            {t.about && <p className="chat-about">Looking into {t.about.name}{t.about.commit && " · " + (t.about.branch ? t.about.branch + " at " : "") + t.about.commit.slice(0, 8)}</p>}
             <Files files={t.files} open={f => { setFile(f); show("Attachment"); }} />
             <header className="chat-author"><span>{kind ? kind + " · " + t.model : t.model || "Assistant"}</span></header>
-            <Answer text={t.answer} />
+            <Answer text={t.answer} openPlace={openPlace} />
             {!complete && <p className="chat-state" role="status">{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
               t.state === "interrupted" ? "Interrupted" : t.state === "failed" ? live?.status || t.reason || "Failed" : live?.status || "Waiting for the answer"}{t.answer && !running(t) && " · Partial answer"}</p>}
             {live?.error && <p role="alert">{live.error}</p>}
             {t.state === "failed" && !live?.error && !t.lookup && <button className="link" onClick={() => show("Assistants")}>Check assistants</button>}
             {live?.disconnected && <button className="btn" onClick={run.reconnect}>Reconnect</button>}
             <References citations={t.citations} open={c => { setCitation(c); show("Source passage"); }} />
-            {council ? <SeatAnswers turn={t} steps={live?.steps} /> : <ResearchNotes turn={t} steps={live?.steps} />}
+            {council ? <SeatAnswers turn={t} steps={live?.steps} openPlace={openPlace} /> : <ResearchNotes turn={t} steps={live?.steps} />}
+            <Looked turn={t} />
             <Links links={t.links} />
             {!running(t) && <footer className="chat-actions">
               {t.answer && <CopyAnswer text={t.answer} />}
@@ -380,20 +393,23 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
           }} />
         <div className="chat-controls">
           <ComposerMenus draft={{ ...draft, mode }} update={update} attach={() => picker.current?.click()} focus={() => input.current?.focus()}
-            setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table} />
+            setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table}
+            about={about} look={caps?.enabled && caps.work ? next => { update({ ...draft, about: next }); input.current?.focus(); } : undefined} />
           {busy ? stopButton :
             <button type="submit" className="btn primary" disabled={reading || !!blind || !draft.text.trim() || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
         </div>
       </form>
       <div className="chat-hint">
         {/* The answer above says who is being asked. This line is about the next question. */}
-        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)))}</span>
+        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)), about?.name)}</span>
       </div>
     </div>
 
     {panel && <Panel key={panel} title={panel} close={() => show(null)}>
       {panel === "Assistants" && <Assistants seats={seats} checking={checking} check={() => void check()} />}
       {panel === "History" && <History open={openThread} current={thread} />}
+      {panel === "Status" && <Status ask={() => { show(null); update({ ...draft, mode: "chat", about: WORK }); input.current?.focus(); }} />}
+      {panel === "Code" && place && <CodePage {...place} />}
       {panel === "Attachment" && file && <FileView file={file} />}
       {panel === "Attached text" && <Sources choose={() => picker.current?.click()} sources={draft.sources} change={sources => update({ ...draft, sources })} close={() => show(null)} />}
       {panel === "Source passage" && citation && <Passage citation={citation} />}

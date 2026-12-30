@@ -91,6 +91,11 @@
             },
             "maxItems": 6
         },
+        "about": {
+            "type": "string",
+            "pattern": "^(work|repo-[0-9a-f]{24})$",
+            "description": "A place from /places the chosen seats may look things up in. Look-ups only read, and what they\nreturn goes to those seats. For Chat and Council, with web search off."
+        },
         "pictures": {
             "type": "array",
             "items": {

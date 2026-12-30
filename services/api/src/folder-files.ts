@@ -1,5 +1,5 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { Refusal } from "./refusal.js";
 
 /**
@@ -22,6 +22,12 @@ const PATH_MAX = 4096;
 // Not a complete list (nothing can be): defence in depth beside the terminal, which reads anything.
 const SECRET_NAME = /^(?:\.env(?:\..*)?|\.envrc|\.dev\.vars|\.netrc|\.npmrc|\.pypirc|\.pgpass|\.htpasswd|\.git-credentials|kubeconfig|credentials(?:\.json)?|secrets?\..*|service-account.*\.json|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx|jks|keystore|kdbx|asc|gpg|tfstate|tfstate\.backup))$/i;
 const SECRET_DIR = /^(?:\.git|\.ssh|\.gnupg|\.aws|\.docker|\.kube)$/i;
+
+/** Whether any part of a path has a name that usually holds passwords or keys. */
+export function usuallySecret(path: string): boolean {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  return parts.some((p, i) => SECRET_DIR.test(p) || (i === parts.length - 1 && SECRET_NAME.test(p)));
+}
 
 export interface FolderFile {
   /** The path inside the folder, with "/" between parts. */
@@ -83,7 +89,7 @@ export function readFolderFile(folder: string, asked: unknown): FolderFile {
   const rel = relative(root, real);
   const parts = rel.split(sep).filter(Boolean);
   if (parts.length === 0) throw new Refusal(400, "not-a-file", "That is the card's folder itself, not a file in it.");
-  if (parts.slice(0, -1).some((p) => SECRET_DIR.test(p)) || SECRET_NAME.test(basename(real)) || SECRET_DIR.test(basename(real))) {
+  if (usuallySecret(rel)) {
     throw new Refusal(403, "secret-file", "This file usually holds passwords or keys, so it is not shown here. Open it from the card's terminal if you need it.");
   }
   let before: ReturnType<typeof statSync>;

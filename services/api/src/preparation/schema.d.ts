@@ -507,6 +507,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What the owner of this computer can pick. Empty for anyone else. */
+        get: operations["Chat_places"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/proposals/{id}/withdraw": {
         parameters: {
             query?: never;
@@ -517,6 +534,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["Chat_withdraw"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What is running, what is done and what needs the owner, from recorded facts. No assistant is asked. */
+        get: operations["Chat_status"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -633,6 +667,23 @@ export interface paths {
         };
         /** @description Server-sent events, one ChatFrame per data field. Omit after to replay from sequence one. */
         get: operations["Chat_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/turns/{id}/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The lines behind a place named in an answer. Files that usually hold secrets are refused. */
+        get: operations["Chat_page"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2763,6 +2814,12 @@ export interface components {
             /** @description Classifies the capture at once when the sender holds lane authority. A lane that is not one of these is refused. */
             lane?: components["schemas"]["ControlRod.Records.DataLane"];
         };
+        "Chat.ChatAbout": {
+            id: string;
+            name: string;
+            branch?: string;
+            commit?: string;
+        };
         "Chat.ChatAttempt": {
             turnId: string;
         };
@@ -2786,6 +2843,11 @@ export interface components {
              */
             cost: "local" | "subscription";
             challenge: boolean;
+            /**
+             * @description This person may let assistants look into their work and repositories.
+             * @enum {boolean}
+             */
+            work?: true;
             /** @description Everyone at the table, the default first. Absent when only the local pair is set up. */
             seats?: components["schemas"]["Chat.ChatSeat"][];
         };
@@ -2879,6 +2941,15 @@ export interface components {
             seq: number;
             text: string;
             /** @enum {string} */
+            kind: "look";
+            /** @description Present when one of several assistants made the look-up. */
+            seat?: string;
+        } | {
+            turnId: string;
+            /** Format: int32 */
+            seq: number;
+            text: string;
+            /** @enum {string} */
             kind: "link";
             link: components["schemas"]["Chat.ChatLink"];
         } | {
@@ -2908,6 +2979,18 @@ export interface components {
             url: string;
             title: string;
         };
+        /** @description Part of one file at the version a turn's assistants read. */
+        "Chat.ChatPage": {
+            path: string;
+            commit: string;
+            /** Format: int32 */
+            from: number;
+            /** Format: int32 */
+            to: number;
+            /** Format: int32 */
+            total: number;
+            lines: string[];
+        };
         "Chat.ChatPassage": {
             locator: string;
         } & components["schemas"]["Chat.ChatCitation"];
@@ -2920,11 +3003,32 @@ export interface components {
             /** @description Base64. At most 1,500,000 bytes once decoded. */
             data: string;
         };
+        /** @description Something Chat can look into: the owner's work in Control Rod, or one git repository in their Repo folders. */
+        "Chat.ChatPlace": {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            kind: "work" | "repo";
+        };
         "Chat.ChatProposal": {
             turnId: string;
             title: string;
             body: string;
         } & components["schemas"]["Chat.ChatHold"];
+        "Chat.ChatPull": {
+            repo: string;
+            /** Format: int32 */
+            number: number;
+            title: string;
+            url: string;
+            draft: boolean;
+            /** @enum {string} */
+            checks: "failing" | "running" | "passing" | "none";
+            /** @description GitHub's review decision, empty when there is none. */
+            review: string;
+            branch: string;
+            updated: string;
+        };
         "Chat.ChatReply": {
             /** @description A seat ID in Council, or a track ID in Deep research. Unique within the turn. */
             seat: string;
@@ -2993,8 +3097,33 @@ export interface components {
             /** @description Completed turn in this thread. Reuses its passages without prior answers or new sources. */
             challengeOf?: string;
             sources?: components["schemas"]["Chat.ChatSource"][];
+            /**
+             * @description A place from /places the chosen seats may look things up in. Look-ups only read, and what they
+             *     return goes to those seats. For Chat and Council, with web search off.
+             */
+            about?: string;
             /** @description Sent only to seats that can see pictures. Not for Deep research. */
             pictures?: components["schemas"]["Chat.ChatPicture"][];
+        };
+        "Chat.ChatStatus": {
+            readAt: string;
+            needsYou: components["schemas"]["Chat.ChatStatusItem"][];
+            running: components["schemas"]["Chat.ChatStatusItem"][];
+            /** @description Agent runs that ended in the last 24 hours, newest first. */
+            finished: components["schemas"]["Chat.ChatStatusItem"][];
+            /** @description Open pull requests of the repositories used last. */
+            pulls: components["schemas"]["Chat.ChatPull"][];
+            /** @description Repositories whose pull requests could not be read just now. */
+            unread: string[];
+        };
+        /** @description One line of status, in words already recorded. */
+        "Chat.ChatStatusItem": {
+            title: string;
+            detail: string;
+            at?: string;
+            /** @description The card it belongs to. */
+            card?: string;
+            run?: string;
         };
         "Chat.ChatThread": {
             id: string;
@@ -3031,6 +3160,10 @@ export interface components {
              * @enum {boolean}
              */
             web?: true;
+            /** @description What the assistants could look into. A repository is read at one commit by all of them. */
+            about?: components["schemas"]["Chat.ChatAbout"];
+            /** @description Every look-up made for this answer, in order. */
+            looked?: string[];
             /** @description What the person attached, in order. */
             files?: components["schemas"]["Chat.ChatFile"][];
             /** @description Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them. */
@@ -8736,6 +8869,100 @@ export interface operations {
             };
         };
     };
+    Chat_places: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        places: components["schemas"]["Chat.ChatPlace"][];
+                    };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     Chat_withdraw: {
         parameters: {
             query?: never;
@@ -8762,6 +8989,98 @@ export interface operations {
                         /** @enum {string} */
                         state: "withdrawn";
                     };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Chat_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chat.ChatStatus"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */
@@ -9629,6 +9948,103 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Chat_page: {
+        parameters: {
+            query: {
+                path: string;
+                line?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chat.ChatPage"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

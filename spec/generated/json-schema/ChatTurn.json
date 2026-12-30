@@ -112,6 +112,18 @@
             "const": true,
             "description": "Web search was allowed for this turn."
         },
+        "about": {
+            "$ref": "#/$defs/ChatAbout",
+            "description": "What the assistants could look into. A repository is read at one commit by all of them."
+        },
+        "looked": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "maxItems": 400,
+            "description": "Every look-up made for this answer, in order."
+        },
         "files": {
             "type": "array",
             "items": {
@@ -218,6 +230,27 @@
                 {
                     "$ref": "#/$defs/ChatCitation"
                 }
+            ]
+        },
+        "ChatAbout": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "branch": {
+                    "type": "string"
+                },
+                "commit": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "name"
             ]
         },
         "ChatFile": {

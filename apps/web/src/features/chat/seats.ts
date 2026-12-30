@@ -75,10 +75,10 @@ export function cannotSee(mode: Mode, asked: Seat[], pictures: number): string {
 }
 
 /** Where a question goes, in one line beside Send. */
-export function destination(mode: Mode, seats: Seat[], web: boolean, keepsPrivate = false) {
+export function destination(mode: Mode, seats: Seat[], web: boolean, keepsPrivate = false, about = "") {
   if (!seats.length) return "";
   const cloud = seats.filter(s => s.place === "cloud");
   const search = mode === "deep" ? " · searches the web" : web && seats.some(s => s.web) ? " · can search the web" : "";
   const held = cloud.length && keepsPrivate ? ", without the private answers above" : "";
-  return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") + held : "Stays on this computer") + search;
+  return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") + held : "Stays on this computer") + search + (about ? " · can look into " + about : "");
 }

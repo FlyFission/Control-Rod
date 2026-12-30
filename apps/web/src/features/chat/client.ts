@@ -11,6 +11,9 @@ export type Picture = Schema["Chat.ChatPicture"];
 /** One attachment of a saved question. While it is being sent, a picture is shown from memory. */
 export type TurnFile = Schema["Chat.ChatFile"] & { shown?: string };
 export type Depth = NonNullable<Schema["Chat.ChatStart"]["depth"]>;
+export type Place = Schema["Chat.ChatPlace"];
+export type WorkStatus = Schema["Chat.ChatStatus"];
+export type Page = Schema["Chat.ChatPage"];
 export type Citation = Schema["Chat.ChatPassage"] | Schema["Chat.ChatCell"];
 export type Proposal = Schema["Chat.ChatProposal"];
 type ChatEvent = Schema["Chat.ChatFrame"];
@@ -44,6 +47,10 @@ export const chat = {
     if (!response.ok) throw new ApiError(response.status, "unavailable", "Cannot read this attachment.");
     return response.blob();
   },
+  places: () => call<{ places: Place[] }>("GET", "/chat/places"),
+  status: () => call<WorkStatus>("GET", "/chat/status"),
+  page: (turn: string, path: string, line: number) =>
+    call<Page>("GET", "/chat/turns/" + enc(turn) + "/page?path=" + enc(path) + "&line=" + line),
   stop: (id: string) => call<Success<"Chat_cancel">>("POST", "/chat/turns/" + enc(id) + "/cancel", {}),
   hold: (thread: string, turnId: string, title: string, body: string) =>
     call<Schema["Chat.ChatHold"]>("POST", "/chat/briefs/" + enc(thread) + "/proposals", { turnId, title, body }),
@@ -92,7 +99,7 @@ export async function readEvents(body: ReadableStream<Uint8Array>, after: number
         const event: ChatEvent = JSON.parse(data);
         if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 ||
           turnId !== undefined && event.turnId !== turnId ||
-          !["stage", "source", "delta", "finished", "reply", "challenge", "link"].includes(event.kind) ||
+          !["stage", "source", "delta", "finished", "reply", "challenge", "link", "look"].includes(event.kind) ||
           typeof event.text !== "string" || event.text.length > 65536 ||
           (event.kind === "reply" || event.kind === "challenge") && typeof event.seat !== "string" ||
           event.kind === "link" && (typeof event.link?.title !== "string" || !/^https?:\/\//.test(event.link.url)) ||

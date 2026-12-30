@@ -8,6 +8,7 @@ export type Step =
   | { kind: "delta"; text: string; seat?: string }
   | { kind: "reply"; seat: string; text: string; state: "running" | "answered" | "failed" }
   | { kind: "challenge"; seat: string; text: string }
+  | { kind: "look"; text: string; seat?: string }
   | { kind: "link"; text: string; link: Link };
 export type Reply = {
   seat: string;
@@ -41,7 +42,7 @@ export async function listen(
   messages: Message[],
   web: boolean,
   signal: AbortSignal,
-  to: { text?(text: string): Promise<void>; stage?(text: string): Promise<void>; link?(link: Link): Promise<void>; moved?(url: string): void } = {},
+  to: { text?(text: string): Promise<void>; stage?(text: string): Promise<void>; link?(link: Link): Promise<void>; moved?(url: string): void; looked?(text: string): Promise<void> } = {},
 ): Promise<string> {
   const ctrl = new AbortController();
   const stop = () => ctrl.abort(signal.reason);
@@ -69,6 +70,7 @@ export async function listen(
       within(NEXT_MS);
       if ("link" in part) await to.link?.(part.link);
       else if ("moved" in part) to.moved?.(part.moved);
+      else if ("looked" in part) await to.looked?.(part.looked);
       else if ("stage" in part) await to.stage?.(part.stage);
       else {
         const text = part.text.replace(/[\u0000\p{Cs}]/gu, "");
@@ -118,6 +120,7 @@ async function reply(table: Table, seat: Seat, id: string, name: string, message
         await table.emit({ kind: "stage", seat: id, text: step });
       },
       moved: (url) => void table.moved.add(samePage(url)),
+      looked: (text) => table.emit({ kind: "look", seat: id, text }),
       text: (text) => table.emit({ kind: "delta", seat: id, text }),
       link: (link) => table.emit({ kind: "link", text: link.title, link }),
     });
@@ -189,7 +192,10 @@ export async function council(
             ],
             ask.web,
             table.signal,
-            { link: (link) => table.emit({ kind: "link", text: link.title, link }) },
+            {
+              link: (link) => table.emit({ kind: "link", text: link.title, link }),
+              looked: (text) => table.emit({ kind: "look", seat: seat.id, text }),
+            },
           );
           // Letters were for the seat. The reader sees who is meant.
           await table.emit({
@@ -235,7 +241,7 @@ export async function council(
     await table.emit({ kind: "stage", text: `${lead.name} is setting out where they agree and differ` });
     let begun = false;
     try {
-      await listen(lead, messages, false, table.signal, {
+      await listen(lead.alone ?? lead, messages, false, table.signal, {
         text: async (part) => {
           begun = true;
           await table.emit({ kind: "delta", text: part });

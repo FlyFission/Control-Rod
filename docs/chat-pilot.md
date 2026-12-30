@@ -1,6 +1,6 @@
 # Chat
 
-**Scope** · Chat is on by default and is the first screen once an assistant is ready. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job, and Chat cannot approve, sign or import anything.
+**Scope** · Chat is on by default and is the first screen once an assistant is ready. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job, and Chat cannot approve, sign, import or change anything.
 
 ## Your assistants
 
@@ -45,11 +45,30 @@ ChatGPT and Claude can see pictures. Gemini gets text only for now. A local mode
 
 To keep a question on this computer, choose **On this computer**.
 
+## Look into your work
+
+**Status** shows what needs you, what is running, your open pull requests and what finished in the last day. It comes straight from the records, with no assistant involved.
+
+**Look into** lets the assistants you ask read one thing you pick:
+
+| Pick | What they can look up |
+|---|---|
+| **My work** | Status, and the end of an agent run's log |
+| **A repository** from your Repo folders | Files, search, history, commits, branches and uncommitted changes. On GitHub also pull requests, issues and the logs of failed checks. |
+
+Then ask in plain words: *why did the checks on 12 fail*, *where is the retry limit set*, *what changed since Monday*. A place in the answer such as `src/app.ts:42` opens those lines. Every look-up is listed under the answer. With **Council**, every assistant reads the same commit.
+
+- Look-ups only read. Control Rod makes each one itself and sends the text to the assistants named beside Send.
+- Only the owner of the computer can use this, and only what is picked can be read. The pick stays for follow-up questions until you change it.
+- Files come out of git, so files git does not follow are never read. Files that usually hold passwords or keys are left out by name, and passwords and keys found inside other files are hidden. A secret in an unusual form can still get through, so keep secrets out of git.
+- Web search is off while an assistant looks into something, so nothing it reads can end up in a search.
+- The code is read as it is on this computer. Fetch first to read the newest version.
+
 ## What stays private
 
 - Each assistant runs as its maker's own program, under your own sign-in. Control Rod never reads, copies or stores the sign-in.
 - Assistants answer only the owner of the computer. Teammates use the model on this computer.
-- Each question runs in an empty temporary folder with file, command and connector tools switched off. If a program reports using anything beyond web search, Chat stops it and shows no answer from that point.
+- Each question runs in an empty temporary folder with file, command and connector tools switched off. What you pick under **Look into** is read by Control Rod, never by the program. If a program reports using anything beyond web search, Chat stops it and shows no answer from that point.
 - API keys are removed from each program's surroundings, and an assistant set to a metered key is refused. Chat stops when Claude reports paid extra usage. This can occur after usage begins. Check spending and extra-credit settings with each provider before using Council or research. Gemini readiness checks the installed program, not the billing status of your Google account.
 - The named companies receive the question, its attachments and recent cloud conversation. Local-only, table and older unclassified turns are left out of that history, and the line beside Send says so. A mixed Council counts as cloud. Editing and resending a question explicitly shares its text with the new selection. Antigravity also keeps its own history on this computer.
 

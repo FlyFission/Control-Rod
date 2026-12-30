@@ -94,7 +94,7 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
     {problem}
     {links[0]}
     {thread && <button type="button" onClick={() => open(thread.id)}>
-      <small>Continue chat{paired && " · " + paired.id}</small><strong>{thread.title || "Untitled chat"}</strong><span aria-hidden="true">→</span>
+      <small>Continue chat{paired && " · " + paired.id}</small><strong>{thread.title ? "“" + thread.title + "”" : "Untitled chat"}</strong><span aria-hidden="true">→</span>
     </button>}
     {links.length > 1 && <details><summary>{links.length - 1} other {links.length === 2 ? "task" : "tasks"}
       {rows.slice(1).some(r => r.state === "needs-you") && " · Needs you"}

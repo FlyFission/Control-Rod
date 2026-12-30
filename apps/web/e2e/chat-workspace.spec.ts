@@ -64,7 +64,7 @@ for (const width of [1440, 390]) {
     const task = home.getByRole("link", { name: /WP-0007/ });
     await expect(task.getByText("Pump skid P-101 datasheet")).toBeInViewport({ ratio: 1 });
     await expect(task.getByText("Needs approval")).toBeInViewport({ ratio: 1 });
-    await expect(task.getByText(/Pre-check passed/)).toBeInViewport({ ratio: 1 });
+    await expect(task.getByText("Pre-check passed. Inspect the evidence before deciding.")).toBeInViewport({ ratio: 1 });
     await expect(task.getByText(/Review work/)).toBeInViewport({ ratio: 1 });
     await expect(home.getByRole("button", { name: /Continue chat · WP-0007/ })).toBeInViewport({ ratio: 1 });
     await measure(page, "decision-ready");

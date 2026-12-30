@@ -333,7 +333,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     <button className="btn" onClick={() => void snapshot.refetch()}>Retry</button>{" "}
     <button className="btn" onClick={() => openThread("")}>New chat</button></section>;
 
-  return <section className="chat-page" aria-label="Conversation">
+  return <section className="chat-page" aria-label="Conversation" data-panel={panel ? "" : undefined}>
     <header className="chat-toolbar">
       <h1>{displayed[0]?.question || "New chat"}</h1>
       {caps?.enabled && caps.work && <button className="btn small chat-status-open" onClick={() => show("Status")}>Status</button>}

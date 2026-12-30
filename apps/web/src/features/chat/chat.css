@@ -273,7 +273,7 @@
 .chat-rail .chat-saved > .link { position: absolute; right: 0; padding: 7px 8px; background: var(--panel); border-radius: 6px; opacity: 0; }
 .chat-rail .chat-saved:is(:hover, :focus-within) > .link { opacity: 1; }
 /* An open panel takes the width, and a small window has no margin beside the text. */
-.shell:not([data-phone]) .chat-page:has(.chat-panel) .chat-status-open { visibility: hidden; }
+.shell:not([data-phone]) .chat-page[data-panel] .chat-status-open { visibility: hidden; }
 @media (max-width: 1180px) { .shell:not([data-phone]) .chat-page:has(.chat-status-open) .chat-feed { margin-top: 54px; } }
 /* The list beside the chat already names the conversation and starts new ones. Status stays, over the corner. */
 .shell:not([data-phone]) .chat-toolbar { position: absolute; top: 12px; right: 20px; z-index: 1; min-height: 0; padding: 0; border: 0; background: none; }

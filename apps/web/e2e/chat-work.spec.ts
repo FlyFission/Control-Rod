@@ -123,8 +123,10 @@ test("Status opens with a mouse on a computer, on a new chat and beside an answe
   expect(box.width).toBeGreaterThan(40);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(page.locator(".chat-status")).toContainText("From pump-tools.");
+  await expect(button).toBeHidden();
   await shot(page, "computer-status");
   await page.keyboard.press("Escape");
+  await expect(button).toBeVisible();
   await page.getByRole("textbox", { name: "Message" }).fill("Hello?");
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("The limit is 4")).toBeVisible();

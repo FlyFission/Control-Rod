@@ -67,6 +67,8 @@ for (const width of [1440, 390]) {
     await expect(task.getByText("Pre-check passed. Inspect the evidence before deciding.")).toBeInViewport({ ratio: 1 });
     await expect(task.getByText(/Review work/)).toBeInViewport({ ratio: 1 });
     await expect(home.getByRole("button", { name: /Continue chat · WP-0007/ })).toBeInViewport({ ratio: 1 });
+    await expect(home.getByText(/1 other task in this project/)).toBeVisible();
+    if (width === 390) await expect(page.getByRole("link", { name: "3 in Inbox" })).toBeInViewport({ ratio: 1 });
     await measure(page, "decision-ready");
     await task.click();
     await expect(page.getByRole("link", { name: /Open the full case/ })).toBeVisible();
@@ -85,6 +87,8 @@ for (const width of [1440, 390]) {
     await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
     await expect(task.getByText("Status unavailable")).toBeVisible();
     await expect(task.getByText(/Review work/)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Inbox", exact: true })).toBeVisible();
+    await expect(page.getByText("3 in Inbox")).toHaveCount(0);
   });
 }
 
@@ -105,7 +109,8 @@ for (const width of [1440, 390]) test("the linked task warns on changed evidence
     answer: "Check the assumptions against the design basis.", citations: [],
   }] })));
   await page.goto("/chat/t");
-  const task = page.getByRole("link", { name: /WP-0007 · Needs approval/ });
+  const task = page.getByRole("link", { name: /WP-0007/ });
+  await expect(task).toContainText("Needs approval");
   await expect(task).toContainText("Rev 1");
   await task.click();
   await expect(page.getByRole("link", { name: /Open the full case/ })).toBeVisible();
@@ -113,14 +118,23 @@ for (const width of [1440, 390]) test("the linked task warns on changed evidence
   digest = "b";
   await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
   await expect(task).toContainText("Review evidence changed", { timeout: 12000 });
+  const warning = task.getByText("Review evidence changed", { exact: true });
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  expect(await warning.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  await page.screenshot({ animations: "disabled", path: test.info().outputPath("warning-" + width + ".png") });
   await page.getByText("Change task", { exact: false }).first().click();
   const panel = page.getByRole("region", { name: "Task status" });
   await expect(panel).toContainText("Review evidence changed since you opened this task");
+  await expect(panel).toContainText("Waiting on you · Needs approval");
+  await expect(page.getByRole("button", { name: /WP-0007 · Phase · In verification/ })).toBeVisible();
   await expect(panel).toContainText("Confirm the pump curve");
   await expect(panel.getByText(/Checked/)).toBeVisible();
   await page.screenshot({ animations: "disabled", path: test.info().outputPath("review-" + width + ".png") });
   await page.evaluate(() => window.dispatchEvent(new Event("test-drop")));
   await expect(panel).toContainText("Status unavailable");
   await expect(panel).not.toContainText("Confirm the pump curve");
+  await expect(task).toContainText("Status unavailable");
+  await expect(task).not.toContainText("Review evidence changed");
+  await expect(panel).not.toContainText("Waiting on you");
   expect(writes).toEqual([]);
 });

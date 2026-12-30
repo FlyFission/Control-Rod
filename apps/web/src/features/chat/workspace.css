@@ -13,6 +13,7 @@
 .work-resume strong, .work-current { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .work-line { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: var(--fs-small); }
 .work-current { color: var(--text); flex: 1; }
+.work-current .work-change { display: block; white-space: normal; overflow-wrap: anywhere; color: var(--accent); }
 .work-line .chat-menu { flex: none; }
 .work-line .chat-menu summary { border: 0; padding-inline: 4px; min-height: 30px; }
 .work-line .chat-popup { width: min(100%, 430px); }

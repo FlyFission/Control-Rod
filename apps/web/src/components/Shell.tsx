@@ -680,6 +680,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   // On a phone, Chat has the whole screen: one top row, the conversation and the composer. Code is one
   // tap away and brings back the bottom bar.
   const phoneChat = phone && onChat && chatEnabled;
+  // Keep the Inbox reachable without advertising a cached count after a failed read or stream drop.
+  const inboxCountUnavailable = inbox.isError || live.status === "unknown" ||
+    (live.droppedAt !== undefined && inbox.dataUpdatedAt <= live.droppedAt);
   // With room for it, Chat keeps its own list of conversations where the Board's places are.
   const chatRail = !phone && onChat && chatEnabled;
   usePhoneViewport(shellRef, phoneChat);
@@ -958,9 +961,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           </div>}
 
           <div className="top-right">
-            {phoneChat && (needs > 0 || inboxFailed) && (
+            {phoneChat && (needs > 0 || inboxCountUnavailable) && (
               <Link to="/inbox" className="btn small phone-waiting">
-                {inboxFailed ? "Inbox" : `${needs} waiting`}
+                {inboxCountUnavailable ? "Inbox" : `${needs} in Inbox`}
               </Link>
             )}
             {live.status === "unknown" && (

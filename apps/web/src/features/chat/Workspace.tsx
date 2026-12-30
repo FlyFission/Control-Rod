@@ -100,7 +100,7 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
     {thread && <button type="button" onClick={() => open(thread.id)}>
       <small>Continue chat{paired && " · " + paired.id}</small><strong>{thread.title ? "“" + thread.title + "”" : "Untitled chat"}</strong><span aria-hidden="true">→</span>
     </button>}
-    {links.length > 1 && <details><summary>{links.length - 1} other {links.length === 2 ? "task" : "tasks"}
+    {links.length > 1 && <details><summary>{links.length - 1} other {links.length === 2 ? "task" : "tasks"} {project ? "in this project" : "in this mode"}
       {rows.slice(1).some(r => r.state === "needs-you") && " · Needs you"}
       {rows.slice(1).some(r => r.state === "blocked") && " · Blocked"}
       {rows.slice(1).some(r => r.state === "running") && " · Running"}</summary>{links.slice(1)}</details>}
@@ -151,15 +151,16 @@ function TaskPicker({ storage, open }: { storage: string; open: (id: string) => 
   }
   return <div className="work-line">
     {selected && <CardLink className="work-current" id={selected.id} title={selected.title} onOpen={record}>
+      {note && <strong className="work-change">{note}</strong>}
       {selected.id} · <span className={row?.state === "needs-you" ? "work-attention" : undefined}>{label}</span>
-      {!stale && <> · {note ?? "Rev " + selected.revision}</>} · {selected.title}
+      {!stale && <> · Rev {selected.revision}</>} · {selected.title}
     </CardLink>}
     <details className="chat-menu" ref={ref} onToggle={e => { expand(e.currentTarget.open); search(""); }}>
       <summary>{selected ? "Change task" : "Open task"} ▴</summary>
       {expanded && <div className="chat-popup">
         {selected && !filter && <section className="work-observation" aria-label="Task status">
           <strong>{selected.title}</strong>
-          <div>{selected.id} · {label}{!stale && " · Rev " + selected.revision}</div>
+          <div>{selected.id} · {row?.state === "needs-you" && "Waiting on you · "}{label}{!stale && " · Rev " + selected.revision}</div>
           {note && <strong className="work-change">{note} since you opened this task</strong>}
           {!stale && <>
             {row && <div>{row.detail}</div>}
@@ -173,7 +174,7 @@ function TaskPicker({ storage, open }: { storage: string; open: (id: string) => 
         {list.isPending ? <p role="status">Loading tasks…</p> : list.isError ?
           <p role="alert">Tasks unavailable. <button className="link" onClick={() => void list.refetch()}>Retry</button></p> :
           matches.length ? matches.map(p => <button key={p.id} className="chat-row" onClick={() => choose(p.id)}>
-            <strong>{p.title}</strong><span>{p.id} · {stale ? "Status unavailable" : STATUS_LABEL[p.status]}</span>
+            <strong>{p.title}</strong><span>{p.id} · {stale ? "Status unavailable" : "Phase · " + STATUS_LABEL[p.status]}</span>
           </button>) : <p>{filter ? "No matching tasks." : "No tasks in this workspace."}</p>}
       </div>}
     </details>

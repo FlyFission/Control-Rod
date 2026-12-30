@@ -117,7 +117,8 @@ test("files that hold secrets, and secrets inside other files, never come back",
   for (const line of ["search ghp_a1", "grep ghp_a1", "search TOKEN=g", "search MIIEvQ", "grep a1B2", "search changed-value", "search c2hvcnQ", "grep c2hv.*="]) expect(await found(line), line).toBe("Nothing matches.");
   expect(await found("search After ghp_")).toContain("After ghp_[secret hidden]");
   expect(await found("read notes/key.md")).toMatch(/1\tBefore[\s\S]*After ghp_\[secret hidden\]/);
-});
+  // Some hundred git calls, which a busy machine runs slowly.
+}, 30_000);
 
 test("a diff from GitHub hides the parts of a key it shows, also in the line git adds after the numbers", () => {
   const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7";

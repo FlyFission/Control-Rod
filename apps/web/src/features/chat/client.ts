@@ -66,7 +66,8 @@ export async function readEvents(body: ReadableStream<Uint8Array>, after: number
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let buffer = "";
-  let answerLength = 0;
+  // Each seat's own answer has the same limit as the main one.
+  const lengths = new Map<string, number>();
   try {
     for (;;) {
       const { value, done } = await reader.read();
@@ -82,15 +83,21 @@ export async function readEvents(body: ReadableStream<Uint8Array>, after: number
         const event: ChatEvent = JSON.parse(data);
         if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 ||
           turnId !== undefined && event.turnId !== turnId ||
-          !["stage", "source", "delta", "finished"].includes(event.kind) ||
+          !["stage", "source", "delta", "finished", "reply", "challenge", "link"].includes(event.kind) ||
           typeof event.text !== "string" || event.text.length > 65536 ||
+          (event.kind === "reply" || event.kind === "challenge") && typeof event.seat !== "string" ||
+          event.kind === "link" && (typeof event.link?.title !== "string" || !/^https?:\/\//.test(event.link.url)) ||
           event.kind === "finished" && !["completed", "cancelled", "failed", "interrupted"].includes(event.state ?? "") ||
           event.kind === "source" && (!event.citation || !["title", "quote", "locator", "revision", "digest"]
             .every(k => typeof event.citation![k as keyof Citation] === "string"))) {
           throw new Error("Invalid answer event.");
         }
         if (event.seq <= after) continue;
-        if (event.kind === "delta" && (answerLength += event.text.length) > 65536) throw new Error("Answer too long.");
+        if (event.kind === "delta") {
+          const total = (lengths.get(event.seat ?? "") ?? 0) + event.text.length;
+          if (total > 65536 + 4096) throw new Error("Answer too long.");
+          lengths.set(event.seat ?? "", total);
+        }
         if (event.seq !== after + 1) throw new Error("Missing part of the answer.");
         after = event.seq;
         emit(event);

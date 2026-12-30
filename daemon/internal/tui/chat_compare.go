@@ -59,7 +59,11 @@ func (c *ChatState) compare() {
 			return
 		}
 		var b strings.Builder
-		b.WriteString("Two answers, shared local runtime. Both can make the same mistake.\n")
+		if c.Binding.local() {
+			b.WriteString("Two answers, shared local runtime. Both can make the same mistake.\n")
+		} else {
+			b.WriteString("Two answers. Both can make the same mistake.\n")
+		}
 		complete := first.State == "completed" && second.State == "completed" && strings.TrimSpace(first.Answer) != "" && strings.TrimSpace(second.Answer) != ""
 		if !complete {
 			b.WriteString("Incomplete answers. Citation comparison unavailable.\n")

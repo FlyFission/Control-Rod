@@ -3,10 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import type { Mode } from "./seats.js";
 import { chat, stream, type Depth, type Question, type Source, type Turn } from "./client.js";
 
-export type Draft = { seat: "primary" | "challenger"; pasted?: boolean; text: string; sources: Source[]; depth: Depth };
-export function blank(): Draft { return { text: "", sources: [], depth: "auto", seat: "primary" }; }
+export type Draft = { pasted?: boolean; text: string; sources: Source[]; mode: Mode };
+export function blank(): Draft { return { text: "", sources: [], mode: "chat" }; }
+const modeOf = (depth: Depth): Mode => depth === "council" || depth === "deep" ? depth : "chat";
 export const running = (t: Turn) => t.state === "running" || t.state === "pending";
 export const threadKey = (id: string) => ["chat", "thread", id];
 
@@ -17,6 +19,8 @@ interface Run {
   stopping: boolean;
   error?: string;
   disconnected?: boolean;
+  /** What each assistant is doing right now. */
+  steps?: Record<string, string>;
   retryDraft?: Draft;
 }
 
@@ -92,7 +96,7 @@ function useChatRun() {
     };
     delete r.disconnected;
     delete r.error;
-    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for the local model";
+    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
@@ -100,15 +104,30 @@ function useChatRun() {
           if (!current()) return;
           const t = r.turn;
           t.seq = event.seq;
+          if (event.kind === "reply") {
+            const rest = (t.replies ?? []).filter(x => x.seat !== event.seat);
+            const known = t.replies?.find(x => x.seat === event.seat);
+            const failed = event.state === "failed";
+            const next = { ...(known ?? { seat: event.seat, name: event.text, text: "" }), state: event.state, ...(failed ? { reason: event.text } : {}) };
+            t.replies = known ? t.replies!.map(x => x === known ? next : x) : [...rest, next];
+          }
+          if (event.kind === "challenge") t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, challenge: event.text } : x);
+          if (event.kind === "link" && !t.links?.some(l => l.url === event.link.url)) t.links = [...(t.links ?? []), event.link];
+          if (event.kind === "delta" && event.seat !== undefined) {
+            t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, text: x.text + event.text } : x);
+            frame ??= requestAnimationFrame(flush);
+            return;
+          }
           if (event.kind === "delta") {
             const first = !t.answer;
             t.answer += event.text;
-            r.status = "Answering";
+            r.status = "Writing";
             if (first) flush();
             else frame ??= requestAnimationFrame(flush);
             return;
           }
-          if (event.kind === "stage") r.status = event.text;
+          if (event.kind === "stage" && event.seat === undefined) r.status = event.text;
+          if (event.kind === "stage" && event.seat !== undefined) r.steps = { ...r.steps, [event.seat]: event.text };
           if (event.kind === "source" && !t.citations.some(c => c.id === event.citation.id)) t.citations = [...t.citations, event.citation];
           if (event.kind === "finished") {
             t.state = event.state ?? "failed";
@@ -167,15 +186,20 @@ function useChatRun() {
     };
   }, []);
 
+  // The server keeps every answer going. This screen follows the one being looked at, and only a
+  // question still on its way to the server holds it in place.
+  const sending = () => !!active.current && running(active.current.turn) && !active.current.turn.turnId;
+
   function resume(thread: string, turn: Turn) {
-    if (active.current && running(active.current.turn)) return;
+    if (sending() || active.current?.turn.turnId === turn.turnId) return;
     const r = { thread, turn: { ...turn }, status: "Reconnecting", stopping: false };
     active.current = r;
     void observe(r);
   }
 
   async function submit(thread: string, question: Question, model: string) {
-    if (active.current && running(active.current.turn)) return;
+    if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
+    reader.current?.abort();
     const generation = sessionGeneration();
     const r: Run = {
       thread, stopping: false, status: "Sending",
@@ -193,6 +217,8 @@ function useChatRun() {
         const { id } = await chat.create();
         if (!current()) return;
         r.thread = id;
+        // The conversation's own page opens next and must find this answer already on it.
+        paint(r);
         if (router.state.location.pathname === "/chat") {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
         }
@@ -211,16 +237,18 @@ function useChatRun() {
       if (!current()) return;
       r.turn.turnId = turnId;
       if (r.stopping) void cancel(r);
+      void qc.invalidateQueries({ queryKey: ["chat", "history"] });
       void observe(r);
     } catch (error) {
       if (!current()) return;
       r.turn.state = "failed";
       r.stopping = false;
       if (!question.challengeOf) {
-        r.retryDraft = { text: question.question, pasted: true, depth: question.depth,
-          seat: question.seat ?? "primary", sources: question.sources ?? [] };
+        r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [] };
       }
-      r.error = explain(error, "Send was not confirmed. Check history before trying again.");
+      const refused = error instanceof ApiError && error.status === 409;
+      r.status = refused ? "Not sent" : "Send not confirmed";
+      r.error = refused ? error.message : explain(error, "Send was not confirmed. Check history before trying again.");
       paint(r);
     }
   }

@@ -148,7 +148,6 @@
   .chat-controls { gap: 5px; }
   .chat-menu summary, .chat-attach { gap: 3px; padding-inline: 6px; }
   .chat-controls > .btn { padding-inline: 9px; }
-  .chat-hint span:last-child { display: none; }
   .chat-hint { justify-content: center; }
 }
 @container (max-width: 390px) {
@@ -183,4 +182,79 @@
 @media (pointer: coarse) {
   .chat-actions .link, .chat-author .link, .chat-saved > .link, .chat-remove .link { min-height: 44px; }
   .chat-actions { gap: 0 20px; }
+}
+
+/* The composer: how to answer, who answers, whether the web may be searched. */
+.chat-controls { display: flex; flex-wrap: wrap; }
+.chat-modes { display: inline-flex; border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; }
+.chat-modes button, .chat-web { min-height: 34px; padding: 5px 11px; font: inherit; color: var(--text-2); background: none; border: 0; cursor: pointer; white-space: nowrap; }
+.chat-modes button + button { border-left: 1px solid var(--line-2); }
+.chat-web { border: 1px solid var(--line-2); border-radius: 6px; min-height: 36px; }
+.chat-modes button[aria-pressed=true], .chat-web[aria-pressed=true] { color: var(--text); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.chat-web[aria-pressed=true]::before { content: "✓ "; color: var(--accent); }
+.chat-modes button:disabled { color: var(--muted); cursor: not-allowed; }
+.chat-modes button:focus-visible { outline-offset: -2px; }
+.chat-menu { max-width: 16rem; }
+.chat-menu .chat-popup { width: min(100%, 370px); }
+.chat-pick { display: flex; gap: 10px; align-items: flex-start; }
+.chat-popup .chat-pick input { flex: none; width: auto; margin-top: 3px; accent-color: var(--accent); }
+.chat-popup > .link { margin: 10px 6px 2px; }
+
+.chat-starters { display: grid; gap: 8px; margin-top: 18px; }
+.chat-starters button { text-align: left; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; }
+.chat-starters button:hover { border-color: var(--accent); }
+.chat-starters small { display: block; color: var(--text-2); margin-bottom: 2px; }
+
+.chat-answer a, .chat-links a { color: var(--accent); }
+
+/* Each assistant's own answer, side by side where there is room. The row may be wider than the text. */
+.chat-feed { container-type: inline-size; }
+.chat-seats { display: grid; gap: 14px; margin-top: 20px; }
+.chat-seats article { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--surface); }
+.chat-seats article > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
+.chat-seats h3 { font-size: var(--fs-ui); margin: 0; white-space: nowrap; }
+.chat-seats header span, .chat-notes summary span { color: var(--text-2); font-size: var(--fs-small); }
+.chat-seat-text {
+  max-height: 26rem;
+  overflow: auto;
+  font-size: 15px;
+  line-height: 1.55;
+  /* The last line fades while there is more to read. The space below lets the end come clear of it. */
+  padding-bottom: 28px;
+  mask-image: linear-gradient(to top, transparent, #000 28px);
+}
+.chat-seats summary, .chat-notes summary, .chat-links summary { cursor: pointer; padding-block: 8px; min-height: 36px; }
+@container (min-width: 60rem) {
+  .chat-turn:has(.chat-seats) { max-width: 74rem; }
+  /* The words keep the same column as every other answer. Only the row of cards goes wide. */
+  .chat-turn:has(.chat-seats) > :not(.chat-seats) { width: 100%; max-width: var(--read-width); margin-inline: auto; }
+  .chat-seats { grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
+}
+.chat-notes { margin-top: 18px; border-top: 1px solid var(--line); }
+.chat-notes details { border-bottom: 1px solid var(--line); }
+.chat-notes summary span { float: right; }
+.chat-links { margin-top: 10px; }
+.chat-links small { color: var(--text-2); }
+
+.chat-assistant { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding-block: 12px; border-top: 1px solid var(--line); }
+.chat-assistant span { color: var(--text-2); font-size: var(--fs-small); }
+.chat-assistant[data-ready=true] span { color: var(--ok, var(--accent)); }
+.chat-assistant p { grid-column: 1 / -1; margin: 0; color: var(--text-2); }
+
+.chat-rail { padding: 0 10px; overflow-y: auto; flex: 1; min-height: 0; }
+.chat-rail input { width: 100%; padding: 8px 10px; margin: 8px 0; font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--line-2); border-radius: 6px; }
+.chat-rail .chat-saved { border: 0; position: relative; }
+.chat-rail .chat-row { padding: 8px; border-radius: 6px; font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-rail .chat-row[aria-current=true] { background: var(--panel); color: var(--text); }
+.chat-rail .link { background: none; border: 0; font: inherit; font-size: var(--fs-small); color: var(--text-2); cursor: pointer; }
+/* Laid over the end of the row, so titles use the full width. */
+.chat-rail .chat-saved > .link { position: absolute; right: 0; padding: 7px 8px; background: var(--panel); border-radius: 6px; opacity: 0; }
+.chat-rail .chat-saved:is(:hover, :focus-within) > .link { opacity: 1; }
+/* The list beside the chat already names the conversation. */
+.shell:not([data-phone]) .chat-toolbar { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); border: 0; }
+.shell:not([data-phone]) .chat-page { grid-template-rows: minmax(0, 1fr) auto; }
+.shell[data-phone] .chat-toolbar h1 { font-size: var(--fs-small); }
+@container (max-width: 530px) {
+  .chat-modes { order: -1; width: 100%; }
+  .chat-modes button { flex: 1; padding-inline: 4px; }
 }

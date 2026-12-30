@@ -9,7 +9,13 @@ import { ChatSession } from "./session.js";
 
 afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
 
-async function mount(enabled = true, marked = true, model = "first", turns: unknown[] = [], threadId = "t") {
+const seat = (id: string, name: string, by: string, more = {}) => ({ id, name, by, place: "cloud", ready: true, web: true, ...more });
+const table = [seat("chatgpt", "ChatGPT", "OpenAI"), seat("claude", "Claude", "Anthropic"),
+  seat("gemini", "Gemini", "Google", { ready: false, note: "Run agy in a terminal and sign in with your plan." }),
+  seat("local", "On this computer", "This computer", { place: "local", web: false })];
+
+async function mount(enabled = true, marked = true, seats: unknown[] = table, turns: unknown[] = [], threadId = "t") {
+  localStorage.clear();
   if (marked) {
     const marker = document.createElement("meta");
     marker.name = "controlrod-chat";
@@ -20,7 +26,7 @@ async function mount(enabled = true, marked = true, model = "first", turns: unkn
   server.use(
     http.get("*/chat/capabilities", () => {
       probe();
-      return HttpResponse.json({ enabled, model, challenger: "other", challenge: !!model });
+      return HttpResponse.json({ enabled, model: "ChatGPT", challenge: true, cost: "subscription", seats });
     }),
     http.get("*/chat/threads/t", () => HttpResponse.json({ id: threadId, turns, proposals: [] })),
   );
@@ -49,16 +55,38 @@ describe("conversation", () => {
     expect(await screen.findByRole("link", { name: "Open the Board" })).toBeDefined();
     expect(screen.queryByRole("textbox")).toBeNull();
   });
-  it("explains unavailable choices while keeping table lookup discoverable", async () => {
-    await mount(true, true, "");
-    fireEvent.click(await screen.findByRole("button", { name: /Depth · Auto/ }));
-    expect(screen.getByRole("button", { name: /Council.*Set up a local model first/ }).hasAttribute("disabled")).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: /Model · No model/ }));
-    expect(screen.getByText(/You can still inspect sources and look up a TSV row/)).toBeDefined();
+  it("says what each assistant needs, and keeps what is not ready out of reach", async () => {
+    await mount(true, true, table.map(s => ({ ...s, ready: false, note: "Sign in to " + s.name })));
+    expect(((await screen.findByRole("button", { name: "Council" })) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: /Assistant · Set up/ }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Set up assistants" })[0]!);
+    expect(within(screen.getByRole("region", { name: "Assistants" })).getByText("Sign in to Gemini")).toBeDefined();
+  });
+  it("asks the chosen assistant, says where the question goes, and remembers the choice", async () => {
+    const submit = vi.fn();
+    server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
+      submit(await request.json());
+      return HttpResponse.json({ message: "Test refusal" }, { status: 400 });
+    }));
+    await mount();
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    expect(screen.getByText("Goes to OpenAI on your plan · can search the web")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /Assistant · ChatGPT/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Claude/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Web" }));
+    expect(screen.getByText("Goes to Anthropic on your plan")).toBeDefined();
+    fireEvent.change(input, { target: { value: "Hello" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ seats: ["claude"], question: "Hello", depth: "auto" })));
+    expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("web");
+    expect(JSON.parse(localStorage.getItem("cr.chat-choice")!)).toEqual({ chat: "claude", web: false, challenge: false });
+    fireEvent.click(screen.getByRole("button", { name: /Assistant · Claude/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^On this computer/ }));
+    expect(screen.getByText("Stays on this computer")).toBeDefined();
   });
   it("keeps the conversation on screen when a refresh fails, and hides it when access is refused", async () => {
     const turn = { turnId: "a", parentTurnId: null, question: "Q", answer: "Saved words", model: "first", depth: "quick", reason: "", state: "failed", seq: 1, citations: [] };
-    const { qc } = await mount(true, true, "first", [{ ...turn, reason: "Start the model server." }]);
+    const { qc } = await mount(true, true, table, [{ ...turn, reason: "Start the model server." }]);
     expect(await screen.findByText("Saved words")).toBeDefined();
     expect(screen.getByText(/Start the model server/)).toBeDefined();
     server.use(http.get("*/chat/threads/t", () => HttpResponse.error()), http.get("*/chat/capabilities", () => HttpResponse.error()));
@@ -85,7 +113,7 @@ describe("conversation", () => {
     expect((input as HTMLTextAreaElement).value).toBe("/code");
   });
 
-  it("chooses two local seats explicitly and honours Stop before acknowledgement", async () => {
+  it("shows each council answer as it is written and honours Stop before acknowledgement", async () => {
     const submit = vi.fn();
     const cancel = vi.fn();
     let accept!: () => void;
@@ -100,25 +128,35 @@ describe("conversation", () => {
         cancel();
         return HttpResponse.json({ state: "stopping" });
       }),
-      http.get("*/chat/turns/a/events", () => new HttpResponse('data: {"turnId":"a","kind":"delta","seq":1,"text":"A partial reply"}\n\ndata: {"turnId":"a","kind":"finished","seq":2,"state":"cancelled","text":""}\n\n',
+      http.get("*/chat/turns/a/events", () => new HttpResponse([
+        { kind: "reply", seat: "claude", text: "Claude", state: "running" },
+        { kind: "delta", seat: "claude", text: "Claude's own words" },
+        { kind: "challenge", seat: "claude", text: "The other holds" },
+        { kind: "reply", seat: "chatgpt", text: "ChatGPT", state: "running" },
+        { kind: "reply", seat: "chatgpt", text: "ChatGPT has reached its plan limit", state: "failed" },
+        { kind: "link", text: "A page", link: { url: "https://example.org/a", title: "A page" } },
+        { kind: "delta", text: "A partial reply" },
+        { kind: "finished", state: "cancelled", text: "" },
+      ].map((e, i) => "data: " + JSON.stringify({ turnId: "a", seq: i + 1, ...e }) + "\n\n").join(""),
         { headers: { "content-type": "text/event-stream" } })),
     );
     await mount();
     const input = await screen.findByRole("textbox", { name: "Message" });
-    fireEvent.click(screen.getByRole("button", { name: /Depth · Auto/ }));
-    fireEvent.click(screen.getByRole("button", { name: /council/i }));
-    expect(screen.getByText(/Two local passes · first and other/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Council" }));
+    expect(screen.getByText(/Goes to OpenAI and Anthropic on your plans/)).toBeDefined();
     fireEvent.change(input, { target: { value: "A question" } });
     fireEvent.keyDown(input, { key: "Enter", isComposing: true });
     expect(submit).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ depth: "council", question: "A question" })));
-    expect(submit.mock.calls[0]?.[0]).not.toHaveProperty("seat");
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ depth: "council", question: "A question", seats: ["chatgpt", "claude"] })));
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     expect(screen.getByRole("button", { name: /Stopping/ })).toBeDefined();
     accept();
     await screen.findByText("A partial reply");
     expect(await screen.findByText(/Stopped · Partial answer/)).toBeDefined();
+    expect(within(screen.getByRole("article", { name: "Claude" })).getByText("Claude's own words")).toBeDefined();
+    expect(within(screen.getByRole("article", { name: "ChatGPT" })).getByText("ChatGPT has reached its plan limit")).toBeDefined();
+    expect(screen.getByRole("link", { name: "A page", hidden: true }).getAttribute("rel")).toContain("noreferrer");
     expect(cancel).toHaveBeenCalledTimes(1);
     expect(submit).toHaveBeenCalledTimes(1);
   });
@@ -176,64 +214,8 @@ const original = {
 };
 const opinion = { ...original, turnId: "other", challengeOf: "base", model: "other", answer: "Open [9]" };
 
-describe("local comparison", () => {
-  it("withholds the original when a frozen passage changes", async () => {
-    await mount(true, true, "first", [original, { ...opinion, citations: [{ ...passage, quote: "Changed" }] }]);
-    expect(await screen.findByText(/Comparison unavailable/)).toBeDefined();
-    expect(screen.queryByText(/Closed/)).toBeNull();
-  });
-});
-
-it("shows both raw answers with literal marker differences and invalid references", async () => {
-  await mount(true, true, "first", [original, opinion]);
-  fireEvent.click(await screen.findByRole("button", { name: "Compare answers" }));
-  const panel = within(screen.getByRole("region", { name: "Compare answers" }));
-  expect(panel.getByText(original.answer)).toBeDefined();
-  expect(panel.getByText(opinion.answer)).toBeDefined();
-  expect(panel.getByText(/Original only/)).toBeDefined();
-  expect(panel.getByText(/Out of range.*\[9\]/)).toBeDefined();
-});
-
-it("keeps failed opinions partial and retries only through confirmation", async () => {
-  await mount(true, true, "first", [original, { ...opinion, state: "failed" }]);
-  const draft = await screen.findByRole("textbox", { name: "Message" });
-  fireEvent.change(draft, { target: { value: "Keep my draft" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Compare answers" }));
-  const panel = within(screen.getByRole("region", { name: "Compare answers" }));
-  expect(panel.getByText(/failed · Partial answer/i)).toBeDefined();
-  expect(panel.queryByText(/Original only/)).toBeNull();
-  fireEvent.keyDown(window, { key: "Escape" });
-  fireEvent.click(screen.getByRole("button", { name: "Retry second opinion" }));
-  expect(screen.getByText(/receives the original question/)).toBeDefined();
-  expect((draft as HTMLTextAreaElement).value).toBe("Keep my draft");
-});
-
-it.each([
-  ["changed question", [original, { ...opinion, question: original.question + " " }]],
-  ["missing original", [opinion]],
-  ["different model required", [original, { ...opinion, model: original.model }]],
-  ["default tag alias", [original, { ...opinion, model: "First:latest" }]],
-  ["Council", [original, { ...opinion, depth: "council" }]],
-  ["missing passage", [original, { ...opinion, citations: [] }]],
-  ["different excerpt digest", [original, { ...opinion, citations: [{ ...passage, excerptDigest: "c".repeat(64) }] }]],
-] as const)("does not compare a mismatched pair (%s)", async (_, turns) => {
-  await mount(true, true, "first", [...turns]);
-  expect(await screen.findByText(/Comparison unavailable/)).toBeDefined();
-  expect(screen.queryByRole("button", { name: "Compare answers" })).toBeNull();
-});
-
-it("discloses missing evidence without interpreting a quick answer", async () => {
-  const quick = { depth: "quick", citations: [] };
-  await mount(true, true, "first", [{ ...original, ...quick }, { ...opinion, ...quick, answer: "<b>Open</b>" }]);
-  fireEvent.click(await screen.findByRole("button", { name: "Compare answers" }));
-  const panel = within(screen.getByRole("region", { name: "Compare answers" }));
-  expect(panel.getByText("No passages were supplied.")).toBeDefined();
-  expect(panel.getByText("No numeric markers")).toBeDefined();
-  expect(panel.getByText("<b>Open</b>")).toBeDefined();
-});
-
 it("restores each draft when the default answer becomes an explicit selection", async () => {
-  await mount(true, true, "first", [original, opinion]);
+  await mount(true, true, table, [original, opinion]);
   const versions = await screen.findByRole("combobox", { name: "Answer version" });
   const draft = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
   fireEvent.change(draft, { target: { value: "Default branch notes" } });
@@ -244,33 +226,15 @@ it("restores each draft when the default answer becomes an explicit selection", 
   expect(draft.value).toBe("Default branch notes");
 });
 
-it("returns to the saved answer and its draft after a refused second opinion", async () => {
-  const sent = vi.fn();
-  server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
-    sent(await request.json());
-    return HttpResponse.json({ message: "Declined", code: "conflict" }, { status: 409 });
-  }));
-  await mount(true, true, "first", [original]);
-  const draft = await screen.findByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-  fireEvent.change(draft, { target: { value: "Private draft" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Second opinion" }));
-  fireEvent.click(screen.getByRole("button", { name: "Request second opinion" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Return to saved answer" }));
-  expect(draft.value).toBe("Private draft");
-  expect(sent).toHaveBeenCalledTimes(1);
-  expect(JSON.stringify(sent.mock.calls)).not.toContain("Private draft");
-  expect(sent).toHaveBeenCalledWith(expect.objectContaining({ challengeOf: "base", question: original.question }));
-});
-
 it("rejects a different thread returned for this URL", async () => {
-  await mount(true, true, "first", [original], "wrong-thread");
+  await mount(true, true, table, [original], "wrong-thread");
   expect(await screen.findByText("Conversation unavailable")).toBeDefined();
   expect(screen.queryByText(original.question)).toBeNull();
 });
 
 it("reopens a follow-up and its draft after switching the earlier answer version", async () => {
   const child = { ...original, turnId: "child", parentTurnId: "base", question: "And the follow-up?" };
-  await mount(true, true, "first", [original, opinion, child]);
+  await mount(true, true, table, [original, opinion, child]);
   const draft = await screen.findByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
   await screen.findByText(child.question);
   fireEvent.change(draft, { target: { value: "Notes for the follow-up" } });
@@ -286,9 +250,9 @@ it("reopens a follow-up and its draft after switching the earlier answer version
 
 it("keeps unsent notes on their original turn when the terminal appends a reply", async () => {
   const saved: unknown[] = [original];
-  const { qc } = await mount(true, true, "first", saved);
+  const { qc } = await mount(true, true, table, saved);
   const draft = await screen.findByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-  await screen.findByRole("button", { name: "Second opinion" });
+  await screen.findByRole("button", { name: "Ask the council" });
   fireEvent.change(draft, { target: { value: "Browser notes" } });
   saved.push({ ...original, turnId: "next", parentTurnId: "base", question: "Terminal follow-up" });
   await qc.invalidateQueries();

@@ -19,6 +19,10 @@
                 "kind": {
                     "type": "string",
                     "const": "stage"
+                },
+                "seat": {
+                    "type": "string",
+                    "description": "Present when one assistant's own step changed, while the others work on."
                 }
             },
             "required": [
@@ -45,6 +49,10 @@
                 "kind": {
                     "type": "string",
                     "const": "delta"
+                },
+                "seat": {
+                    "type": "string",
+                    "description": "Present when the text belongs to one seat's own answer."
                 }
             },
             "required": [
@@ -52,6 +60,113 @@
                 "seq",
                 "text",
                 "kind"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "const": "reply"
+                },
+                "seat": {
+                    "type": "string"
+                },
+                "state": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "const": "running"
+                        },
+                        {
+                            "type": "string",
+                            "const": "answered"
+                        },
+                        {
+                            "type": "string",
+                            "const": "failed"
+                        }
+                    ]
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind",
+                "seat",
+                "state"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "const": "challenge"
+                },
+                "seat": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind",
+                "seat"
+            ]
+        },
+        {
+            "type": "object",
+            "properties": {
+                "turnId": {
+                    "type": "string"
+                },
+                "seq": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                },
+                "text": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "const": "link"
+                },
+                "link": {
+                    "$ref": "#/$defs/ChatLink"
+                }
+            },
+            "required": [
+                "turnId",
+                "seq",
+                "text",
+                "kind",
+                "link"
             ]
         },
         {
@@ -143,6 +258,23 @@
     "unevaluatedProperties": false,
     "type": "object",
     "$defs": {
+        "ChatLink": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "maxLength": 2048
+                },
+                "title": {
+                    "type": "string",
+                    "maxLength": 512
+                }
+            },
+            "required": [
+                "url",
+                "title"
+            ]
+        },
         "ChatPassage": {
             "type": "object",
             "properties": {

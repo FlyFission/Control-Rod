@@ -128,6 +128,7 @@ type chatEvent struct {
 	Kind, TurnID, State, Text string
 	Seq                       int
 	Citation                  *ChatCitation
+	Seat                      string
 }
 type chatResult struct {
 	savedPath    string
@@ -257,8 +258,17 @@ func (c *ChatClient) perform(ctx context.Context, out chan<- chatResult, act Act
 		key := fmt.Sprintf("%x-%x-%x-%x-%x", uuid[:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:])
 		msg := map[string]any{"question": act.PromptText, "depth": act.Reason, "requestKey": key}
 		last := st.Turns[len(st.Turns)-1]
-		if last.useChallenger && st.ChallengeOf == "" && !st.Table && act.Reason != "council" {
-			msg["seat"] = "challenger"
+		if !last.Lookup {
+			ids, err := st.Binding.recipients(last.Model, act.Reason == "council" && st.ChallengeOf == "")
+			if err != nil {
+				r.err = err
+				break
+			}
+			if len(ids) > 0 {
+				msg["seats"] = ids
+			} else if last.useChallenger && st.ChallengeOf == "" && act.Reason != "council" {
+				msg["seat"] = "challenger"
+			}
 		}
 		if parent := last.ParentTurnID; parent != "" {
 			msg["parentTurnId"] = parent
@@ -301,7 +311,7 @@ func terminalChatState(s string) bool {
 // Process complete SSE frames incrementally, checking the contiguous watermark
 // before any output reaches the reducer. A slow renderer applies backpressure.
 func (c *ChatClient) read(ctx context.Context, r chatResult, cursor *int, out chan<- chatResult) error {
-	ctx, cancel := context.WithTimeout(ctx, 13*time.Minute) // longer than the server lets one answer run
+	ctx, cancel := context.WithTimeout(ctx, 47*time.Minute) // longer than the server lets a council or a report run
 	defer cancel()
 	body, err := c.request(ctx, fmt.Sprintf("turns/%s/events?after=%d", r.turn, *cursor), nil)
 	if err != nil {
@@ -336,7 +346,7 @@ func (c *ChatClient) read(ctx context.Context, r chatResult, cursor *int, out ch
 			return badChatResponse
 		}
 		switch e.Kind {
-		case "stage", "delta", "source":
+		case "stage", "delta", "source", "reply", "challenge", "link":
 		case "finished":
 			if !terminalChatState(e.State) {
 				return badChatResponse
@@ -536,6 +546,7 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 				return
 			}
 			last.Depth, last.Reason, last.Model = saved.Depth, saved.Reason, saved.Model
+			last.Seats, last.Replies = saved.Seats, saved.Replies
 		}
 		return
 	}
@@ -615,9 +626,31 @@ func (c *ChatClient) applyChat(ctx context.Context, out chan<- chatResult, s *Ch
 		last.Seq = e.Seq
 		switch e.Kind {
 		case "stage":
-			s.Stage = e.Text
+			// One assistant's own step leaves the overall line alone.
+			if e.Seat == "" {
+				s.Stage = e.Text
+			}
 		case "delta":
-			last.Answer += e.Text
+			// An assistant's own words belong to its own answer, not the combined one.
+			if e.Seat == "" {
+				last.Answer += e.Text
+			} else if r := last.reply(e.Seat); r != nil {
+				r.Text += e.Text
+			}
+		case "reply":
+			r := last.reply(e.Seat)
+			if r == nil {
+				last.Replies = append(last.Replies, ChatReply{Seat: e.Seat, Name: e.Text})
+				r = &last.Replies[len(last.Replies)-1]
+			}
+			r.State = e.State
+			if e.State == "failed" {
+				r.Reason = e.Text
+			}
+		case "challenge":
+			if r := last.reply(e.Seat); r != nil {
+				r.Challenge = e.Text
+			}
 		case "source":
 			if e.Citation != nil {
 				last.Citations = append(last.Citations, *e.Citation)

@@ -35,6 +35,10 @@
                 {
                     "type": "string",
                     "const": "council"
+                },
+                {
+                    "type": "string",
+                    "const": "deep"
                 }
             ]
         },
@@ -100,8 +104,29 @@
             "items": {
                 "type": "string"
             },
-            "minItems": 2,
-            "maxItems": 2
+            "minItems": 1,
+            "maxItems": 4
+        },
+        "web": {
+            "type": "boolean",
+            "const": true,
+            "description": "Web search was allowed for this turn."
+        },
+        "replies": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/ChatReply"
+            },
+            "maxItems": 8,
+            "description": "Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them."
+        },
+        "links": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/ChatLink"
+            },
+            "maxItems": 200,
+            "description": "Pages the seats opened or cited, in the order found."
         }
     },
     "required": [
@@ -185,6 +210,68 @@
                 {
                     "$ref": "#/$defs/ChatCitation"
                 }
+            ]
+        },
+        "ChatReply": {
+            "type": "object",
+            "properties": {
+                "seat": {
+                    "type": "string",
+                    "description": "A seat ID in Council, or a track ID in Deep research. Unique within the turn."
+                },
+                "name": {
+                    "type": "string"
+                },
+                "state": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "const": "running"
+                        },
+                        {
+                            "type": "string",
+                            "const": "answered"
+                        },
+                        {
+                            "type": "string",
+                            "const": "failed"
+                        }
+                    ]
+                },
+                "text": {
+                    "type": "string"
+                },
+                "challenge": {
+                    "type": "string",
+                    "description": "The second-round note, when a challenge was asked for."
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "Why a seat has no answer. A missing seat is shown, never replaced."
+                }
+            },
+            "required": [
+                "seat",
+                "name",
+                "state",
+                "text"
+            ]
+        },
+        "ChatLink": {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "maxLength": 2048
+                },
+                "title": {
+                    "type": "string",
+                    "maxLength": 512
+                }
+            },
+            "required": [
+                "url",
+                "title"
             ]
         },
         "ChatCitation": {

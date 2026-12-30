@@ -15,15 +15,48 @@ const (
 	Chat Destination = "chat"
 )
 
+type chatRecipient struct {
+	ID, Name string
+	Ready    bool
+}
+
 type ChatBinding struct {
+	// Fixed size matches ChatCapabilities and keeps bindings comparable.
+	Seats                   [12]chatRecipient
 	Challenger              string
 	Enabled                 bool
 	Actor, Org, Model, Cost string
 	Challenge               bool
 }
 
+// Resolve the exact names shown at compose time, before readiness can change.
+func (b ChatBinding) recipients(model string, council bool) ([]string, error) {
+	if b.Seats[0].ID == "" && b.local() {
+		return nil, nil // Older local-only server.
+	}
+	names := []string{model}
+	if council {
+		names = []string{b.Model, b.Challenger}
+	}
+	var ids []string
+	for _, name := range names {
+		found := ""
+		for _, seat := range b.Seats {
+			if seat.Ready && seat.Name == name {
+				found = seat.ID
+				break
+			}
+		}
+		if found == "" {
+			return nil, badChatResponse
+		}
+		ids = append(ids, found)
+	}
+	return ids, nil
+}
+
 func (b ChatBinding) paired() bool {
-	return b.Enabled && b.Actor != "" && b.Org != "" && b.Cost == "local"
+	return b.Enabled && b.Actor != "" && b.Org != "" && (b.Cost == "local" || b.Cost == "subscription")
 }
 func (b ChatBinding) ready() bool {
 	return b.paired() && strings.TrimSpace(b.Model) != ""
@@ -42,6 +75,7 @@ type ChatTurn struct {
 	opinionThread                      string
 	original                           *ChatTurn
 	Seats                              []string
+	Replies                            []ChatReply
 	Lookup                             bool
 	useChallenger                      bool
 	ChallengeOf                        string
@@ -50,6 +84,43 @@ type ChatTurn struct {
 	Seq                                int
 	Citations                          []ChatCitation
 }
+
+// ChatReply is one assistant's own answer in a council, or one track's notes in a report.
+type ChatReply struct{ Seat, Name, State, Text, Challenge, Reason string }
+
+func (t *ChatTurn) reply(seat string) *ChatReply {
+	for i := range t.Replies {
+		if t.Replies[i].Seat == seat {
+			return &t.Replies[i]
+		}
+	}
+	return nil
+}
+
+// full is the turn's answer followed by what each assistant said for itself.
+func (t ChatTurn) full() string {
+	var b strings.Builder
+	b.WriteString(t.Answer)
+	for _, r := range t.Replies {
+		fmt.Fprintf(&b, "\n\n%s\n", r.Name)
+		switch {
+		case r.Text != "":
+			b.WriteString(r.Text)
+			if r.State == "failed" {
+				b.WriteString("\n[" + r.Reason + "]")
+			}
+		case r.State == "failed":
+			b.WriteString(r.Reason)
+		default:
+			b.WriteString("Working")
+		}
+		if r.Challenge != "" {
+			b.WriteString("\nAfter reading the others: " + r.Challenge)
+		}
+	}
+	return strings.TrimLeft(b.String(), "\n")
+}
+
 type ChatThread struct{ ID, Title string }
 
 // Keep the submitted scope only until acknowledgement. The user may already
@@ -90,7 +161,21 @@ type ChatState struct {
 	ChallengeOf                                     string
 }
 
+func (b ChatBinding) local() bool { return b.Cost != "subscription" }
+
+// place says where a question goes.
+func (b ChatBinding) place() string {
+	if b.local() {
+		return "Local"
+	}
+	return "On your plans"
+}
+
 func (c ChatState) councilRoute() string {
+	b := c.Binding
+	if b.Seats[0].ID != "" || !b.local() {
+		return b.Model + " and " + b.Challenger + " receive the question and available history. Each answers separately, then one compares them."
+	}
 	return "Two local answers · " + c.Binding.Model + " and " + c.Binding.Challenger + ". No history or synthesis."
 }
 
@@ -248,7 +333,7 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 				why = last.Depth + " · " + last.Reason + " · " + last.Model
 			}
 		}
-		c.dialog("Route", chatRoute(*c)+"\nPrivate thread · local only · no web or tools.\n"+why)
+		c.dialog("Route", chatRoute(*c)+"\nPrivate thread · "+strings.ToLower(c.Binding.place()[:1])+c.Binding.place()[1:]+" only · no web or tools.\n"+why)
 	case "/sources":
 		var lines []string
 		if n := len(c.Turns); n > 0 {
@@ -283,7 +368,7 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 		} else {
 			last := c.Turns[len(c.Turns)-1]
 			var preview strings.Builder
-			fmt.Fprintf(&preview, "Local · %s\n", c.alternateModel())
+			fmt.Fprintf(&preview, "%s · %s\n", c.Binding.place(), c.alternateModel())
 			if len(last.Citations) == 0 {
 				preview.WriteString("No sources. ")
 			}
@@ -297,7 +382,7 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 		if c.twoModels() {
 			c.dialog("Council", c.councilRoute(), "Cancel", "Use Council")
 		} else {
-			c.dialog("Council", "Two distinct approved local models are required.")
+			c.dialog("Council", "Two distinct available models are required.")
 		}
 	case "/fork", "/refresh":
 		if c.Busy || c.Loading || len(c.Turns) == 0 || c.Draft != "" || c.Source != "" || !c.Binding.paired() {
@@ -458,7 +543,7 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 			}
 		case "Next turn":
 			if depths[index] == "Council" && !c.twoModels() {
-				c.Notice = "Council needs two approved local models. Preference unchanged."
+				c.Notice = "Council needs two available models. Preference unchanged."
 			} else {
 				c.Depth = depths[index]
 				c.Notice = c.Depth + " selected for the next message."
@@ -502,11 +587,11 @@ func sendChat(s AppState, text string) (AppState, Action) {
 		c.Turns = append(c.Turns, ChatTurn{Question: text, Answer: "Offline sample. This message stays in memory. No model is connected.", State: "completed"})
 		c.Draft, c.Cursor, c.Depth = "", 0, ""
 	case !c.canSend():
-		c.Notice = "Pair a local model or select a TSV table in Sources. Draft kept."
+		c.Notice = "Pair a model or select a TSV table in Sources. Draft kept."
 	case c.Depth == "Council" && c.Table:
 		c.dialog("Council", "A TSV lookup cannot run Council. Choose Auto or clear the table.")
 	case c.Depth == "Council" && !c.twoModels():
-		c.dialog("Council", "Two distinct approved local models are required.")
+		c.dialog("Council", "Two distinct available models are required.")
 	case (c.Depth == "Research" || c.Depth == "Grounded") && c.Source == "":
 		c.dialog(c.Depth, "Choose text with Ctrl+P then sources. Web search is unavailable.")
 	case c.Depth == "Quick" && c.Source != "":

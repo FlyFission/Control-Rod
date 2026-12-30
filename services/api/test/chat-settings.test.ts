@@ -29,7 +29,7 @@ test("choices come from chat.json, and the environment wins", () => {
 test("a broken file or an address on another computer is reported and never stops startup", () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   save("{nope");
-  expect(chatSettings(home, {})).toMatchObject({ model: "" });
+  expect(chatSettings(home, {})).toBeUndefined();
   save('{"server":"http://192.168.1.9:8000"}');
   expect(chatSettings(home, {})).toBeDefined();
   expect(error).toHaveBeenCalledTimes(2);
@@ -45,4 +45,23 @@ test("without a chosen model, the first installed one that can chat is used", as
   const { port } = server.address() as AddressInfo;
   expect(await firstModel("http://127.0.0.1:" + port)).toBe("Qwen");
   expect(await firstModel("", port)).toBe("qwen3:8b");
+});
+
+test("a second local model has its own place at the table, so two can still be compared without a cloud assistant", async () => {
+  const table = (env: NodeJS.ProcessEnv) => chatSettings(home, env)!.seats!.filter((s) => s.place === "local");
+  const pair = table({ CONTROLROD_CHAT_MODEL: "one", CONTROLROD_CHAT_CHALLENGER: "two" });
+  expect(pair.map((s) => [s.id, s.name])).toEqual([["local", "On this computer"], ["local-2", "Second local model"]]);
+  expect(await Promise.all(pair.map((s) => s.status()))).toEqual([{ ready: true, model: "one" }, { ready: true, model: "two" }]);
+  expect(table({ CONTROLROD_CHAT_MODEL: "one", CONTROLROD_CHAT_CHALLENGER: "one:latest" })).toHaveLength(1);
+  save(JSON.stringify({ seats: { local: { model: "two" } } }));
+  const same = table({ CONTROLROD_CHAT_MODEL: "one", CONTROLROD_CHAT_CHALLENGER: "two" });
+  expect((await same[1]!.status()).ready).toBe(false);
+});
+
+test("invalid seat switches never restore cloud defaults", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const seats of [null, [], { chatgpt: "false" }, { claude: 0 }]) {
+    save(JSON.stringify({ seats }));
+    expect(chatSettings(home, {})).toBeUndefined();
+  }
 });

@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
+import { modelName, type Seat } from "./seats.js";
 import { threadKey, useChat } from "./session.js";
 
 export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -16,7 +18,22 @@ export function Panel({ title, close, children }: { title: string; close: () => 
   </SidePanel>;
 }
 
-export function History({ open, current }: { open: (id: string) => void; current: string }) {
+/** The conversations beside the chat, on a screen with room for them. */
+export function ChatRail() {
+  const navigate = useNavigate();
+  const { threadId = "" } = useParams({ strict: false });
+  const run = useChat()?.run;
+  const go = (id: string) => {
+    run?.clear();
+    void navigate(id ? { to: "/chat/$threadId", params: { threadId: id } } : { to: "/chat" });
+  };
+  return <>
+    <button type="button" className="places-cta" onClick={() => go("")}><span>+ New chat</span></button>
+    <nav aria-label="Conversations" className="chat-rail nav-scroll"><History open={go} current={threadId} rail /></nav>
+  </>;
+}
+
+export function History({ open, current, rail = false }: { open: (id: string) => void; current: string; rail?: boolean }) {
   const [query, setQuery] = useState("");
   const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
   const qc = useQueryClient();
@@ -37,7 +54,7 @@ export function History({ open, current }: { open: (id: string) => void; current
   }
   const matches = list.data?.threads.filter(t => t.title.toLowerCase().includes(query.trim().toLowerCase()));
   return <>
-    <label>Find a conversation<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label>
+    <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span><input type="search" placeholder={rail ? "Find a conversation" : undefined} value={query} onChange={e => setQuery(e.target.value)} /></label>
     {list.isPending ? "Loading conversations…" : list.isError ?
       <p role="alert">Could not load history. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>
       : matches?.length ? matches.map(t => <div key={t.id} className="chat-saved">
@@ -49,7 +66,7 @@ export function History({ open, current }: { open: (id: string) => void; current
       </div>)
       : <p>{query ? "No titles match." : "Your first question starts a conversation."}</p>}
     {issue && <p role="alert">{issue}</p>}
-    <details><summary>Connect a terminal</summary><DeviceAccess /></details>
+    {!rail && <details><summary>Connect a terminal</summary><DeviceAccess /></details>}
   </>;
 }
 
@@ -136,9 +153,9 @@ export function Sources({ sources, change, close }: { sources: Source[]; change:
     setIssue("");
   }
   return <>
-    <p>Sending shares the chosen text with this Control Rod server. Up to six matching passages go to the local model. No project scan or public search.</p>
-    <p>For a direct lookup without a model, attach one <code>.tsv</code> file with a header and unique keys in the first column. Ask for an exact key and column name.</p>
-    <p className="muted">{sources.length} of 6 sources attached for the next question</p>
+    <p>Attached text goes with your next question, to the assistant shown beside Send. A long text is sent as the passages that match the question.</p>
+    <p>To look up a recorded value, attach one <code>.tsv</code> table and ask for a row key and a column. The value comes straight from the table.</p>
+    <p className="muted">{sources.length} of 6 attached</p>
     {sources.map((s, i) => <details key={i}><summary>{s.title}</summary><p className="chat-plain">{s.text}</p>
       <button className="link" onClick={() => change(sources.filter((_, j) => j !== i))}>Remove</button></details>)}
     {sources.length < 6 && <>
@@ -171,14 +188,26 @@ export function Passage({ citation: c, showVersion = false }: { citation: Citati
   </article>;
 }
 
-export function Challenge({ turn, confirm, disabled }: { turn: Turn; confirm: () => void; disabled: boolean }) {
-  const caps = useChat()?.caps;
-  const challenger = turn.model === caps?.challenger ? caps.model : caps?.challenger;
+/** Every assistant, whether it is ready, and the one step it needs. */
+export function Assistants({ seats, check, checking }: { seats: Seat[]; check: () => void; checking: boolean }) {
   return <>
-    <p>{challenger ?? "A second local model"} receives the original question and these passages without prior answers or chat history. Both models use the same local runtime. This is not a formal review and cannot approve work.</p>
-    <h3>Question</h3><p className="chat-plain">{turn.question}</p>
-    {turn.citations.map((c, i) => <Passage key={i} citation={c} />)}
-    <button className="btn primary" disabled={disabled} onClick={confirm}>Request second opinion</button>
+    <p>Chat uses the assistants you are already signed in to on the Control Rod computer, on your own plans.</p>
+    {seats.map(s => <div className="chat-assistant" key={s.id} data-ready={s.ready}>
+      <strong>{s.name}</strong><span>{s.ready ? "Ready" : "Not ready"}</span>
+      <p>{s.ready ? [s.by, s.place === "cloud" && s.model ? modelName(s.model) : s.model].filter(Boolean).join(" · ") : s.note}</p>
+    </div>)}
+    <button className="btn" disabled={checking} onClick={check}>{checking ? "Checking…" : "Check again"}</button>
+    <details><summary>Choose models</summary>
+      <p>Save this as <code>chat.json</code> in the Control Rod data folder (<code>~/.controlrod</code>) and restart Control Rod. Every line is optional.</p>
+      <pre>{`{
+  "seats": {
+    "claude": { "model": "opus" },
+    "gemini": false
+  },
+  "server": "http://127.0.0.1:8000",
+  "model": "a model on that local server"
+}`}</pre>
+    </details>
   </>;
 }
 
@@ -214,7 +243,7 @@ export function Brief({ turn, thread, proposals }: { turn: Turn; thread: string;
         await chat.withdraw(id);
         if (!stillCurrent(gen)) return;
         if (saved?.id === id) setSaved({ ...saved, state: "withdrawn" });
-        setStatus("Proposal withdrawn.");
+        setStatus("Brief withdrawn.");
       } else {
         const result = await chat.hold(thread, turn.turnId, title, body);
         if (!stillCurrent(gen)) return;
@@ -230,11 +259,11 @@ export function Brief({ turn, thread, proposals }: { turn: Turn; thread: string;
         setBody("");
       }
       await qc.invalidateQueries({ queryKey: threadKey(thread) });
-    } catch (err) { if (stillCurrent(gen)) setStatus(explain(err, "Could not update the proposal.")); }
+    } catch (err) { if (stillCurrent(gen)) setStatus(explain(err, "Could not update the brief.")); }
     finally { setPending(false); }
   }
   return <>
-    <p>Private to this conversation. Only the title and brief below are submitted with the answer reference. A hold cannot run, sign or create work.</p>
+    <p>Write down what this answer led to. The brief stays private to this conversation, and no work starts from it.</p>
     {versions.map(p => <details key={p.id}><summary>{p.title} · {p.state}</summary><p className="chat-plain">{p.body}</p>
       {p.state === "held" && <>
         <button className="btn small" disabled={pending || !!(title || body)} onClick={() => {
@@ -249,15 +278,15 @@ export function Brief({ turn, thread, proposals }: { turn: Turn; thread: string;
     <details><summary>Reference answer</summary><p className="chat-plain">{turn.answer}</p></details>
     {preview ? <>
       <h3>Review the exact text</h3>
-      <p>Remove secrets before downloading. A local text file remains on this device if you withdraw the proposal.</p>
+      <p>Remove secrets before downloading. A local text file remains on this device if you withdraw the brief.</p>
       <pre className="chat-plain">{briefText(title, body)}</pre>
       <button className="btn" disabled={pending} onClick={() => downloadText(briefText(title, body))}>Download text</button>{" "}
       <button className="btn" disabled={pending} onClick={() => setPreview(false)}>Back</button>{" "}
-      <button className="btn primary" disabled={pending} onClick={() => void update()}>Save held proposal</button>
+      <button className="btn primary" disabled={pending} onClick={() => void update()}>Save brief</button>
     </> : <>
       <label>Title<input value={title} onChange={e => setTitle(e.target.value)} /></label>
       <label>Brief<textarea rows={10} value={body} placeholder="Objective, scope, acceptance criteria, references, open questions" onChange={e => setBody(e.target.value)} /></label>
-      <button className="btn" disabled={pending || !title.trim() || !body.trim()} onClick={() => setPreview(true)}>Preview proposal</button>
+      <button className="btn" disabled={pending || !title.trim() || !body.trim()} onClick={() => setPreview(true)}>Preview brief</button>
     </>}
     <p role="status">{status}</p>
   </>;

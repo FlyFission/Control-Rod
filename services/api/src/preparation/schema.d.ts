@@ -2763,9 +2763,14 @@ export interface components {
             challenger?: string;
             actor: string;
             org: string;
-            /** @enum {string} */
-            cost: "local";
+            /**
+             * @description "subscription" when at least one seat answers on a plan the owner signed in to.
+             * @enum {string}
+             */
+            cost: "local" | "subscription";
             challenge: boolean;
+            /** @description Everyone at the table, the default first. Absent when only the local pair is set up. */
+            seats?: components["schemas"]["Chat.ChatSeat"][];
         };
         "Chat.ChatCell": {
             locator: string;
@@ -2808,6 +2813,8 @@ export interface components {
             text: string;
             /** @enum {string} */
             kind: "stage";
+            /** @description Present when one assistant's own step changed, while the others work on. */
+            seat?: string;
         } | {
             turnId: string;
             /** Format: int32 */
@@ -2815,6 +2822,34 @@ export interface components {
             text: string;
             /** @enum {string} */
             kind: "delta";
+            /** @description Present when the text belongs to one seat's own answer. */
+            seat?: string;
+        } | {
+            turnId: string;
+            /** Format: int32 */
+            seq: number;
+            text: string;
+            /** @enum {string} */
+            kind: "reply";
+            seat: string;
+            /** @enum {string} */
+            state: "running" | "answered" | "failed";
+        } | {
+            turnId: string;
+            /** Format: int32 */
+            seq: number;
+            text: string;
+            /** @enum {string} */
+            kind: "challenge";
+            seat: string;
+        } | {
+            turnId: string;
+            /** Format: int32 */
+            seq: number;
+            text: string;
+            /** @enum {string} */
+            kind: "link";
+            link: components["schemas"]["Chat.ChatLink"];
         } | {
             turnId: string;
             /** Format: int32 */
@@ -2838,6 +2873,10 @@ export interface components {
             /** @enum {string} */
             state: "held" | "withdrawn";
         };
+        "Chat.ChatLink": {
+            url: string;
+            title: string;
+        };
         "Chat.ChatPassage": {
             locator: string;
         } & components["schemas"]["Chat.ChatCitation"];
@@ -2846,6 +2885,35 @@ export interface components {
             title: string;
             body: string;
         } & components["schemas"]["Chat.ChatHold"];
+        "Chat.ChatReply": {
+            /** @description A seat ID in Council, or a track ID in Deep research. Unique within the turn. */
+            seat: string;
+            name: string;
+            /** @enum {string} */
+            state: "running" | "answered" | "failed";
+            text: string;
+            /** @description The second-round note, when a challenge was asked for. */
+            challenge?: string;
+            /** @description Why a seat has no answer. A missing seat is shown, never replaced. */
+            reason?: string;
+        };
+        /** @description One assistant Chat can ask. Cloud seats run the vendor's own program under the owner's sign-in. */
+        "Chat.ChatSeat": {
+            id: string;
+            /** @description What people call it, such as ChatGPT. */
+            name: string;
+            /** @description Who receives a question, such as OpenAI, or "This computer". */
+            by: string;
+            /** @description The model that answers, when the seat names one. */
+            model?: string;
+            /** @enum {string} */
+            place: "cloud" | "local";
+            ready: boolean;
+            /** @description One plain next step when the seat is not ready. */
+            note?: string;
+            /** @description The seat can search the web. */
+            web: boolean;
+        };
         /** @description A source is literal UTF-8 text. A single .tsv attachment selects a direct table lookup. */
         "Chat.ChatSource": {
             /** @description Nonblank, at most 512 UTF-8 bytes. */
@@ -2859,13 +2927,22 @@ export interface components {
             /** @description Opaque retry key scoped to this thread. */
             requestKey: string;
             /** @enum {string} */
-            depth?: "auto" | "quick" | "grounded" | "research" | "council";
+            depth?: "auto" | "quick" | "grounded" | "research" | "council" | "deep";
             /**
              * @description Solo answers default to the primary model. The challenger must be separately
              *     configured and distinct. Omit for Council, challenge and direct table lookup.
              * @enum {string}
              */
             seat?: "primary" | "challenger";
+            /**
+             * @description Who answers, by seat ID. One for a single answer; two to four for Council. For Deep research
+             *     the first leads and the rest share the reading. A question goes to these seats only.
+             */
+            seats?: string[];
+            /** @description Let the chosen seats search the web for this question. */
+            web?: boolean;
+            /** @description Council only: a second round in which each seat tests the others' unnamed answers. */
+            challenge?: boolean;
             /** @description Omit to continue the latest turn, or pass null to start a new root. */
             parentTurnId?: string | null;
             /** @description Completed turn in this thread. Reuses its passages without prior answers or new sources. */
@@ -2887,7 +2964,7 @@ export interface components {
             question: string;
             model: string;
             /** @enum {string} */
-            depth: "quick" | "grounded" | "research" | "council";
+            depth: "quick" | "grounded" | "research" | "council" | "deep";
             reason: string;
             /** @enum {string} */
             state: "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -2902,6 +2979,15 @@ export interface components {
             /** @enum {boolean} */
             lookup?: true;
             seats?: string[];
+            /**
+             * @description Web search was allowed for this turn.
+             * @enum {boolean}
+             */
+            web?: true;
+            /** @description Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them. */
+            replies?: components["schemas"]["Chat.ChatReply"][];
+            /** @description Pages the seats opened or cited, in the order found. */
+            links?: components["schemas"]["Chat.ChatLink"][];
         };
         /**
          * @description When Control Rod should stop and check with the person (ADR 0024 decision 7). The middle answer is

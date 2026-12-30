@@ -4,6 +4,7 @@ import { json, mockApi } from "./mock-api.js";
 
 async function mockChatApp(page: Page) {
   await mockApi(page);
+  await page.route("**/chat/threads", route => route.fulfill(json({ threads: [] })));
   await page.route("**/*", async route => {
     if (route.request().resourceType() !== "document") return route.fallback();
     const response = await route.fetch();
@@ -38,7 +39,7 @@ test("a private question, passage and retained draft at both widths", async ({ p
     const path = new URL(req.url()).pathname;
     if (req.method() !== "GET") writes.push(path);
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "test-model", challenge: false }));
-    if (path === "/chat/threads") return route.fulfill(json({ id: "thread" }));
+    if (path === "/chat/threads") return route.fulfill(json({ id: "thread", threads: [] }));
     if (path === "/chat/threads/thread") return route.fulfill(json({ id: "thread", turns: done ? [turn] : [], proposals: [] }));
     if (path === "/chat/threads/thread/turns") return route.fulfill(json({ turnId: turn.turnId }));
     if (path === "/chat/turns/first/events") {
@@ -52,7 +53,7 @@ test("a private question, passage and retained draft at both widths", async ({ p
   const input = page.getByRole("textbox", { name: "Message" });
   await expect(input).toBeFocused();
   await page.screenshot({ path: test.info().outputPath("desktop.png") });
-  await input.fill("/research");
+  await input.fill("/sources");
   await input.press("Enter");
   await page.getByLabel("Paste or review text").fill(citation.quote);
   await page.getByRole("button", { name: "Attach text" }).click();
@@ -94,66 +95,31 @@ test("neutral launch opens Chat, explicit Board and card routes stay in Code", a
   await expect(page).toHaveURL(/\/packages\/WP-0007#runs$/);
 });
 
-test("depth and model are explicit, one-turn choices on desktop and mobile", async ({ page }) => {
+test("an answer becomes a private brief, saved as a text file", async ({ page }) => {
   await mockChatApp(page);
-  const requests: Record<string, unknown>[] = [];
+  const saved = { turnId: "solo", parentTurnId: null, question: "What is a candidate?", model: "ChatGPT",
+    depth: "quick", seq: 2, answer: "Recorded answer", state: "completed", citations: [] };
+  const writes: string[] = [];
   await page.route("**/chat/**", async route => {
     const req = route.request();
     if (req.resourceType() === "document") return route.fallback();
     const path = new URL(req.url()).pathname;
-    if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "local-main", challenge: true, challenger: "local-second" }));
-    if (path === "/chat/threads/thread") {
-      const saved = { turnId: "solo", parentTurnId: null, question: "What is a candidate?", model: "local-second",
-        depth: "quick", seq: 2, answer: "Recorded answer", state: "completed", citations: [] };
-      return route.fulfill(json({ id: "thread", turns: requests.length ? [saved] : [], proposals: [] }));
-    }
-    if (path === "/chat/threads/thread/turns") {
-      requests.push(req.postDataJSON());
-      return route.fulfill(json({ turnId: "solo" }));
-    }
-    if (path === "/chat/turns/solo/events") {
-      const frames = [{ seq: 1, kind: "delta", text: "Recorded answer" }, { seq: 2, kind: "finished", text: "", state: "completed" }];
-      return route.fulfill({ contentType: "text/event-stream", body: frames.map(e => "data: " + JSON.stringify({ ...e, turnId: "solo" }) + "\n\n").join("") });
-    }
+    if (req.method() !== "GET") writes.push(path);
+    if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "m", challenge: false }));
+    if (path === "/chat/threads") return route.fulfill(json({ threads: [] }));
+    if (path === "/chat/threads/thread") return route.fulfill(json({ id: "thread", turns: [saved], proposals: [] }));
     throw new Error("Unexpected Chat request " + path);
   });
   await page.goto("/chat/thread");
-  const button = (name: RegExp) => page.getByRole("button", { name });
-  await button(/^Depth · Auto/).click();
-  await expect(button(/^council/i)).toBeEnabled();
-  await page.screenshot({ path: test.info().outputPath("desktop-depth.png") });
-  await button(/^quick/i).click();
-  await button(/^Model · Local/).click();
-  await button(/^local-second/).click();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await button(/^Model · Local · local-second/).click();
-  await page.screenshot({ path: test.info().outputPath("phone-model.png") });
-  await page.keyboard.press("Escape");
-  await button(/^Depth · Quick/).click();
-  await page.screenshot({ path: test.info().outputPath("phone-depth.png") });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.keyboard.press("Escape");
-  expect(requests).toHaveLength(0);
-  const message = page.getByRole("textbox", { name: "Message" });
-  await message.fill("What is a candidate?");
-  await message.press("Enter");
-  await expect(page.getByText("Recorded answer")).toBeVisible();
-  expect(requests[0]).toMatchObject({ seat: "challenger", depth: "quick" });
-  expect(requests[0]).not.toHaveProperty("model");
-  await expect(button(/^Depth · Auto/)).toBeVisible();
-  await expect(button(/^Model · Local · local-main/)).toBeVisible();
-  await button(/^Second opinion/).click();
-  await expect(page.getByText(/local-main receives the original question/)).toBeVisible();
-  await page.keyboard.press("Escape");
-  await button(/^Private proposal/).click();
-  await page.getByLabel("Title", {exact:true}).fill("Resolve the question");
-  await page.getByLabel("Brief", {exact:true}).fill("Ask for the missing evidence.");
-  await button(/^Preview proposal/).click();
-  const [download] = await Promise.all([page.waitForEvent("download"), button(/^Download text/).click()]);
+  await page.getByRole("button", { name: "Write a brief" }).click();
+  await page.getByLabel("Title", { exact: true }).fill("Resolve the question");
+  await page.getByLabel("Brief", { exact: true }).last().fill("Ask for the missing evidence.");
+  await page.getByRole("button", { name: "Preview brief" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download text" }).click()]);
   expect(download.suggestedFilename()).toBe("control-rod-brief.txt");
   const contents = (await import("node:fs")).readFileSync(await download.path(), "utf8");
   expect(contents).toEqual("Resolve the question\n\nAsk for the missing evidence.");
-  expect(requests).toHaveLength(1);
+  expect(writes).toEqual([]);
 });
 
 for (const end of ["reopen", "stop", "snapshot failure"] as const) {
@@ -167,6 +133,7 @@ for (const end of ["reopen", "stop", "snapshot failure"] as const) {
       if (req.resourceType() === "document") return route.fallback();
       const path = new URL(req.url()).pathname;
       if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "local-main", challenge: true, challenger: "local-second" }));
+      if (path === "/chat/threads") return route.fulfill(json({ threads: [] }));
       if (path === "/chat/threads/t") {
         snapshots++;
         if (end === "snapshot failure" && reads === 3 && state === "running")
@@ -203,7 +170,6 @@ for (const end of ["reopen", "stop", "snapshot failure"] as const) {
       state = "completed";
       await page.getByRole("link", { name: "Chat", exact: true }).click();
       await expect(page.getByText("No matching passages")).toBeVisible();
-      await expect(button("Second opinion")).toHaveCount(0);
     } else {
       await button("Stop").click();
       await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
@@ -216,66 +182,6 @@ for (const end of ["reopen", "stop", "snapshot failure"] as const) {
   });
 }
 
-test("compare saved opinions by keyboard and inspect frozen passages without sending", async ({ page }) => {
-  await mockChatApp(page);
-  const passage = {
-    sourceId: "file", title: "Shift log", revision: "r1", authority: "Operator", date: null,
-    historical: false, digest: "a".repeat(64), excerptDigest: "b".repeat(64), quote: "Valve closed.",
-  };
-  const citations = [1, 2, 3].map(n => ({ ...passage, id: String(n), locator: "L" + n }));
-  const original = {
-    turnId: "base", parentTurnId: null, question: "Which valve changed?", answer: "**West** [1]", model: "first",
-    state: "completed", depth: "grounded", reason: "Selected text", seq: 5, citations,
-  };
-  const other = { ...original, turnId: "other", challengeOf: "base", model: "second", answer: "East [2] [0] [01] [90]" };
-  const requests: string[] = [];
-  await page.route("**/chat/capabilities", route => route.fulfill(json({ enabled: true, model: "first", challenge: true, challenger: "second" })));
-  await page.route("**/chat/threads/review", route => route.fulfill(json({ id: "review", turns: [original, other], proposals: [] })));
-  await page.goto("/chat/review");
-  const compare = page.getByRole("button", { name: "Compare answers" });
-  await expect(compare).toBeVisible();
-  page.on("request", req => {
-    if (req.method() !== "GET" || new URL(req.url()).pathname.startsWith("/chat/")) requests.push(req.url());
-  });
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 844 });
-    await compare.focus();
-    await page.keyboard.press("Enter");
-    const panel = page.locator(".chat-panel");
-    await expect(panel).toBeFocused();
-    await expect(panel.getByText(original.answer)).toBeVisible();
-    await expect(panel.getByText(other.answer)).toBeVisible();
-    await expect(panel.getByText("Original only")).toBeVisible();
-    await expect(panel.getByText("Second opinion only")).toBeVisible();
-    await expect(panel.getByText("Uncited")).toBeVisible();
-    await expect(panel.getByText(/Out of range.*\[0\] \[01\] \[90\]/)).toBeVisible();
-    await expect(panel.getByText(/Same local runtime/)).toBeVisible();
-    await page.screenshot({ animations: "disabled", path: test.info().outputPath("compare-" + width + ".png") });
-    const first = panel.locator("summary").first();
-    // Reach the disclosure using the same keys as the user, including the narrow modal.
-    for (let step = 0; step < 5 && !(await first.evaluate(el => document.activeElement === el)); step++)
-      await page.keyboard.press("Tab");
-    await expect(first).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(panel.locator("mark:visible")).toHaveText(passage.quote);
-    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    if (width === 390) {
-      const summary = panel.locator("summary");
-      for (let i = 1; i < await summary.count(); i++) await page.keyboard.press("Tab");
-      await expect(summary.last()).toBeFocused();
-      await page.keyboard.press("Tab");
-      await expect(panel.getByRole("button", { name: "Close", exact: true })).toBeFocused();
-      await page.keyboard.press("Shift+Tab");
-      await expect(summary.last()).toBeFocused();
-    }
-    const scan = await new AxeBuilder({ page }).include(".chat-panel").analyze();
-    expect(scan.violations.filter(v => v.impact === "critical" || v.impact === "serious")).toEqual([]);
-    await page.keyboard.press("Escape");
-    await expect(compare).toBeFocused();
-  }
-  expect(requests).toEqual([]);
-});
-
 test("without a model the Board opens first, and Chat is one press away with the way to add one", async ({ page }) => {
   await mockChatApp(page);
   let model = "";
@@ -284,10 +190,10 @@ test("without a model the Board opens first, and Chat is one press away with the
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("navigation", { name: "Places" })).toBeVisible();
   await page.getByRole("link", { name: "Chat", exact: true }).click();
-  await page.getByRole("button", { name: "Set up a model" }).click();
+  await page.getByRole("button", { name: "Set up assistants" }).click();
   model = "found-model";
   await page.getByRole("button", { name: "Check again" }).click();
-  await expect(page.getByRole("button", { name: /Model · Local · found-model/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Assistant · found-model/ })).toBeVisible();
 });
 
 test("copy an answer, and delete a conversation in two presses", async ({ page, context, browserName }) => {
@@ -307,14 +213,15 @@ test("copy an answer, and delete a conversation in two presses", async ({ page, 
     throw new Error("Unexpected Chat request " + path);
   });
   await page.goto("/chat/thread");
-  await expect(page.getByText("Read the guide (https://example.com/guide).")).toBeVisible();
+  await expect(page.getByRole("link", { name: "guide" })).toBeVisible();
   if (browserName === "chromium") {
     await page.getByRole("button", { name: "Copy", exact: true }).click();
     await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(answer);
   }
-  await page.getByRole("button", { name: "History", exact: true }).click();
-  await page.getByRole("button", { name: "Delete Where?" }).click();
+  await page.getByRole("textbox", { name: "Message" }).fill("/history");
+  await page.keyboard.press("Enter");
+  await page.locator(".chat-panel").getByRole("button", { name: "Delete Where?" }).click();
   expect(deleted).toEqual([]);
   const scan = await new AxeBuilder({ page }).include(".chat-panel").analyze();
   expect(scan.violations.filter(v => v.impact === "critical" || v.impact === "serious")).toEqual([]);

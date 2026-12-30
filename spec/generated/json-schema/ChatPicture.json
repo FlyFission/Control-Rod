@@ -1,0 +1,43 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ChatPicture.json",
+    "type": "object",
+    "properties": {
+        "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Nonblank, at most 512 UTF-8 bytes."
+        },
+        "type": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "image/png"
+                },
+                {
+                    "type": "string",
+                    "const": "image/jpeg"
+                },
+                {
+                    "type": "string",
+                    "const": "image/webp"
+                }
+            ]
+        },
+        "data": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000000,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+            "description": "Base64. At most 1,500,000 bytes once decoded."
+        }
+    },
+    "required": [
+        "title",
+        "type",
+        "data"
+    ],
+    "description": "A picture for assistants that can see. Its bytes must match its type.",
+    "unevaluatedProperties": false
+}

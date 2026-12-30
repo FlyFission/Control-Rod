@@ -55,7 +55,7 @@ test("a private question, passage and retained draft at both widths", async ({ p
   await page.screenshot({ path: test.info().outputPath("desktop.png") });
   await input.fill("/sources");
   await input.press("Enter");
-  await page.getByLabel("Paste or review text").fill(citation.quote);
+  await page.getByLabel("Paste text").fill(citation.quote);
   await page.getByRole("button", { name: "Attach text" }).click();
   await page.keyboard.press("Escape");
   await input.fill(turn.question);

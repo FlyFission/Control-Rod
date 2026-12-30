@@ -39,7 +39,7 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
   table: boolean;
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
-  const count = draft.sources.length;
+  const count = draft.sources.length + draft.pictures.length;
   const asked = chosen(draft.mode, choice, seats);
   const ready = seats.filter(s => s.ready);
   const blocked = (m: Mode) =>
@@ -53,7 +53,7 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
     choose({ ...choice, [draft.mode]: ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id].slice(0, 4) });
   }
   return <>
-    <button type="button" className="chat-attach" onClick={attach} aria-label={count ? count + (count === 1 ? " file" : " files") : "Add text or a file"}>
+    <button type="button" className="chat-attach" onClick={attach} aria-label={count ? `Attach files, ${count} attached` : "Attach files"} title="Attach files, or drop or paste them here">
       <span aria-hidden="true">＋</span>{count || ""}
     </button>
     <div className="chat-modes" role="group" aria-label="How to answer">

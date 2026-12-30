@@ -72,6 +72,9 @@ namespace Chat {
 
     /** The seat can search the web. */
     web: boolean;
+
+    /** The seat can see pictures. */
+    pictures?: true;
   }
 
   /** Replace this member’s existing grants and pending codes with a one-time pairing code. */
@@ -157,9 +160,47 @@ namespace Chat {
     /** Nonblank, at most 512 UTF-8 bytes. */
     @minLength(1) @maxLength(512) title: string;
 
-    /** Nonblank, at most 32768 UTF-8 bytes. */
-    @minLength(1) @maxLength(32768) text: string;
+    /** Nonblank. One question carries at most 400,000 characters of attached text in all. */
+    @minLength(1) @maxLength(400000) text: string;
   }
+
+  alias PictureType = "image/png" | "image/jpeg" | "image/webp";
+
+  /** A picture for assistants that can see. Its bytes must match its type. */
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatPicture {
+    /** Nonblank, at most 512 UTF-8 bytes. */
+    @minLength(1) @maxLength(512) title: string;
+
+    type: PictureType;
+
+    /** Base64. At most 1,500,000 bytes once decoded. */
+    @minLength(1) @maxLength(2000000) @pattern("^[A-Za-z0-9+/]+={0,2}$") data: string;
+  }
+
+  /** Something attached to a question. It stays with the conversation, so later questions can be about it. */
+  model ChatFile {
+    id: string;
+    title: string;
+    kind: "text" | "image";
+
+    /** Media type of the stored content. */
+    type: string;
+
+    /** Characters of a text, bytes of a picture. */
+    @minValue(0) size: int32;
+  }
+
+  /** The stored content of one attachment, for the person who attached it. */
+  @route("/files/{id}")
+  @get
+  op file(@path id: string):
+    | {
+        @header contentType: "application/octet-stream";
+        @body content: bytes;
+      }
+    | Failure;
 
   alias EffectiveDepth = "quick" | "grounded" | "research" | "council" | "deep";
   alias Terminal = "completed" | "failed" | "cancelled" | "interrupted";
@@ -201,6 +242,9 @@ namespace Chat {
     challengeOf?: string;
 
     @maxItems(6) sources?: ChatSource[];
+
+    /** Sent only to seats that can see pictures. Not for Deep research. */
+    @maxItems(6) pictures?: ChatPicture[];
   }
 
   /** Submission and identical replays both return the same turn ID with status 202. */
@@ -277,6 +321,9 @@ namespace Chat {
 
     /** Web search was allowed for this turn. */
     web?: true;
+
+    /** What the person attached, in order. */
+    @maxItems(12) files?: ChatFile[];
 
     /** Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them. */
     @maxItems(8) replies?: ChatReply[];

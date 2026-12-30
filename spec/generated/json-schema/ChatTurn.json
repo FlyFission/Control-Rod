@@ -112,6 +112,14 @@
             "const": true,
             "description": "Web search was allowed for this turn."
         },
+        "files": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/ChatFile"
+            },
+            "maxItems": 12,
+            "description": "What the person attached, in order."
+        },
         "replies": {
             "type": "array",
             "items": {
@@ -211,6 +219,47 @@
                     "$ref": "#/$defs/ChatCitation"
                 }
             ]
+        },
+        "ChatFile": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "kind": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "const": "text"
+                        },
+                        {
+                            "type": "string",
+                            "const": "image"
+                        }
+                    ]
+                },
+                "type": {
+                    "type": "string",
+                    "description": "Media type of the stored content."
+                },
+                "size": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "Characters of a text, bytes of a picture."
+                }
+            },
+            "required": [
+                "id",
+                "title",
+                "kind",
+                "type",
+                "size"
+            ],
+            "description": "Something attached to a question. It stays with the conversation, so later questions can be about it."
         },
         "ChatReply": {
             "type": "object",

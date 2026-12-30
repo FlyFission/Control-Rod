@@ -68,3 +68,11 @@ test("only an address on this computer is accepted", () => {
   for (const bad of ["https://127.0.0.1:8002", "http://192.168.1.5:8002", "http://127.0.0.1.evil.example:8002", "http://me:pw@127.0.0.1:8002", "http://127.0.0.1:8002?x=1", "8002"])
     expect(() => localServer(bad), bad).toThrow("CONTROLROD_CHAT_LOCAL_URL");
 });
+
+test("a picture is sent in front of the words it belongs to", async () => {
+  const seen: any[] = [];
+  const ask = openAiLocal(await serve([event({ content: "Red" }, "stop")], seen));
+  const images = [{ title: "a.png", type: "image/png", data: "aGk=" }];
+  for await (const _ of ask("Qwen-27B", [{ role: "user", content: "What is it?", images }], AbortSignal.timeout(5000)));
+  expect(seen[0].messages).toEqual([{ role: "user", content: [{ type: "image_url", image_url: { url: "data:image/png;base64,aGk=" } }, { type: "text", text: "What is it?" }] }]);
+});

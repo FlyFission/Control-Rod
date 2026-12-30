@@ -2853,6 +2853,122 @@
         ]
       }
     },
+    "/chat/files/{id}": {
+      "get": {
+        "operationId": "Chat_file",
+        "description": "The stored content of one attachment, for the person who attached it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ChatBrowser": []
+          },
+          {
+            "ChatDevice": []
+          }
+        ]
+      }
+    },
     "/chat/proposals/{id}/withdraw": {
       "post": {
         "operationId": "Chat_withdraw",
@@ -14690,6 +14806,42 @@
       "Chat.ChatExchange": {
         "type": "object"
       },
+      "Chat.ChatFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "type",
+          "size"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "Media type of the stored content."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Characters of a text, bytes of a picture."
+          }
+        },
+        "description": "Something attached to a question. It stays with the conversation, so later questions can be about it."
+      },
       "Chat.ChatFrame": {
         "anyOf": [
           {
@@ -14994,6 +15146,38 @@
           }
         ]
       },
+      "Chat.ChatPicture": {
+        "type": "object",
+        "required": [
+          "title",
+          "type",
+          "data"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Nonblank, at most 512 UTF-8 bytes."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ]
+          },
+          "data": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000000,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+            "description": "Base64. At most 1,500,000 bytes once decoded."
+          }
+        },
+        "description": "A picture for assistants that can see. Its bytes must match its type."
+      },
       "Chat.ChatProposal": {
         "type": "object",
         "required": [
@@ -15099,6 +15283,13 @@
           "web": {
             "type": "boolean",
             "description": "The seat can search the web."
+          },
+          "pictures": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "The seat can see pictures."
           }
         },
         "description": "One assistant Chat can ask. Cloud seats run the vendor's own program under the owner's sign-in."
@@ -15119,8 +15310,8 @@
           "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 32768,
-            "description": "Nonblank, at most 32768 UTF-8 bytes."
+            "maxLength": 400000,
+            "description": "Nonblank. One question carries at most 400,000 characters of attached text in all."
           }
         },
         "description": "A source is literal UTF-8 text. A single .tsv attachment selects a direct table lookup."
@@ -15201,6 +15392,14 @@
               "$ref": "#/components/schemas/Chat.ChatSource"
             },
             "maxItems": 6
+          },
+          "pictures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatPicture"
+            },
+            "maxItems": 6,
+            "description": "Sent only to seats that can see pictures. Not for Deep research."
           }
         }
       },
@@ -15348,6 +15547,14 @@
               true
             ],
             "description": "Web search was allowed for this turn."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatFile"
+            },
+            "maxItems": 12,
+            "description": "What the person attached, in order."
           },
           "replies": {
             "type": "array",

@@ -5,6 +5,7 @@ import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { MAX_FILES, MAX_TEXT } from "./attach.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
 import { modelName, type Seat } from "./seats.js";
 import { threadKey, useChat } from "./session.js";
@@ -115,55 +116,32 @@ function DeviceAccess() {
   </>;
 }
 
-export function Sources({ sources, change, close }: { sources: Source[]; change: (s: Source[]) => void; close: () => void }) {
+/** What is attached, word for word as it will be sent, and a place to paste more. */
+export function Sources({ sources, change, close, choose }: { sources: Source[]; change: (s: Source[]) => void; close: () => void; choose: () => void }) {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [issue, setIssue] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function file(f: File | undefined) {
-    if (!f) return;
-    setBusy(true);
-    try {
-      if (f.size > 32768) throw new Error();
-      const content = new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer());
-      if (!content.trim() || content.includes("\0")) throw new Error();
-      setText(content);
-      setTitle(f.name);
-      setIssue("");
-    } catch { setIssue("Choose a nonempty UTF-8 text file of at most 32 KiB."); }
-    finally { setBusy(false); }
-  }
   function add() {
-    const bytes = (s: string) => new TextEncoder().encode(s).length;
-    if (bytes(text) > 32768 || bytes(title) > 512) {
-      setIssue("Use up to 32 KiB of text and 512 bytes for the title.");
-      return;
-    }
-    if (text.includes("\0") || /[\p{Cc}]/u.test(title)) {
-      setIssue("Remove control characters from the source title and any null characters from the text.");
-      return;
-    }
-    if (sources.length && [...sources.map(s => s.title), title.trim()].some(name => /\.tsv$/i.test(name))) {
-      setIssue("A TSV lookup uses one table. Remove the other sources first.");
-      return;
-    }
+    if (sources.reduce((n, s) => n + s.text.length, text.length) > MAX_TEXT) return setIssue("That is too long to add. Paste only the part that matters.");
+    if (new TextEncoder().encode(title).length > 512 || /[\p{Cc}]/u.test(title) || text.includes("\0")) return setIssue("Use a short title and plain text.");
+    if (sources.length && [...sources.map(s => s.title), title.trim()].some(name => /\.tsv$/i.test(name)))
+      return setIssue("A TSV table is looked up by itself. Remove the other files first.");
     change([...sources, { title: title.trim() || "Pasted text", text }]);
     setTitle("");
     setText("");
     setIssue("");
   }
   return <>
-    <p>Attached text goes with your next question, to the assistant shown beside Send. A long text is sent as the passages that match the question.</p>
-    <p>To look up a recorded value, attach one <code>.tsv</code> table and ask for a row key and a column. The value comes straight from the table.</p>
-    <p className="muted">{sources.length} of 6 attached</p>
-    {sources.map((s, i) => <details key={i}><summary>{s.title}</summary><p className="chat-plain">{s.text}</p>
+    <p>Goes with your next question and stays with this conversation, so you can ask more about it.</p>
+    {sources.map((s, i) => <details key={i}><summary>{s.title}</summary><p className="chat-plain">{s.text.slice(0, 20_000)}{s.text.length > 20_000 && "\n\n… " + (s.text.length - 20_000).toLocaleString("en-US") + " more characters are attached"}</p>
       <button className="link" onClick={() => change(sources.filter((_, j) => j !== i))}>Remove</button></details>)}
-    {sources.length < 6 && <>
-      <label>Read a text file<input type="file" accept="text/*,.md,.tsv,.csv,.json" disabled={busy} onChange={e => void file(e.target.files?.[0])} /></label>
+    {sources.length < MAX_FILES && <>
+      <button className="btn" onClick={choose}>Choose files</button>
       <label>Source title<input value={title} onChange={e => setTitle(e.target.value)} /></label>
-      <label>Paste or review text<textarea rows={7} value={text} onChange={e => setText(e.target.value)} /></label>
+      <label>Paste text<textarea rows={7} value={text} onChange={e => setText(e.target.value)} /></label>
+      <p className="muted">Name a pasted table <code>.tsv</code> to look up one value by row and column, straight from the table.</p>
       {issue && <p role="alert">{issue}</p>}
-      <button className="btn" disabled={busy || !text.trim()} onClick={add}>Attach text</button>{" "}
+      <button className="btn" disabled={!text.trim()} onClick={add}>Attach text</button>{" "}
     </>}
     <button className="btn" onClick={close}>Done</button>
   </>;

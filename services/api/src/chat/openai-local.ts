@@ -53,7 +53,15 @@ export function openAiLocal(address: string): Provider {
     if (!listed.data?.some((m) => m.id === model)) throw new ChatFailure(noModel(model));
     const response = await call("POST", "chat/completions", {
       model,
-      messages,
+      messages: messages.map(({ role, content, images }) => ({
+        role,
+        content: images?.length
+          ? [
+              ...images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.type};base64,${i.data}` } })),
+              { type: "text", text: content },
+            ]
+          : content,
+      })),
       stream: true,
       max_tokens: MAX_ANSWER_TOKENS,
       // Answer at once, as the Ollama path does. Servers whose model has no thinking mode ignore it.

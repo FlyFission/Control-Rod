@@ -27,7 +27,23 @@ Every answer stays under the name that wrote it. If an assistant fails or reache
 
 **Web** lets the assistants search. The pages behind an answer are listed under it. ChatGPT and Claude open pages. Gemini searches, so links that only it found are marked as not opened. Turn Web off for an answer from the conversation and your attached text alone.
 
-**Attached text** goes to the assistants you ask. To keep a question on this computer, choose **On this computer**.
+## Attach files and screenshots
+
+Paste a screenshot, drop files anywhere in Chat, or press **＋**. A question can carry six files and six pictures.
+
+| File | What the assistants get |
+|---|---|
+| Screenshot, photo (PNG, JPEG, WebP, and HEIC where the browser opens it) | The picture, at most 2,000 pixels on its long side. Location and camera details are removed. |
+| PDF | The text, page by page. A page that is a scan or drawing goes along as a picture. |
+| Word (`.docx`) | The text with headings, lists and tables. |
+| Excel (`.xlsx`) | Every sheet, each cell with its address, saved value and formula. |
+| Text, code, logs, CSV | The text. A long paste is attached by itself. |
+
+Files are read in your browser. They go only to the assistants named beside Send, and stay with the conversation so that you can keep asking about them. Up to 400,000 characters of text go whole to a cloud assistant, about 200 pages. A model on this computer gets the passages that match your question. Drawings and charts inside a page that also has text are not sent: attach a screenshot of them.
+
+ChatGPT and Claude can see pictures. Gemini gets text only for now. A local model can see them once `"pictures": true` is in `chat.json`. Deep research reads text only.
+
+To keep a question on this computer, choose **On this computer**.
 
 ## What stays private
 
@@ -35,7 +51,7 @@ Every answer stays under the name that wrote it. If an assistant fails or reache
 - Assistants answer only the owner of the computer. Teammates use the model on this computer.
 - Each question runs in an empty temporary folder with file, command and connector tools switched off. If a program reports using anything beyond web search, Chat stops it and shows no answer from that point.
 - API keys are removed from each program's surroundings, and an assistant set to a metered key is refused. Chat stops when Claude reports paid extra usage. This can occur after usage begins. Check spending and extra-credit settings with each provider before using Council or research. Gemini readiness checks the installed program, not the billing status of your Google account.
-- The named companies receive the question, selected evidence and recent cloud conversation. Local-only, table and older unclassified turns are left out of that history, and the line beside Send says so. A mixed Council counts as cloud. Editing and resending a question explicitly shares its text with the new selection. Antigravity also keeps its own history on this computer.
+- The named companies receive the question, its attachments and recent cloud conversation. Local-only, table and older unclassified turns are left out of that history, and the line beside Send says so. A mixed Council counts as cloud. Editing and resending a question explicitly shares its text with the new selection. Antigravity also keeps its own history on this computer.
 
 ## Adjust the assistants
 
@@ -47,12 +63,13 @@ Save `chat.json` in the Control Rod data folder (`~/.controlrod`) and restart Co
     "claude": { "model": "opus" },
     "gemini": false
   },
+  "pictures": true,
   "server": "http://127.0.0.1:8000",
   "model": "exact name from the local server's list"
 }
 ```
 
-`seats` picks a model for an assistant, or `false` leaves it out. Add `"challenger"` with another model name to seat a second local model. `server` and `model` choose the model on this computer: leave them out to use the newest one in [Ollama](https://ollama.com), or point at oMLX, LM Studio, llama.cpp or vLLM. The server address must be on this computer. `{"enabled": false}` switches Chat off, and Control Rod then opens on the Board. `CONTROLROD_CHAT_LOCAL_URL`, `CONTROLROD_CHAT_MODEL` and `CONTROLROD_CHAT=0` do the same and win over the file. The terminal still opens Chat only with `CONTROLROD_CHAT=1`.
+`pictures` says that the models on this computer can see pictures. `seats` picks a model for an assistant, or `false` leaves it out. Add `"challenger"` with another model name to seat a second local model. `server` and `model` choose the model on this computer: leave them out to use the newest one in [Ollama](https://ollama.com), or point at oMLX, LM Studio, llama.cpp or vLLM. The server address must be on this computer. `{"enabled": false}` switches Chat off, and Control Rod then opens on the Board. `CONTROLROD_CHAT_LOCAL_URL`, `CONTROLROD_CHAT_MODEL` and `CONTROLROD_CHAT=0` do the same and win over the file. The terminal still opens Chat only with `CONTROLROD_CHAT=1`.
 
 If the settings file cannot be read or parsed, or a seat switch has the wrong type, Chat stays off. Correct the file and restart. The rest of Control Rod can still start. If a saved assistant is unavailable, choose a replacement beside Send. The terminal sends Council questions to the two names displayed in its preview. Use the browser for a larger Council. Update older clients before using cloud assistants.
 
@@ -93,7 +110,7 @@ Type `/pair` and press Enter first. Enter the one-time code only at the masked p
 
 ## Operating limits and recovery
 
-Use one server process. State is stored as private thread, turn and hold rows. The database contains plaintext prompts and excerpts. The pilot retains a bounded replay journal per turn. No purge guarantee extends to backups or exported files. Limits include 200 turns per thread, three active turns per member, six per organization, one per thread, twelve minutes for one assistant's answer and 45 minutes for a whole council or research run. Plan use is not metered here; each company shows it in your account.
+Use one server process. State is stored as private thread, turn, file and hold rows. The database contains plaintext prompts, excerpts and attachments. Deleting a conversation deletes its attachments. The pilot retains a bounded replay journal per turn. No purge guarantee extends to backups or exported files. Limits include 200 turns per thread, three active turns per member, six per organization, one per thread, twelve minutes for one assistant's answer and 45 minutes for a whole council or research run. Plan use is not metered here; each company shows it in your account.
 
 Set `CONTROLROD_CHAT=0` and restart the same reader to disable Chat. For rollback use the original installation with its untouched data. Never run a down migration against user data. Reopen the pilot with its matching reader to mark orphaned runs interrupted. No automatic resubmission occurs.
 

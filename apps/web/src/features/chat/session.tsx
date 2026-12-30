@@ -3,11 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { pictureUrl } from "./attach.js";
 import type { Mode } from "./seats.js";
-import { chat, stream, type Depth, type Question, type Source, type Turn } from "./client.js";
+import { chat, stream, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
 
-export type Draft = { pasted?: boolean; text: string; sources: Source[]; mode: Mode };
-export function blank(): Draft { return { text: "", sources: [], mode: "chat" }; }
+export type Draft = { pasted?: boolean; text: string; sources: Source[]; pictures: Picture[]; mode: Mode };
+export function blank(): Draft { return { text: "", sources: [], pictures: [], mode: "chat" }; }
 const modeOf = (depth: Depth): Mode => depth === "council" || depth === "deep" ? depth : "chat";
 export const running = (t: Turn) => t.state === "running" || t.state === "pending";
 export const threadKey = (id: string) => ["chat", "thread", id];
@@ -205,6 +206,10 @@ function useChatRun() {
       thread, stopping: false, status: "Sending",
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
         answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
+        files: [
+          ...(question.sources ?? []).map(s => ({ id: "", title: s.title, kind: "text" as const, type: "text/plain", size: s.text.length })),
+          ...(question.pictures ?? []).map(p => ({ id: "", title: p.title, kind: "image" as const, type: p.type, size: 0, shown: pictureUrl(p) })),
+        ],
         ...(question.challengeOf ? { challengeOf: question.challengeOf } : {}),
         ...(question.sources?.some(s => /\.tsv$/i.test(s.title)) ? { lookup: true } : {}) },
     };
@@ -244,7 +249,7 @@ function useChatRun() {
       r.turn.state = "failed";
       r.stopping = false;
       if (!question.challengeOf) {
-        r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [] };
+        r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [], pictures: question.pictures ?? [] };
       }
       const refused = error instanceof ApiError && error.status === 409;
       r.status = refused ? "Not sent" : "Send not confirmed";

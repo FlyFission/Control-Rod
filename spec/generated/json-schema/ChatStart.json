@@ -90,6 +90,14 @@
                 "$ref": "ChatSource.json"
             },
             "maxItems": 6
+        },
+        "pictures": {
+            "type": "array",
+            "items": {
+                "$ref": "ChatPicture.json"
+            },
+            "maxItems": 6,
+            "description": "Sent only to seats that can see pictures. Not for Deep research."
         }
     },
     "required": [

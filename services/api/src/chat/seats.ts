@@ -16,6 +16,8 @@ export type Seat = {
   web: boolean;
   /** It searches but cannot open a page, so what it finds still needs checking at the source. */
   searchOnly?: true;
+  /** It can see pictures. */
+  pictures?: true;
   status(): Promise<Status>;
   ask(ask: Ask): AsyncIterable<Part>;
 };
@@ -24,13 +26,14 @@ export type Seat = {
 export const modelTag = (name: string) => name.trim().toLowerCase().replace(/:latest$/, "");
 
 /** A model on this computer, as a seat. */
-export function localSeat(id: string, model: () => Promise<string>, provider: Provider, called = "On this computer"): Seat {
+export function localSeat(id: string, model: () => Promise<string>, provider: Provider, called = "On this computer", pictures = false): Seat {
   return {
     id,
     name: called,
     by: "This computer",
     place: "local",
     web: false,
+    ...(pictures ? { pictures: true as const } : {}),
     async status() {
       const name = await model().catch(() => "");
       return name ? { ready: true, model: name } : { ready: false, note: "Start a model server on this computer." };

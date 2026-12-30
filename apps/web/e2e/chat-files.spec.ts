@@ -1,0 +1,130 @@
+/** Files in Chat: dropped, pasted and chosen, read in the browser, and shown with the question. */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { test, expect, type Page } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { json, mockApi } from "./mock-api.js";
+
+const at = (name: string) => fileURLToPath(new URL("fixtures/chat/" + name, import.meta.url));
+const seat = (id: string, name: string, by: string, pictures: boolean) =>
+  ({ id, name, by, place: "cloud", ready: true, web: true, ...(pictures ? { pictures: true } : {}) });
+type Sent = { question: string; sources?: { title: string; text: string }[]; pictures?: { title: string; type: string; data: string }[] };
+
+async function open(page: Page) {
+  const sent: Sent[] = [];
+  await mockApi(page);
+  await page.route("**/*", async route => {
+    if (route.request().resourceType() !== "document") return route.fallback();
+    const response = await route.fetch();
+    return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
+  });
+  await page.route("**/chat/**", route => {
+    const req = route.request();
+    if (req.resourceType() === "document") return route.fallback();
+    const path = new URL(req.url()).pathname;
+    const done = sent.length ? [{
+      turnId: "a", parentTurnId: null, question: sent[0]!.question, model: "Claude", depth: "quick", reason: "", state: "completed", seq: 2, answer: "A red square.", citations: [],
+      files: [
+        ...(sent[0]!.sources ?? []).map((s, i) => ({ id: "s" + i, title: s.title, kind: "text", type: "text/plain", size: s.text.length })),
+        ...(sent[0]!.pictures ?? []).map((p, i) => ({ id: "p" + i, title: p.title, kind: "image", type: p.type, size: 10 })),
+      ],
+    }] : [];
+    if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "Claude", challenge: true, cost: "subscription",
+      seats: [seat("claude", "Claude", "Anthropic", true), seat("chatgpt", "ChatGPT", "OpenAI", true), seat("gemini", "Gemini", "Google", false)] }));
+    if (path === "/chat/threads") return route.fulfill(json({ id: "t", threads: [] }));
+    if (path === "/chat/threads/t") return route.fulfill(json({ id: "t", turns: done, proposals: [] }));
+    if (path === "/chat/threads/t/turns") { sent.push(req.postDataJSON() as Sent); return route.fulfill(json({ turnId: "a" })); }
+    if (path === "/chat/turns/a/events") return route.fulfill({ contentType: "text/event-stream",
+      body: [{ seq: 1, kind: "delta", text: "A red square." }, { seq: 2, kind: "finished", text: "", state: "completed" }].map(e => "data: " + JSON.stringify({ ...e, turnId: "a" }) + "\n\n").join("") });
+    if (path.startsWith("/chat/files/p")) return route.fulfill({ contentType: "application/octet-stream", body: readFileSync(at("screen.png")) });
+    if (path.startsWith("/chat/files/s")) return route.fulfill({ contentType: "application/octet-stream", body: sent[0]!.sources![Number(path.at(-1))]!.text });
+    throw new Error("Unexpected Chat request " + path);
+  });
+  await page.goto("/chat");
+  return sent;
+}
+const choose = (page: Page, ...names: string[]) => page.getByLabel("Choose files").setInputFiles(names.map(at));
+const shot = (page: Page, name: string) => page.screenshot({ animations: "disabled", path: test.info().outputPath(name + ".png") });
+
+test("a PDF, a Word file and a workbook are read here and sent as text, with the drawn page as a picture", async ({ page }) => {
+  const sent = await open(page);
+  await choose(page, "report.pdf", "basis.docx", "flows.xlsx");
+  const attached = page.getByRole("list", { name: "Attached", exact: true });
+  await expect(attached.getByRole("listitem")).toHaveCount(4);
+  await page.getByRole("textbox", { name: "Message" }).fill("What matters here?");
+  await shot(page, "composer");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("A red square.", { exact: true })).toBeVisible();
+  const [pdf, word, sheet] = sent[0]!.sources!;
+  expect(pdf!.text).toContain("[Page 1]\nHeat balance report.");
+  expect(pdf!.text).toContain("[Page 2, attached as a picture]");
+  expect(sent[0]!.pictures!.map(p => p.title)).toEqual(["report.pdf, page 2"]);
+  expect(word!.text).toBe("# Pump basis\nThe relief valve opens before the casing limit.\n- First check\n| Item | Value |\n| Tag | P-101 |");
+  expect(sheet!.text).toBe("[Sheet: Flows]\nA1: Tag | B1: Date | C1: Flow\nA2: P-101 | B2: 2026-03-04 | C2: 12.5\nA3: P-102 | B3: 2026-03-05 | C3: 7.5\nC4: 20 (=SUM(C2:C3))\n\n[Sheet: Notes, hidden]\nA1: Checked & agreed");
+  await expect(attached).toHaveCount(0);
+  await page.getByRole("button", { name: "Open basis.docx" }).click();
+  await expect(page.locator(".chat-panel")).toContainText("The relief valve opens");
+});
+
+test("a pasted screenshot is shown, sent at a readable size and comes back when the question is asked again", async ({ page }) => {
+  const sent = await open(page);
+  const input = page.getByRole("textbox", { name: "Message" });
+  const data = readFileSync(at("screen.png")).toString("base64");
+  await input.evaluate((el, b64) => {
+    const clip = new DataTransfer();
+    clip.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], "image.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clip, bubbles: true, cancelable: true }));
+  }, data);
+  await expect(page.getByRole("img", { name: "Screenshot 1.png" })).toBeVisible();
+  await input.fill("What is this?");
+  await input.press("Enter");
+  await expect(page.getByText("A red square.", { exact: true })).toBeVisible();
+  const bytes = Buffer.from(sent[0]!.pictures![0]!.data, "base64");
+  expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([2000, 1000]);
+  await expect(page.getByRole("list", { name: "Attached to this question" }).getByRole("img")).toBeVisible();
+  await shot(page, "answered");
+  await page.getByRole("button", { name: "Edit or retry" }).click();
+  await expect(page.getByRole("list", { name: "Attached", exact: true }).getByRole("img")).toBeVisible();
+  await expect(input).toHaveValue("What is this?");
+  const scan = await new AxeBuilder({ page }).include(".chat-page").analyze();
+  expect(scan.violations.filter(v => v.impact === "critical" || v.impact === "serious").map(v => v.id)).toEqual([]);
+});
+
+test("a dropped picture names the assistant that cannot see it, and nothing is sent", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sent = await open(page);
+  await page.getByText("Claude", { exact: true }).first().click();
+  await page.getByRole("button", { name: /^Gemini/ }).click();
+  const drop = await page.evaluateHandle(b64 => {
+    const data = new DataTransfer();
+    data.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], "plant.png", { type: "image/png" }));
+    return data;
+  }, readFileSync(at("screen.png")).toString("base64"));
+  await page.locator(".chat-feed").dispatchEvent("drop", { dataTransfer: drop });
+  await expect(page.getByRole("img", { name: "plant.png" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Message" }).fill("What is this?");
+  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await expect(page.getByText(/Gemini cannot see pictures here/)).toBeVisible();
+  expect(sent).toHaveLength(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await shot(page, "phone");
+  await page.getByRole("button", { name: "Remove plant.png" }).click();
+  await expect(page.getByText("Goes to Google")).toBeVisible();
+});
+
+test("a long paste becomes an attachment, and a file nobody can read says what to do", async ({ page }) => {
+  const sent = await open(page);
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.evaluate(el => {
+    const clip = new DataTransfer();
+    clip.setData("text/plain", "pump trip at 04:12\n".repeat(600));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: clip, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByRole("button", { name: "Pasted text 1.txt", exact: true })).toBeVisible();
+  await page.getByLabel("Choose files").setInputFiles({ name: "model.bin", mimeType: "application/octet-stream", buffer: Buffer.from([0, 255, 254, 1]) });
+  await expect(page.getByText(/model.bin is not a kind of file Chat can read/)).toBeVisible();
+  await input.fill("Why did it trip?");
+  await input.press("Enter");
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.sources![0]!.text).toHaveLength(11400);
+});

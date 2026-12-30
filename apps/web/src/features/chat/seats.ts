@@ -66,6 +66,14 @@ export function isPrivate(turn: { model: string; lookup?: boolean }, seats: Seat
   return !!turn.lookup || !seats.some(s => s.place === "cloud" && asked.includes(s.name));
 }
 
+/** Why the chosen assistants cannot take the attached pictures, if so. */
+export function cannotSee(mode: Mode, asked: Seat[], pictures: number): string {
+  if (!pictures) return "";
+  if (mode === "deep") return "Deep research reads text only. Ask about a picture in Chat or Council.";
+  const blind = asked.filter(s => !s.pictures);
+  return blind.length ? names(blind) + " cannot see pictures here. Choose another assistant or remove the picture." : "";
+}
+
 /** Where a question goes, in one line beside Send. */
 export function destination(mode: Mode, seats: Seat[], web: boolean, keepsPrivate = false) {
   if (!seats.length) return "";

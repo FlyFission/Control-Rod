@@ -10,6 +10,7 @@ import { sessionUser, terminalOwner } from "../auth.js";
 import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
 import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, seatPrompt, type Message, type Provider } from "./local.js";
+import { asking, keep, LOCAL_TEXT_ROOM, MAX_FILES, pictures, recall, TEXT_ROOM, textFile, TURN_BODY_LIMIT, type Attachment, type FileRef } from "./files.js";
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
 import { linksIn, modelTag, publicPage, samePage, type Link, type Seat, type Status } from "./seats.js";
 import type { TableCell } from "./revision.js";
@@ -24,6 +25,7 @@ type Turn = {
   web?: true;
   replies?: Reply[];
   links?: Link[];
+  files?: FileRef[];
   lookup?: boolean;
   challengeOf?: string;
   turnId: string;
@@ -77,8 +79,8 @@ const view = ({ events, sharedWithCloud, ...turn }: Turn) => turn;
 /** The whole visible conversation, newest first, as far as it fits. A stopped or failed answer counts
  * with the words it has, so "continue" works. A cloud assistant gets the cloud part of it: private turns
  * are left out, and no cloud answer was ever built on one. */
-function earlier(past: Turn[], from: string | null, cloud = false): Message[] {
-  const history: Message[] = [];
+function earlier(past: Turn[], from: string | null, cloud = false): Turn[] {
+  const history: Turn[] = [];
   let next = from;
   let room = HISTORY_CHARS;
   while (next) {
@@ -92,10 +94,7 @@ function earlier(past: Turn[], from: string | null, cloud = false): Message[] {
     room -= p.question.length + answer.length;
     if (room < 0 && history.length) break;
     if (answer)
-      history.unshift(
-        { role: "user", content: p.question },
-        { role: "assistant", content: answer.length > HISTORY_CHARS ? answer.slice(-HISTORY_CHARS) : answer },
-      );
+      history.unshift({ ...p, answer: answer.length > HISTORY_CHARS ? answer.slice(-HISTORY_CHARS) : answer });
     next = p.parentTurnId;
   }
   return history;
@@ -180,6 +179,11 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       if (body.web && !seats[0]!.web) conflict(`${seats[0]!.name} cannot search the web. Choose another assistant or turn web search off.`);
     }
     if (body.challenge && depth !== "council") conflict("The second round belongs to Council.");
+    if (Array.isArray(body.pictures) && body.pictures.length) {
+      if (depth === "deep") conflict("Deep research reads text only. Ask about the picture in Chat or Council first.");
+      const blind = seats.filter((s) => !s.pictures);
+      if (blind.length) conflict(`${blind.map((s) => s.name).join(" and ")} cannot see pictures here. Choose another assistant or remove the picture.`);
+    }
     return seats;
   }
   // Signal only after commit. A wake-up carries no content or authority.
@@ -302,7 +306,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         org: a.orgId,
         cost: ready.some((s) => s.place === "cloud") ? "subscription" : "local",
         challenge: ready.length > 1,
-        seats: seats.map((s, i) => ({ id: s.id, name: s.name, by: s.by, place: s.place, web: s.web, ...states[i]! })),
+        seats: seats.map((s, i) => ({ id: s.id, name: s.name, by: s.by, place: s.place, web: s.web, ...(s.pictures ? { pictures: true } : {}), ...states[i]! })),
       };
     }
     // No model was named: use one that is installed. Asked again until there is one, so that
@@ -419,9 +423,11 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     t: Turn,
     messages: Message[],
     ctrl: AbortController,
-    panel?: { seats: Seat[]; history: Message[]; challenge: boolean },
+    panel?: { seats: Seat[]; asks: Message; history: Message[]; challenge: boolean },
   ) {
     const moved = new Set<string>();
+    // A document sent whole or a picture. Without one, a question about a text needs a passage that matches.
+    const given = !!panel && (!!panel.asks.images || panel.asks.content !== t.question);
     // Several seats write at once. One line at a time keeps the record in order.
     let line: Promise<void> = Promise.resolve();
     const emit = (e: Frame) => {
@@ -503,7 +509,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
             text: (i ? "\n" : "") + "    " + c.rowKey + " · " + c.header + " = " + c.quote + " [" + (i + 1) + "]",
           });
         }
-      } else if ((t.depth === "research" || t.depth === "grounded") && !t.citations.length) {
+      } else if ((t.depth === "research" || t.depth === "grounded") && !t.citations.length && !given) {
         await emit({
           kind: "delta",
           text: "I couldn't locate support in the selected text. Choose another passage or refine the question.",
@@ -513,14 +519,14 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         const at = { signal: ctrl.signal, emit, replies: t.replies ?? [], moved };
         if (t.depth === "council")
           await council(at, panel.seats, {
-            question: t.question,
+            question: panel.asks,
             messages,
             citations: t.citations,
             web: !!t.web,
             challenge: panel.challenge,
           });
         else if (t.depth === "deep")
-          await research(at, panel.seats, { question: t.question, history: panel.history, citations: t.citations });
+          await research(at, panel.seats, { question: panel.asks.content, history: panel.history, citations: t.citations });
         else {
           const answer = await listen(panel.seats[0]!, messages, !!t.web, ctrl.signal, {
             text: (text) => emit({ kind: "delta", text }),
@@ -593,15 +599,22 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       }
     }
   }
-  app.post("/threads/:id/turns", async (req, reply) => {
+  app.post("/threads/:id/turns", { bodyLimit: TURN_BODY_LIMIT, onRequest: async (req) => void (await actor(req)) }, async (req, reply) => {
     const a = await actor(req),
       id = param(req),
       body = payload(req);
     if (!validateStart(body)) reject("Invalid Chat request. Check the selected model, depth, message and sources.");
-    const { question, key, depth, citations, lookup } = prepare(body, table.length > 0);
+    const { question, key, depth, citations: found, sources, long, lookup } = prepare(body, table.length > 0);
+    const seen = pictures(body.pictures);
+    if (seen.length && !table.length) conflict("The local model reads text only.");
     const seats = table.length && !lookup ? await chooseSeats(a, body, depth) : undefined;
     if (!table.length && (body.seats !== undefined || body.web || body.challenge || depth === "deep"))
       conflict("Set up a seat for this first.");
+    // Assistants with room read a long text whole. A model on this computer gets the passages that match.
+    const roomy = !!seats?.every((s) => s.place === "cloud");
+    const documents: Attachment[] = roomy && long ? sources.map(textFile) : [];
+    const citations = documents.length ? [] : found;
+    const attached = lookup ? [] : [...sources.map(textFile), ...seen];
     const chosen = seats ? seats.map((s) => s.name).join(", ") : body.seat === "challenger" ? options.challenger : options.model;
     if (!seats && body.seat === "challenger" && (!chosen?.trim() || chosen === options.model))
       conflict("The second local model is unavailable.");
@@ -615,6 +628,9 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         "parentTurnId",
         "depth",
         "sources",
+        "pictures",
+        "type",
+        "data",
         "title",
         "text",
         "challengeOf",
@@ -673,11 +689,21 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         citations,
         events: [],
       };
-      const history: Message[] = [];
+      let history: Message[] = [];
+      let asks = asking(question, [...documents, ...seen]);
+      const sees = !!seats?.every((s) => s.pictures);
+      const room = {
+        text: depth === "deep" ? 0 : roomy ? TEXT_ROOM - documents.reduce((n, d) => n + d.body.length, 0) : LOCAL_TEXT_ROOM,
+        images: sees && depth !== "deep" ? MAX_FILES - seen.length : 0,
+      };
       if (seats && body.challengeOf !== undefined) {
         const basis = past.find((p) => p.turnId === body.challengeOf);
         if (!basis || basis.lookup || basis.seats || basis.challengeOf || basis.state !== "completed" || basis.question !== question)
           conflict("A second opinion needs a finished answer to the same question.");
+        if (!sees && basis.files?.some((f) => f.kind === "image")) conflict(`${seats[0]!.name} cannot see the picture in this question.`);
+        // The same files as the first assistant had. Text already quoted as passages is not sent twice.
+        const files = basis.files?.filter((f) => f.kind === "image" || !basis.citations.length);
+        if (files?.length) asks = (await recall(c, [{ question, answer: "", files }], room))[0]!;
         t.challengeOf = basis.turnId;
         t.citations = basis.citations;
         t.depth = basis.depth;
@@ -689,7 +715,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         if (web) t.web = true;
         if (depth === "council" || depth === "deep") t.replies = [];
         t.reason = depth === "council" ? "Council" : depth === "deep" ? "Deep research" : web ? "Web search on" : "";
-        history.push(...earlier(past, parent, !!t.sharedWithCloud));
+        history = await recall(c, earlier(past, parent, !!t.sharedWithCloud), room);
       } else if (depth === "council") {
         if (body.challengeOf || !options.challenger || options.challenger === options.model || !options.model)
           conflict("Two separate installed models are required.");
@@ -720,12 +746,16 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         t.model = "Source check";
         t.reason = "No matching passages. No model call.";
       } else if (depth === "quick") {
-        history.push(...earlier(past, parent));
+        history = await recall(c, earlier(past, parent), room);
       }
       await c.query(
         "insert into chat_turns(org,member,thread,id,request_key,fingerprint,payload) values($1,$2,$3,$4,$5,$6,$7)",
         [...scope(a), id, t.turnId, key, fingerprint, t],
       );
+      if (attached.length) {
+        t.files = await keep(c, id, t.turnId, attached);
+        await c.query("update chat_turns set payload=$2 where id=$1", [t.turnId, t]);
+      }
       await c.query(
         "update chat_threads set touched=now(),title=case when title='New chat' then left($2,80) else title end where id=$1",
         [id, question],
@@ -734,18 +764,30 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         turnId: t.turnId,
         t,
         history,
+        asks,
         messages: seats
-          ? seatPrompt(question, t.citations, history, { council: depth === "council", web: !!t.web })
+          ? seatPrompt(asks, t.citations, history, { council: depth === "council", web: !!t.web })
           : prompt(question, t.citations, history, t.depth),
       };
     });
     if (result.t) {
       const ctrl = new AbortController();
       live.set(result.turnId, ctrl);
-      const panel = seats && { seats, history: result.history, challenge: body.challenge === true };
+      const panel = seats && { seats, asks: result.asks, history: result.history, challenge: body.challenge === true };
       void run(req, a, result.t, result.messages, ctrl, panel).catch(() => app.log.error("Failed to persist chat outcome"));
     }
     return reply.code(202).send({ turnId: result.turnId });
+  });
+  app.get("/files/:id", async (req, reply) => {
+    const a = await actor(req);
+    const row = (
+      await db.query<{ body: Buffer }>(
+        "select f.body from chat_files f join chat_threads t on t.id=f.thread where t.org=$1 and t.member=$2 and f.id=$3",
+        [...scope(a), param(req)],
+      )
+    ).rows[0];
+    // Bytes only. The app gives a picture its type, so nothing stored here can open as a page.
+    return reply.header("x-content-type-options", "nosniff").type("application/octet-stream").send(row?.body ?? missing());
   });
   app.get("/turns/:id", async (req) => view(await turn(await actor(req), param(req))));
   app.post("/turns/:id/cancel", async (req) => {

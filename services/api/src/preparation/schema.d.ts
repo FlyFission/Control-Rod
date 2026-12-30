@@ -490,6 +490,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/files/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The stored content of one attachment, for the person who attached it. */
+        get: operations["Chat_file"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/proposals/{id}/withdraw": {
         parameters: {
             query?: never;
@@ -2805,6 +2822,20 @@ export interface components {
             text: string;
         };
         "Chat.ChatExchange": Record<string, never>;
+        /** @description Something attached to a question. It stays with the conversation, so later questions can be about it. */
+        "Chat.ChatFile": {
+            id: string;
+            title: string;
+            /** @enum {string} */
+            kind: "text" | "image";
+            /** @description Media type of the stored content. */
+            type: string;
+            /**
+             * Format: int32
+             * @description Characters of a text, bytes of a picture.
+             */
+            size: number;
+        };
         /** @description The JSON payload of a single SSE data field. */
         "Chat.ChatFrame": {
             turnId: string;
@@ -2880,6 +2911,15 @@ export interface components {
         "Chat.ChatPassage": {
             locator: string;
         } & components["schemas"]["Chat.ChatCitation"];
+        /** @description A picture for assistants that can see. Its bytes must match its type. */
+        "Chat.ChatPicture": {
+            /** @description Nonblank, at most 512 UTF-8 bytes. */
+            title: string;
+            /** @enum {string} */
+            type: "image/png" | "image/jpeg" | "image/webp";
+            /** @description Base64. At most 1,500,000 bytes once decoded. */
+            data: string;
+        };
         "Chat.ChatProposal": {
             turnId: string;
             title: string;
@@ -2913,12 +2953,17 @@ export interface components {
             note?: string;
             /** @description The seat can search the web. */
             web: boolean;
+            /**
+             * @description The seat can see pictures.
+             * @enum {boolean}
+             */
+            pictures?: true;
         };
         /** @description A source is literal UTF-8 text. A single .tsv attachment selects a direct table lookup. */
         "Chat.ChatSource": {
             /** @description Nonblank, at most 512 UTF-8 bytes. */
             title: string;
-            /** @description Nonblank, at most 32768 UTF-8 bytes. */
+            /** @description Nonblank. One question carries at most 400,000 characters of attached text in all. */
             text: string;
         };
         "Chat.ChatStart": {
@@ -2948,6 +2993,8 @@ export interface components {
             /** @description Completed turn in this thread. Reuses its passages without prior answers or new sources. */
             challengeOf?: string;
             sources?: components["schemas"]["Chat.ChatSource"][];
+            /** @description Sent only to seats that can see pictures. Not for Deep research. */
+            pictures?: components["schemas"]["Chat.ChatPicture"][];
         };
         "Chat.ChatThread": {
             id: string;
@@ -2984,6 +3031,8 @@ export interface components {
              * @enum {boolean}
              */
             web?: true;
+            /** @description What the person attached, in order. */
+            files?: components["schemas"]["Chat.ChatFile"][];
             /** @description Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them. */
             replies?: components["schemas"]["Chat.ChatReply"][];
             /** @description Pages the seats opened or cited, in the order found. */
@@ -8517,6 +8566,100 @@ export interface operations {
                         /** @enum {number} */
                         expiresIn: 600;
                     };
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Chat_file: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

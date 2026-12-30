@@ -116,7 +116,18 @@
 .chat-popup .chat-row:disabled { opacity: 1; color: var(--muted); }
 .chat-popup .chat-row:disabled strong { color: var(--muted); }
 .chat-popup p { margin: 10px 6px; }
-.chat-scope { display:block; text-overflow: ellipsis; max-width: 100%; white-space: nowrap; overflow: hidden; }
+.chat-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0 0 10px; padding: 0; }
+.chat-chips li { display: flex; align-items: center; max-width: 100%; border: 1px solid var(--line-2); border-radius: 8px; padding-inline: 10px 4px; position: relative; }
+.chat-chips li > .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; min-height: 32px; }
+.chat-chips li > button:not(.link) { border: 0; background: none; color: var(--text-2); min-width: 28px; min-height: 32px; font-size: 18px; cursor: pointer; }
+.chat-chips li > button:not(.link):hover { color: var(--text); }
+.chat-chips .chat-chip-picture { padding: 0; }
+.chat-chip-picture img { display: block; height: 64px; max-width: 160px; object-fit: cover; border-radius: 7px; }
+.chat-turn .chat-chips { margin: -12px 0 24px; }
+.chat-turn .chat-chips li:not(.chat-chip-picture) { padding-inline: 10px; }
+.chat-turn .chat-chip-picture img { height: 120px; max-width: 240px; }
+.chat-panel img { max-width: 100%; height: auto; }
+.chat-over { border-color: var(--accent); outline: 2px dashed var(--accent); outline-offset: 3px; }
 .chat-panel .chat-plain { overflow-wrap: anywhere; }
 .chat-panel li { margin-bottom: 8px; }
 .chat-panel ol { padding-inline-start: 20px; }

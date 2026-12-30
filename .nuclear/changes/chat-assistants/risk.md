@@ -10,6 +10,7 @@
 | Agreement mistaken for proof | Every answer keeps its author. The combined answer reports the split, names who combined it, and tags claims whose page was not opened. |
 | Sign-in exposure | Control Rod never opens, copies or stores a maker's credentials. |
 | Text leaves the computer unnoticed | The browser and terminal pin selected recipients. An unavailable saved solo choice cannot fall back. Local-only and legacy turns are never forwarded to a cloud assistant, and the line beside Send says so. Switching cloud providers shares recent cloud context. |
+| An attachment reaches someone it should not, or acts as code | Files are read in the browser and sent only with a question, to the named recipients. A picture's bytes must match PNG, JPEG or WebP. Stored files are served to their owner alone, as plain bytes. Attachments of a private turn stay out of cloud history. An assistant that cannot see a picture is refused by name. |
 
 ## Selected mode
 

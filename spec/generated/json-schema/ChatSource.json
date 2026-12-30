@@ -12,8 +12,8 @@
         "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 32768,
-            "description": "Nonblank, at most 32768 UTF-8 bytes."
+            "maxLength": 400000,
+            "description": "Nonblank. One question carries at most 400,000 characters of attached text in all."
         }
     },
     "required": [

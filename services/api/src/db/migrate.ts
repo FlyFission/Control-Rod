@@ -34,6 +34,7 @@ import { CONTROL_ROOM_V2_SQL } from "./migrations/030-control-room-v2.js";
 import { EVENT_SUBJECT_INDEX_SQL } from "./migrations/031-event-subject-index.js";
 import { RUN_LOG_TOTAL_SQL } from "./migrations/032-run-log-total.js";
 import { CHAT_SQL } from "./migrations/033-chat.js";
+import { CHAT_FILES_SQL } from "./migrations/034-chat-files.js";
 export const MIGRATIONS = [
   { version: "000-legacy-baseline", sql: SCHEMA },
   { version: "001-preparation", sql: PREPARATION_SQL },
@@ -69,6 +70,7 @@ export const MIGRATIONS = [
   { version: "031-event-subject-index", sql: EVENT_SUBJECT_INDEX_SQL },
   { version: "032-run-log-total", sql: RUN_LOG_TOTAL_SQL },
   { version: "033-chat", sql: CHAT_SQL },
+  { version: "034-chat-files", sql: CHAT_FILES_SQL },
 ] as const;
 
 /** Transactional, ordered and checksum-locked. Unknown newer migrations refuse startup. */

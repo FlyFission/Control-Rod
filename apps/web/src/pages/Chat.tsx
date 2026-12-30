@@ -1,19 +1,23 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
-import { chat, type Citation, type Turn } from "../features/chat/client.js";
+import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
+import { again as fetchAgain, attach, type Attached } from "../features/chat/attach.js";
+import { Chips, Files, FileView } from "../features/chat/Attachments.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
-import { chosen, destination, isPrivate, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
+import { cannotSee, chosen, destination, isPrivate, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
 import { Answer, branch, CopyAnswer, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
 import "../features/chat/chat.css";
 
-type View = "Assistants" | "History" | "Attach text" | "Brief" | "Source passage";
+type View = "Assistants" | "History" | "Attached text" | "Attachment" | "Brief" | "Source passage";
+/** A longer paste, such as a log, is attached instead of filling the message box. */
+const LONG_PASTE = 4000;
 const STARTERS: { mode: Mode; text: string }[] = [
   { mode: "chat", text: "Explain how a heat exchanger pinch point limits recovery" },
   { mode: "council", text: "Should a two-person firm run its own email server?" },
@@ -51,6 +55,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const [target, setTarget] = useState<Turn>();
   const [leaf, setLeaf] = useState(memory.branches.get(scope));
   const [edit, setEdit] = useState<Turn>();
+  const [file, setFile] = useState<TurnFile>();
+  const [reading, setReading] = useState(false);
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const [jump, setJump] = useState(false);
   const [notice, setNotice] = useState("");
   const [, repaintDraft] = useReducer((n: number) => n + 1, 0);
@@ -100,6 +108,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const table = draft.sources.length === 1 && /\.tsv$/i.test(draft.sources[0]!.title);
   const mode: Mode = table ? "chat" : draft.mode;
   const asked = chosen(mode, choice, seats);
+  const blind = cannotSee(mode, asked, draft.pictures.length);
   const web = mode !== "deep" && choice.web && asked.some(s => s.web);
   const enough = table || asked.length >= (mode === "council" ? 2 : 1);
   const ready = enough && !busy && !waiting;
@@ -144,7 +153,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }, [waiting, head?.turnId, head?.answer, head?.state, head?.citations.length, head?.replies, savedScroll, jump, leaf]);
 
   function hasDraft(d?: Draft) {
-    return d && (d.text.length > 0 || d.sources.length > 0 || d.mode !== "chat");
+    return d && (d.text.length > 0 || d.sources.length > 0 || d.pictures.length > 0 || d.mode !== "chat");
   }
   function update(d: Draft) {
     // A terminal can append new answers while this draft is being composed.
@@ -155,6 +164,20 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     memory.drafts.set(draftKey, d);
     repaintDraft();
     setNotice("");
+  }
+  /** Adds to whatever is in the draft once reading ends, so typing can go on meanwhile. */
+  async function bring(files: File[]) {
+    if (!files.length || reading) return;
+    setReading(true);
+    setNotice(files.length === 1 ? "Reading " + (files[0]!.name || "the file") + "…" : "Reading " + files.length + " files…");
+    const { next, problems } = await attach(files, draft);
+    settle(next, problems.join(" "));
+  }
+  function settle(attached: Attached, problem: string) {
+    const now = memory.drafts.get(draftKey) ?? blank();
+    update({ ...now, sources: attached.sources, pictures: attached.pictures });
+    setReading(false);
+    setNotice(problem);
   }
   function select(id: string) {
     if (busy) return;
@@ -190,7 +213,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         if (cmd === "/code") void navigate(memory.code);
         else if (cmd === "/new") openThread("");
         else if (cmd === "/history" || cmd === "/threads") show("History");
-        else if (cmd === "/sources") show("Attach text");
+        else if (cmd === "/sources") show("Attached text");
         else if (cmd === "/model") show("Assistants");
         else if (cmd === "/stop") void run.stop();
         else if (head?.state === "completed") inspect(head, "Brief");
@@ -198,7 +221,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         return;
       }
     }
-    if (busy || waiting) return;
+    if (busy || waiting || reading) return;
+    if (blind) return;
     if (!enough) {
       if (mode === "chat" && choice.chat && seats.some(s => s.ready)) setNotice("Your saved assistant is unavailable. Choose another assistant beside Send.");
       else if (mode === "council" && seats.filter(s => s.ready).length > 1) setNotice("Choose at least two assistants for Council.");
@@ -217,6 +241,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       ...(web ? { web: true } : {}),
       ...(mode === "council" && choice.challenge ? { challenge: true } : {}),
       ...(draft.sources.length ? { sources: draft.sources } : {}),
+      ...(draft.pictures.length ? { pictures: draft.pictures } : {}),
     }, table ? "Table lookup" : asked.map(s => s.name).join(", "));
     update(blank());
     memory.branches.delete(scope);
@@ -232,9 +257,14 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   function again(t: Turn, as?: Mode) {
     const live = preview?.turn === t ? preview.retryDraft : undefined;
     const before: Mode = t.depth === "council" || t.depth === "deep" ? t.depth : "chat";
-    update({ ...(live ?? { ...draft, text: t.question, pasted: true }), mode: as ?? before });
+    update({ ...(live ?? { ...draft, text: t.question, pasted: true, sources: [], pictures: [] }), mode: as ?? before });
     setEdit(t);
     input.current?.focus();
+    // The question goes again with everything it had. What cannot be fetched is said, never left out quietly.
+    const saved = live ? [] : t.files?.filter(f => f.id) ?? [];
+    if (!saved.length) return;
+    setReading(true);
+    void fetchAgain(saved).then(got => settle(got, ""), () => settle({ sources: [], pictures: [] }, "The attachments could not be loaded. Attach them again."));
   }
 
   const stopButton = <button type="button" className="btn" disabled={run.view?.stopping} onClick={() => void run.stop()}>{run.view?.stopping ? "Stopping…" : "Stop"}</button>;
@@ -243,7 +273,16 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     <button className="btn" onClick={() => void snapshot.refetch()}>Retry</button>{" "}
     <button className="btn" onClick={() => openThread("")}>New chat</button></section>;
 
-  return <section className="chat-page" aria-label="Conversation">
+  const carries = (e: DragEvent) => e.dataTransfer.types.includes("Files");
+  return <section className="chat-page" aria-label="Conversation"
+    onDragOver={e => { if (carries(e)) { e.preventDefault(); setOver(true); } }}
+    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
+    onDrop={e => {
+      if (!carries(e)) return;
+      e.preventDefault();
+      setOver(false);
+      void bring([...e.dataTransfer.files]);
+    }}>
     <header className="chat-toolbar">
       <h1>{displayed[0]?.question || "New chat"}</h1>
       <button className="btn small chat-history" onClick={() => show("History")}>History</button>
@@ -280,6 +319,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
               </select>}
             </header>
             <p className="chat-plain chat-question">{t.question}</p>
+            <Files files={t.files} open={f => { setFile(f); show("Attachment"); }} />
             <header className="chat-author"><span>{kind ? kind + " · " + t.model : t.model || "Assistant"}</span></header>
             <Answer text={t.answer} />
             {!complete && <p className="chat-state" role="status">{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
@@ -305,16 +345,30 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     </div>
     <div className="chat-bottom">
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
-      {edit && <p>New version · {draft.sources.length ? "Check the attached text." : "Attach any text again for this answer."} <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
-      {notice && <p role="status">{notice}</p>}
+      {edit && <p>New version of this question <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
+      {(blind || notice) && <p role="status">{blind || notice}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
       {elsewhere && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
-      {!!draft.sources.length && <button type="button" className="link chat-scope" onClick={() => show("Attach text")}>
-        {draft.sources.map(s => s.title).join(" · ")}
-      </button>}
-      <form className="chat-compose" onSubmit={e => { e.preventDefault(); send(); }}>
+      <input ref={picker} type="file" multiple hidden aria-label="Choose files" onChange={e => {
+        const files = [...(e.target.files ?? [])];
+        e.target.value = "";
+        void bring(files);
+      }} />
+      <form className={over ? "chat-compose chat-over" : "chat-compose"} onSubmit={e => { e.preventDefault(); send(); }}>
+        <Chips attached={draft} open={() => show("Attached text")} remove={next => update({ ...draft, ...next })} />
         <textarea aria-label="Message" placeholder={mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
-          onPaste={() => update({ ...draft, pasted: true })}
+          onPaste={e => {
+            const files = [...e.clipboardData.files];
+            const text = e.clipboardData.getData("text/plain");
+            // Word and Excel put a picture of the text beside the text. The text is what was meant.
+            if (files.length && !text.trim()) {
+              e.preventDefault();
+              void bring(files);
+            } else if (text.length > LONG_PASTE) {
+              e.preventDefault();
+              void bring([new File([text], "Pasted text " + (draft.sources.length + 1) + ".txt", { type: "text/plain" })]);
+            } else update({ ...draft, pasted: true });
+          }}
           onDrop={() => update({ ...draft, pasted: true })}
           onChange={e => update({ ...draft, text: e.target.value, pasted: !!e.target.value && !!draft.pasted })}
           onKeyDown={e => {
@@ -325,10 +379,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             }
           }} />
         <div className="chat-controls">
-          <ComposerMenus draft={{ ...draft, mode }} update={update} attach={() => show("Attach text")} focus={() => input.current?.focus()}
+          <ComposerMenus draft={{ ...draft, mode }} update={update} attach={() => picker.current?.click()} focus={() => input.current?.focus()}
             setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table} />
           {busy ? stopButton :
-            <button type="submit" className="btn primary" disabled={!draft.text.trim() || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
+            <button type="submit" className="btn primary" disabled={reading || !!blind || !draft.text.trim() || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
         </div>
       </form>
       <div className="chat-hint">
@@ -340,7 +394,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     {panel && <Panel key={panel} title={panel} close={() => show(null)}>
       {panel === "Assistants" && <Assistants seats={seats} checking={checking} check={() => void check()} />}
       {panel === "History" && <History open={openThread} current={thread} />}
-      {panel === "Attach text" && <Sources sources={draft.sources} change={sources => update({ ...draft, sources })} close={() => show(null)} />}
+      {panel === "Attachment" && file && <FileView file={file} />}
+      {panel === "Attached text" && <Sources choose={() => picker.current?.click()} sources={draft.sources} change={sources => update({ ...draft, sources })} close={() => show(null)} />}
       {panel === "Source passage" && citation && <Passage citation={citation} />}
       {panel === "Brief" && target && <Brief key={target.turnId} turn={target} thread={thread} proposals={snapshot.data?.proposals ?? []} />}
     </Panel>}

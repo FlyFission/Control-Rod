@@ -360,6 +360,8 @@ test("a long document reaches a cloud assistant whole and stays for the follow-u
   const small = await ask({ depth: "council", seats: ["alpha", "gamma"], sources: [{ title: "Spec.pdf", text }] });
   expect(small.error).toContain("Gamma reads about 20 pages at a time");
   expect(asked).toEqual([]);
+  // Its limit counts bytes, which other alphabets use more of.
+  expect((await ask({ seats: ["gamma"], sources: [{ title: "Doc.txt", text: "Насос ".repeat(6000) }] })).error).toContain("Gamma reads about 20 pages");
   await ask({ seats: ["gamma"], question: "And you?" }, first.thread);
   expect(asked[0]!.messages[1]!.content).toContain("not included now: Spec.pdf");
 });

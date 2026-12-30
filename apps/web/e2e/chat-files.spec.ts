@@ -8,7 +8,10 @@ import { json, mockApi } from "./mock-api.js";
 const at = (name: string) => fileURLToPath(new URL("fixtures/chat/" + name, import.meta.url));
 const seat = (id: string, name: string, by: string, pictures: boolean) =>
   ({ id, name, by, place: "cloud", ready: true, web: true, ...(pictures ? { pictures: true } : {}) });
-type Sent = { question: string; seats?: string[]; sources?: { title: string; text: string }[]; pictures?: { title: string; type: string; data: string }[] };
+type Sent = { question: string; seats?: string[]; depth?: string; sources?: { title: string; text: string }[]; pictures?: { title: string; type: string; data: string }[] };
+
+const NAMES: Record<string, string> = { claude: "Claude", chatgpt: "ChatGPT", gemini: "Gemini" };
+const as = (s: Sent) => ({ model: (s.seats ?? []).map(id => NAMES[id]).join(", "), depth: s.depth === "council" ? "council" : "quick", ...(s.depth === "council" ? { seats: s.seats, replies: [] } : {}) });
 
 async function open(page: Page) {
   const sent: Sent[] = [];
@@ -23,7 +26,7 @@ async function open(page: Page) {
     if (req.resourceType() === "document") return route.fallback();
     const path = new URL(req.url()).pathname;
     const done = sent.length ? [{
-      turnId: "a", parentTurnId: null, question: sent[0]!.question, model: "Claude", depth: "quick", reason: "", state: "completed", seq: 2, answer: "A red square.", citations: [],
+      turnId: "a", parentTurnId: null, question: sent[0]!.question, ...as(sent[0]!), reason: "", state: "completed", seq: 2, answer: "A red square.", citations: [],
       files: [
         ...(sent[0]!.sources ?? []).map((s, i) => ({ id: "s" + i, title: s.title, kind: "text", type: "text/plain", size: s.text.length })),
         ...(sent[0]!.pictures ?? []).map((p, i) => ({ id: "p" + i, title: p.title, kind: "image", type: p.type, size: 10 })),
@@ -156,7 +159,7 @@ test("drawings that did not fit are named, and so are files past the limit, once
   await shot(page, "limits");
 });
 
-test("Council with Gemini and a picture offers the assistants that can see it, this once", async ({ page }) => {
+test("Council with Gemini and a picture offers the assistants that can see it, and a follow-up stays with them", async ({ page }) => {
   const sent = await open(page);
   await page.getByRole("button", { name: "Council", exact: true }).click();
   await choose(page, "screen.png");
@@ -167,6 +170,16 @@ test("Council with Gemini and a picture offers the assistants that can see it, t
   await page.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.seats).toEqual(["claude", "chatgpt"]);
+  await expect(page.getByText("A red square.", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Council", exact: true }).click();
+  await expect(page.getByText("Claude and ChatGPT", { exact: true })).toBeVisible();
+  // Gemini comes back when it is picked, with word of what it will miss, and in a new chat.
+  await page.getByText("Claude and ChatGPT", { exact: true }).click();
+  await page.getByRole("checkbox", { name: /Gemini/ }).check();
+  await expect(page.getByText("Claude, ChatGPT, and Gemini will not get everything attached earlier in this chat.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Message" }).fill("Why?");
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  await page.getByRole("button", { name: "+ New chat" }).first().click();
   await page.getByRole("button", { name: "Council", exact: true }).click();
   await expect(page.getByText("Claude, ChatGPT, and Gemini", { exact: true })).toBeVisible();
 });
@@ -183,4 +196,24 @@ test("a text longer than Gemini reads offers one that reads it whole", async ({ 
   await page.getByRole("button", { name: "Send" }).click();
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.seats).toEqual(["claude"]);
+});
+
+test("a page printed from a browser is text, however it is laid out, until something is drawn on it", async ({ page, context }) => {
+  const row = (n: number) => `<tr>${"<td>FV-30" + n + "</td><td>open</td><td>12.5</td>"}</tr>`;
+  const print = await context.newPage();
+  await print.setContent(`<style>section{break-after:page} td{border:1px solid #000;padding:4px} .box{border:1px solid #333;border-radius:9px;padding:9px;margin:9px} .fill{background:#eee;border-radius:20px;padding:6px} .line{border-bottom:1px solid #000;width:200px;height:30px}</style>
+    <section><h1>Findings</h1><ul>${"<li>The pump trips when the header pressure falls</li>".repeat(14)}</ul></section>
+    <section>${'<div class="box">The relief valve opens before the casing limit</div><p><span class="fill">Checked</span></p>'.repeat(5)}</section>
+    <section><table>${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(row).join("")}</table></section>
+    <section><p>Prepared by</p><div class="line"></div><p>Checked by</p><div class="line"></div><p>Approved on the date written here</p><div class="line"></div></section>
+    <section><h1>Contents</h1><p><a href="#a">1 Scope and purpose of this report</a> 3</p><p><a href="#b">2 Method and the data that was used</a> 5</p></section>
+    <section><p>Figure 1. Loop A with the relief valve and its tank, seen from the north side</p><svg width="400" height="300" fill="none" stroke="#000"><circle cx="80" cy="90" r="40"/><path d="M120 90H260M250 80L260 90L250 100M180 70L210 110V70L180 110Z"/><rect x="260" y="50" width="90" height="90"/></svg></section>`);
+  const buffer = await print.pdf();
+  await print.close();
+  const sent = await open(page);
+  await page.getByLabel("Choose files").setInputFiles({ name: "printed.pdf", mimeType: "application/pdf", buffer });
+  await expect(page.getByRole("button", { name: "printed.pdf", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.pictures!.map(p => p.title)).toEqual(["printed.pdf, page 6"]);
 });

@@ -38,6 +38,7 @@ beforeAll(async () => {
   put(".env", `TOKEN=${TOKEN}\n`);
   put("certs/site.pem", KEY);
   put("notes/key.md", `Before\n${KEY}\nAfter ${TOKEN}\n`);
+  put("lib/keys.py", `KEY = [\n${KEY.split("\n").map((l) => `  "${l}\\n",`).join("\n")}\n  "dGFpbA==\\n",\n]\nlimit = 1\n`.replace('  "-----END', '  "c2hvcnQ==\\n",\n  "-----END'));
   symlinkSync("/etc/passwd", join(path, "link.txt"));
   g("add", "-A", "-f");
   g("commit", "-qm", "First version");
@@ -90,13 +91,13 @@ test("a repository is read at its commit, with line numbers that match the file"
 
 test("files that hold secrets, and secrets inside other files, never come back", async () => {
   for (const line of ["read .env", "read certs/site.pem", "read ./src/../.env"]) await expect(look(desk, line)).rejects.toThrow("left out");
-  for (const line of ["search TOKEN", "show HEAD", "show HEAD~1", "diff HEAD~1", "search MIIE", "read notes/key.md", "read notes/key.md:4-7", "tree", "log"]) {
+  for (const line of ["search TOKEN", "show HEAD", "show HEAD~1", "diff HEAD~1", "search MIIE", "read notes/key.md", "read notes/key.md:4-7", "read lib/keys.py", "read lib/keys.py:3-4", "grep ==", "search \"MII", "show HEAD~1 in:lib", "tree", "log"]) {
     const text = await found(line);
-    expect(text, line).not.toMatch(/a1B2a1B2|changed-value|MIIEvQ/);
+    expect(text, line).not.toMatch(/a1B2a1B2|changed-value|MIIEvQ|c2hvcnQ/);
   }
   expect(await found("show HEAD")).toContain("1 files that usually hold passwords or keys were left out");
   // Searching for a hidden value answers the same whether the guess is right or wrong.
-  for (const line of ["search ghp_a1", "grep ghp_a1", "search TOKEN=g", "search MIIEvQ", "grep a1B2", "search changed-value"]) expect(await found(line), line).toBe("Nothing matches.");
+  for (const line of ["search ghp_a1", "grep ghp_a1", "search TOKEN=g", "search MIIEvQ", "grep a1B2", "search changed-value", "search c2hvcnQ", "grep c2hv.*="]) expect(await found(line), line).toBe("Nothing matches.");
   expect(await found("search After ghp_")).toContain("After ghp_[secret hidden]");
   expect(await found("read notes/key.md")).toMatch(/1\tBefore[\s\S]*After ghp_\[secret hidden\]/);
 });

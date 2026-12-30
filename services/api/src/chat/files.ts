@@ -53,14 +53,19 @@ type Said = { question: string; answer: string; files?: FileRef[] };
  * Earlier questions and answers as messages, each with what was attached to it, so a follow-up can still
  * be about the file. The newest files go first. One that no longer fits is named, never silently dropped.
  */
-export async function recall(q: Db | Tx, turns: Said[], room: { text: number; images: number }): Promise<Message[]> {
+export async function recall(q: Db | Tx, turns: Said[], room: { text: number; images: number; bytes?: boolean }): Promise<Message[]> {
   let { text, images } = room;
+  // A program that cuts by bytes takes less text in other alphabets.
+  const sizes = room.bytes
+    ? new Map((await q.query<{ id: string; n: number }>("select id,octet_length(body) as n from chat_files where kind='text' and id=any($1::text[])", [turns.flatMap((t) => (t.files ?? []).map((f) => f.id))])).rows.map((r) => [r.id, r.n]))
+    : new Map<string, number>();
+  const size = (f: FileRef) => sizes.get(f.id) ?? f.size;
   const wanted = new Set<string>();
   for (const f of turns.toReversed().flatMap((t) => t.files ?? [])) {
-    if (f.kind === "image" ? images > 0 : f.size <= text) {
+    if (f.kind === "image" ? images > 0 : size(f) <= text) {
       wanted.add(f.id);
       if (f.kind === "image") images--;
-      else text -= f.size;
+      else text -= size(f);
     }
   }
   const rows = wanted.size

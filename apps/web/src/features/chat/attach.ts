@@ -125,9 +125,9 @@ const NOT_SENT = "with a drawing or picture that was not attached";
 
 type Page = Awaited<ReturnType<Awaited<ReturnType<typeof import("react-pdf")["pdfjs"]["getDocument"]>["promise"]>["getPage"]>>;
 type Ops = typeof import("react-pdf")["pdfjs"]["OPS"];
-/** Whether a page shows something its text leaves out: a picture of some size, or a drawing made of lines.
- * Rules and ruled tables are straight lines among plenty of text, so they do not count. */
-async function drawnOn(page: Page, ops: Ops, text: string): Promise<boolean> {
+/** How much a page shows that its text leaves out: a picture of some size, or a drawing made of lines. Zero for
+ * none. Rules, tables, bullets and rounded boxes are how a page of text looks, so they do not count. */
+async function drawnOn(page: Page, ops: Ops, text: string): Promise<number> {
   const { fnArray, argsArray } = await page.getOperatorList();
   const [left = 0, top = 0, right = 0, bottom = 0] = page.view;
   const whole = Math.abs((right - left) * (bottom - top));
@@ -139,8 +139,7 @@ async function drawnOn(page: Page, ops: Ops, text: string): Promise<boolean> {
     now = [e * a + g * b, f * a + h * b, e * c + g * d, f * c + h * d];
   };
   let pictures = 0;
-  let straight = 0;
-  let slanted = 0;
+  let lines = 0;
   for (const [i, op] of fnArray.entries()) {
     const args = argsArray[i];
     if (op === ops.save) saved.push(now);
@@ -155,20 +154,27 @@ async function drawnOn(page: Page, ops: Ops, text: string): Promise<boolean> {
       const path = args[1][0] as Float32Array;
       let x = 0;
       let y = 0;
+      let [straight, slanted, curved] = [0, 0, 0];
       for (let at = 0; at < path.length;) {
         // Move, line, curve, short curve and close, each followed by its points.
         const kind = path[at]!;
         const size = [2, 2, 6, 4, 0][kind];
         if (size === undefined) break;
         const [u, v] = [path[at + size - 1]!, path[at + size]!];
-        if (kind === 2 || kind === 3) slanted++;
+        if (kind === 2 || kind === 3) curved++;
         else if (kind === 1) Math.abs(u - x) > 0.5 && Math.abs(v - y) > 0.5 ? slanted++ : straight++;
         if (size) [x, y] = [u, v];
         at += size + 1;
       }
+      const [x0, y0, x1, y1] = (args[2] ?? []) as ArrayLike<number> & Iterable<number>;
+      const across = Math.max(Math.abs(x1! - x0!), Math.abs(y1! - y0!)) * Math.sqrt(Math.abs(now[0]! * now[3]! - now[1]! * now[2]!));
+      const bullet = !slanted && across < 9;
+      const box = !slanted && straight > 0 && curved % 4 === 0;
+      if (!bullet && !box) lines += slanted + curved;
     }
   }
-  return pictures >= whole * 0.04 || slanted >= 12 || (straight + slanted >= 10 && text.length < 600);
+  const shown = pictures / whole;
+  return (shown >= 0.04 ? shown * 100 : 0) + (lines >= (text.length < 600 ? 4 : 12) ? lines : 0);
 }
 
 /** Text page by page. Pages with a scan, a picture or a drawing also go along as pictures, while there is room. */
@@ -186,7 +192,7 @@ async function pdf(file: File, title: string, room: number): Promise<Attached & 
   try {
     const pages: string[] = [];
     const bare: number[] = [];
-    const drawn: number[] = [];
+    const drawn: { n: number; much: number }[] = [];
     let length = 0;
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
@@ -195,13 +201,17 @@ async function pdf(file: File, title: string, room: number): Promise<Attached & 
       length += text.length;
       if (length > MAX_TEXT) throw new Unreadable(`${title} is too long to add. A question can carry about 200 pages of text. Attach only the pages that matter.`);
       if (text.length < 40) bare.push(n);
-      else if (await drawnOn(page, pdfjs.OPS, text)) drawn.push(n);
+      else {
+        const much = await drawnOn(page, pdfjs.OPS, text);
+        if (much) drawn.push({ n, much });
+      }
       pages.push(text);
       page.cleanup();
     }
-    // A page with no text has nothing else to show for itself, so those go first.
-    const shown = [...bare, ...drawn].slice(0, room).sort((a, b) => a - b);
-    const missed = [...bare, ...drawn].slice(room).sort((a, b) => a - b);
+    // A page with no text has nothing else to show for itself, so those go first, then the fullest drawings.
+    const wanted = [...bare, ...drawn.sort((a, b) => b.much - a.much).map(d => d.n)];
+    const shown = wanted.slice(0, room).sort((a, b) => a - b);
+    const missed = wanted.slice(room).sort((a, b) => a - b);
     const pictures: Picture[] = [];
     for (const n of shown) {
       const page = await doc.getPage(n);

@@ -28,13 +28,30 @@ const MAX_FILE = 2 * 1024 * 1024;
 /** Refuses what usually holds passwords or keys, by name. */
 const hidden = (path: string) => usuallySecret(path) || secretFileName(path);
 
-/** Hides secrets in text that is about to be sent, line by line, so a key over many lines goes whole. */
-export const clean = (text: string) => maskLines(text.split("\n"), { known: environmentSecrets() }).join("\n");
+const KEY_BEGINS = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
+const KEY_ENDS = /-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
+/** What a line of source code puts around a piece of a key: quotes, commas, joins, comment signs and line breaks. */
+const bare = (line: string) => line.replace(/^[\s"'`,+(#*]+|(?:\\[nr]|[\s"'`,;+)\\])+$/g, "");
+/** Hides secrets line by line. A key is also hidden when code holds it as one string per line, and a long
+ * run of its letters alone on a line is hidden without its first line in view, as in part of a diff. */
+function mask(lines: string[]): string[] {
+  let open = false;
+  const known = environmentSecrets();
+  return maskLines(lines.map((line) => {
+    const text = bare(line);
+    if (KEY_BEGINS.test(line)) open = !KEY_ENDS.test(line);
+    else if (open && /^[A-Za-z0-9+/=]*$/.test(text)) return text ? HIDDEN : line;
+    else open = false;
+    return /^[A-Za-z0-9+/=]{40,}$/.test(text) && /[A-Z]/.test(text) && /[a-z]/.test(text) && /\d/.test(text) ? HIDDEN : line;
+  }), { known });
+}
+/** Hides secrets in text that is about to be sent. */
+export const clean = (text: string) => mask(text.split("\n")).join("\n");
 
 /** The same for a diff, whose lines carry a sign in front. */
 function cleanDiff(text: string): string {
   const lines = text.split("\n");
-  const bodies = maskLines(lines.map((l) => (/^[ +-]/.test(l) ? l.slice(1) : l)), { known: environmentSecrets() });
+  const bodies = mask(lines.map((l) => (/^[ +-]/.test(l) ? l.slice(1) : l)));
   return bodies.map((b, i) => (/^[ +-]/.test(lines[i]!) ? lines[i]![0] + b : b)).join("\n");
 }
 
@@ -109,22 +126,26 @@ export async function search(repo: Repo, text: string, folder: string, regex: bo
     (error: unknown) => ((error as { code?: unknown }).code === 1 ? "" : no(regex ? "That pattern could not be searched. Try plain text." : "That search gave too much or took too long. Narrow it with in:folder.")),
   );
   const hits: string[] = [];
-  let total = 0;
+  let more = false;
+  // Each file is hidden as a whole, as when it is read: one line of a key says nothing about being one.
+  const seen = new Map<string, string[] | undefined>();
   for (const line of out.split("\n")) {
     const [at, n, body] = line.split("\0");
     if (body === undefined) continue;
     const path = at!.slice(commit.length + 1);
     if (hidden(path)) continue;
-    // One line of a key says nothing about being one, so any long unbroken run of its letters is hidden.
-    const masked = /^\s*[A-Za-z0-9+/=]{40,}\s*$/.test(body) ? HIDDEN : clean(body);
+    if (hits.length >= MATCHES) {
+      more = true;
+      break;
+    }
+    if (!seen.has(path)) seen.set(path, await masked(repo, commit, path));
+    const shown = seen.get(path)?.[Number(n) - 1];
+    if (shown === undefined) continue;
     // A match on what was hidden would let someone guess it letter by letter, so it is not told apart from none.
-    if (masked !== body && (regex || !masked.toLowerCase().includes(text.toLowerCase()))) continue;
-    total++;
-    if (hits.length >= MATCHES) continue;
-    const shown = masked.slice(0, 300);
-    hits.push(`${path}:${n}: ${shown}`);
+    if (shown !== body.replace(/\r$/, "") && (regex || !shown.toLowerCase().includes(text.toLowerCase()))) continue;
+    hits.push(`${path}:${n}: ${shown.slice(0, 300)}`);
   }
-  const notes = total > hits.length ? [`… ${total - hits.length} more matches. Narrow it with in:folder.`] : [];
+  const notes = more ? ["… there are more matches. Narrow it with in:folder."] : [];
   return { did: `Searched for “${text}”${under ? ` in ${under}` : ""}`, text: [hits.length ? hits.join("\n") : "Nothing matches.", ...notes].join("\n") };
 }
 
@@ -139,6 +160,13 @@ export async function named(repo: Repo, file: string, read: string[]): Promise<s
 }
 
 export type Page = { path: string; commit: string; from: number; to: number; total: number; lines: string[] };
+
+/** A file's lines with secrets hidden, or nothing when it is too large to be read here. */
+async function masked(repo: Repo, commit: string, path: string): Promise<string[] | undefined> {
+  const size = Number(await run(repo, ["cat-file", "-s", `${commit}:${path}`]).catch(() => Infinity));
+  if (size > MAX_FILE) return undefined;
+  return mask((await gitWithBytes(asked(["cat-file", "blob", `${commit}:${path}`]), where(repo))).toString("utf8").split(/\r?\n/));
+}
 
 /** Part of one file, with secrets hidden before the part is cut, so a key cut in half stays hidden. */
 export async function page(repo: Repo, file: string, from = 1, to?: number, ref?: string): Promise<Page> {

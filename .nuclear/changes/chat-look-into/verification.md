@@ -29,6 +29,8 @@ At 7429e0e0, with ChatGPT, Claude, Gemini and a local model on a made-up reposit
 
 Found and fixed after that revision, each with a test: Status could not be pressed with a mouse on a computer; a cut log lost its end; Gemini lost an answer when it reached for a tool of its own; Status did not name the repositories it had read; short file names did not open; links from look-ups were called links from memory; repeated searches could reveal a hidden value; search options were taken as text; web search came back by itself after reading a repository.
 
+At 9407d19e the fixes held: the same guessing script recovered nothing, Gemini answered eight of eight look-up questions, and the local model named the right cause of a failed check. That run also found pieces of a private key showing when code holds it as quoted strings, or when a search matched its short last line. Both are fixed after that revision, with tests.
+
 Not covered: Status with real cards, issues, a teammate's account, Safari.
 
 ## Required links

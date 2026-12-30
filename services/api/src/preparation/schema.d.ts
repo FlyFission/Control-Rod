@@ -3064,7 +3064,7 @@ export interface components {
             pictures?: true;
             /**
              * Format: int32
-             * @description How much attached text the seat reads in one question, in characters, when that is less than Chat allows.
+             * @description How much attached text the seat reads in one question, in bytes, when that is less than Chat allows.
              */
             room?: number;
         };

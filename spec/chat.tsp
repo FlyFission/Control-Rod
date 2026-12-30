@@ -79,7 +79,7 @@ namespace Chat {
     /** The seat can see pictures. */
     pictures?: true;
 
-    /** How much attached text the seat reads in one question, in characters, when that is less than Chat allows. */
+    /** How much attached text the seat reads in one question, in bytes, when that is less than Chat allows. */
     room?: int32;
   }
 

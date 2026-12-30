@@ -21,7 +21,7 @@ export type Seat = {
   searchOnly?: true;
   /** It can see pictures. */
   pictures?: true;
-  /** How much attached text it takes in one question, in characters, when that is less than Chat allows. */
+  /** How much attached text it takes in one question, in bytes, when that is less than Chat allows. */
   room?: number;
   /** The same assistant without look-ups, for work that must rest on what is already written. */
   alone?: Seat;

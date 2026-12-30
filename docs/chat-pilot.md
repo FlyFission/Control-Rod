@@ -41,7 +41,7 @@ Paste a screenshot, drop files anywhere in Chat, or press **＋**. A question ca
 
 Files are read in your browser. They go only to the assistants named beside Send, and stay with the conversation so that you can keep asking about them. Up to 400,000 characters of text go whole to a cloud assistant, about 200 pages. A model on this computer gets the passages that match your question. Gemini takes about 60 pages. When a PDF has more drawings than fit, Chat names the pages that go as text only.
 
-ChatGPT and Claude can see pictures. Gemini gets text only for now. When an assistant you chose cannot take what you attached, Chat says so and offers the ones that can, for that question. A local model can see them once `"pictures": true` is in `chat.json`. Deep research reads text only.
+ChatGPT and Claude can see pictures. Gemini gets text only for now. When an assistant you chose cannot take what you attached, Chat says so and offers the ones that can. A follow-up stays with them until you choose otherwise. A local model can see them once `"pictures": true` is in `chat.json`. Deep research reads text only.
 
 To keep a question on this computer, choose **On this computer**.
 

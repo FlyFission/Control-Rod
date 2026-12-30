@@ -668,7 +668,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     // The assistant that takes the least sets the limit, so nobody answers from half a document.
     const least = seats?.reduce((a, b) => ((b.room ?? TEXT_ROOM) < (a.room ?? TEXT_ROOM) ? b : a));
     const most = least?.room ?? TEXT_ROOM;
-    const carried = documents.length ? sources.reduce((n, s) => n + s.text.length, 0) : 0;
+    const carried = documents.length ? sources.reduce((n, s) => n + (least?.room ? Buffer.byteLength(s.text) : s.text.length), 0) : 0;
     if (carried > most) conflict(`${least!.name} reads about ${Math.round(most / 2000)} pages at a time. Choose another assistant or attach fewer pages.`);
     const attached = lookup ? [] : [...sources.map(textFile), ...seen];
     const chosen = seats ? seats.map((s) => s.name).join(", ") : body.seat === "challenger" ? options.challenger : options.model;
@@ -753,6 +753,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       const sees = !!seats?.every((s) => s.pictures);
       const room = {
         text: depth === "deep" ? 0 : roomy ? most - carried : LOCAL_TEXT_ROOM,
+        ...(least?.room ? { bytes: true } : {}),
         images: sees && depth !== "deep" ? MAX_FILES - seen.length : 0,
       };
       if (seats && body.challengeOf !== undefined) {

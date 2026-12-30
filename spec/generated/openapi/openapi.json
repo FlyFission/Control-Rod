@@ -15834,7 +15834,7 @@
           "room": {
             "type": "integer",
             "format": "int32",
-            "description": "How much attached text the seat reads in one question, in characters, when that is less than Chat allows."
+            "description": "How much attached text the seat reads in one question, in bytes, when that is less than Chat allows."
           }
         },
         "description": "One assistant Chat can ask. Cloud seats run the vendor's own program under the owner's sign-in."

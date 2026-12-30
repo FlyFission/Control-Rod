@@ -146,7 +146,8 @@ export function atDesk(seat: Seat, desk: Desk): Seat {
       const talk: Message[] = messages.map((m, i) => (i === system ? { ...m, content: m.content + intro(desk) } : m));
       if (system < 0) talk.unshift({ role: "system", content: intro(desk).trim() });
       // What the question already carries counts too, for an assistant that takes less.
-      let left = seat.room ? Math.max(0, Math.min(room.all, seat.room - talk.reduce((n, m) => n + m.content.length, 0))) : room.all;
+      const size = (text: string) => (seat.room ? Buffer.byteLength(text) : text.length);
+      let left = seat.room ? Math.max(0, Math.min(room.all, seat.room - talk.reduce((n, m) => n + size(m.content), 0))) : room.all;
       let wrote = false;
       let reminders = 0;
       for (let round = 0; ; round++) {
@@ -205,7 +206,8 @@ export function atDesk(seat: Seat, desk: Desk): Seat {
             try {
               const found = await look(desk, line);
               text = fit(found, Math.min(room.one, left));
-              left -= text.length;
+              if (size(text) > left) text = fit(found, Math.floor((left * text.length) / size(text)));
+              left -= size(text);
               const links = linksIn(text);
               yield { looked: found.did, ...(links.length ? { links } : {}) };
             } catch (error) {

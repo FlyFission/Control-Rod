@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useMedia } from "../lib/useMedia.js";
@@ -10,7 +10,7 @@ import { again as fetchAgain, attach, without, type Attached } from "../features
 import { Chips, Files, FileView } from "../features/chat/Attachments.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
-import { cannotTake, chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
+import { cannotTake, chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, sizeOf, type Mode } from "../features/chat/seats.js";
 import { Answer, branch, CopyAnswer, Looked, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
 import { CodePage, Status } from "../features/chat/Work.js";
@@ -51,16 +51,9 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const touch = useMedia("(pointer: coarse)");
   const [saved, setSaved] = useState(loadChoice);
-  // Who is asked this once, because the usual ones cannot take what is attached. The usual choice stays saved.
-  const [once, setOnce] = useState<{ mode: Mode; ids: string[] }>();
-  const choice = once ? { ...saved, [once.mode]: once.mode === "chat" ? once.ids[0] : once.ids } : saved;
-  const choose = (next: typeof choice) => {
-    if (once && next[once.mode] === choice[once.mode]) next = { ...next, [once.mode]: saved[once.mode] };
-    else setOnce(undefined);
-    saveChoice(next);
-    setSaved(next);
-    setNotice("");
-  };
+  // Who is asked in this chat instead, because the usual ones cannot take what is attached. The usual choice stays saved.
+  // "usual" is the person's own pick after that, which wins from then on.
+  const [instead, setInstead] = useState<{ mode: Mode; ids: string[] } | "usual">();
   // A new answer, a council or a report is read from its start. A saved chat opens where it ended.
   const follow = useRef<"end" | "question">("end");
   const feed = useRef<HTMLDivElement>(null);
@@ -123,9 +116,29 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const seats = seatsOf(caps);
   const table = draft.sources.length === 1 && /\.tsv$/i.test(draft.sources[0]!.title);
   const mode: Mode = table ? "chat" : draft.mode;
+  // What was attached earlier goes along with a follow-up, as far as it went to a cloud assistant at all.
+  const before = displayed.filter(t => !isPrivate(t, seats)).flatMap(t => t.files ?? []);
+  const own = useMemo(() => sizeOf(table ? [] : draft.sources.map(s => s.text)), [table, draft.sources]);
+  const written = before.reduce((n, f) => n + (f.kind === "text" ? f.size : 0), 0);
+  const carried = { pictures: draft.pictures.length + before.filter(f => f.kind === "image").length, size: { text: own.text + written, bytes: own.bytes + written } };
+  const lacks = (who: typeof seats) => mode === "deep" ? undefined : cannotTake(mode, who, seats, carried.pictures, carried.size);
+  // A follow-up stays with those who answered when the usual ones cannot take what this chat is about.
+  const answered = seats.filter(s => s.ready && (head?.seats ? head.seats.includes(s.id) : head?.model === s.name));
+  const stay = !instead && before.length > 0 && answered.length > 0 && (mode === "council") === (head?.depth === "council") &&
+    lacks(chosen(mode, saved, seats)) && !lacks(answered) ? { mode, ids: answered.map(s => s.id) } : undefined;
+  const once = instead === "usual" ? undefined : instead ?? stay;
+  const choice = once ? { ...saved, [once.mode]: once.mode === "chat" ? once.ids[0] : once.ids } : saved;
+  const choose = (next: typeof choice) => {
+    if (once && next[once.mode] === choice[once.mode]) next = { ...next, [once.mode]: saved[once.mode] };
+    else setInstead("usual");
+    saveChoice(next);
+    setSaved(next);
+    setNotice("");
+  };
   const asked = chosen(mode, choice, seats);
-  const length = table ? 0 : draft.sources.reduce((n, s) => n + s.text.length, 0);
-  const refused = cannotTake(mode, asked, seats, draft.pictures.length, length);
+  const refused = cannotTake(mode, asked, seats, draft.pictures.length, own);
+  const partly = !refused && before.length ? lacks(asked) : undefined;
+  const offer = refused ?? partly;
   const filesOnly = !table && !draft.text.trim() && draft.sources.length + draft.pictures.length > 0;
   // A follow-up keeps looking into the same place until another one, or none, is picked.
   const kept = head?.about ? { id: head.about.id, name: head.about.name } : null;
@@ -291,7 +304,6 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       ...(about ? { about: about.id } : {}),
     }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined);
     update(blank());
-    setOnce(undefined);
     memory.branches.delete(scope);
     follow.current = "question";
     setLeaf(undefined);
@@ -392,9 +404,9 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
       {edit && <p>New version of this question <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
       {notice && <p role="status">{notice}</p>}
-      {refused && <p role="status">{refused.why}{" "}
-        {!!refused.instead.length && <button type="button" className="btn small" onClick={() => { setOnce({ mode, ids: refused.instead.map(s => s.id) }); input.current?.focus(); }}>Ask {names(refused.instead)}</button>}{" "}
-        {!!draft.pictures.length && !!draft.sources.length && <button type="button" className="btn small" onClick={() => { update({ ...draft, ...without(draft, draft.pictures) }); input.current?.focus(); }}>Send the text only</button>}</p>}
+      {offer && <p role="status">{partly ? names(asked) + " will not get everything attached earlier in this chat." : offer.why}{" "}
+        {!!offer.instead.length && <button type="button" className="btn small" onClick={() => { setInstead({ mode, ids: offer.instead.map(s => s.id) }); input.current?.focus(); }}>Ask {names(offer.instead)}</button>}{" "}
+        {refused && !!draft.pictures.length && !!draft.sources.length && !cannotTake(mode, asked, seats, 0, own) && <button type="button" className="btn small" onClick={() => { update({ ...draft, ...without(draft, draft.pictures) }); input.current?.focus(); }}>Send the text only</button>}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
       {elsewhere && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
       <input ref={picker} type="file" multiple hidden aria-label="Choose files" onChange={e => {
@@ -437,7 +449,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       </form>
       <div className="chat-hint">
         {/* The answer above says who is being asked. This line is about the next question. */}
-        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)), about?.name, length)}</span>
+        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)), about?.name, own.text)}</span>
       </div>
     </div>
 

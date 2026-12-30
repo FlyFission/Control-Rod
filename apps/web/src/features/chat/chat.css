@@ -285,3 +285,17 @@
   .chat-modes { order: -1; width: 100%; }
   .chat-modes button { flex: 1; padding-inline: 4px; }
 }
+
+.chat-voice { padding: 8px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); font-size: var(--fs-small); max-height: 26dvh; overflow: auto; }
+.chat-voice p { margin: 0 0 6px; color: var(--text-2); }
+.chat-voice > div, .chat-auto-read { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; }
+.chat-auto-read { margin: 6px 0; font-size: var(--fs-small); }
+.chat-auto-read input { width: auto; accent-color: var(--accent); }
+.chat-voice select { max-width: 12rem; min-height: 36px; font: inherit; color: var(--text); background: var(--ground); border: 1px solid var(--line-2); border-radius: 6px; }
+.chat-voice-toggle[aria-expanded=true] { color: var(--text); border-color: var(--accent); }
+@container (max-width: 530px) {
+  .chat-controls .chat-menu { flex: 1; min-width: 0; }
+  .chat-controls .chat-web { padding-inline: 7px; }
+  .chat-voice select { max-width: 48%; }
+}
+.chat-basis { display: block; margin-top: 10px; color: var(--text-2); font-size: var(--fs-small); }

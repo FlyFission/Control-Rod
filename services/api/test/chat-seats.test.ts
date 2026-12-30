@@ -1,8 +1,8 @@
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
 import { ChatFailure } from "../src/chat/local.js";
 import { firstObject, leadsAway, linksIn, samePage, unlink, type Ask, type Part, type Seat } from "../src/chat/seats.js";
-import { tracksFrom } from "../src/chat/panel.js";
+import { council, listen, tracksFrom, type Table } from "../src/chat/panel.js";
 
 let h: Harness, cookie: string;
 type Asked = Ask & { id: string };
@@ -115,6 +115,169 @@ test("council answers are blind, a failed seat is shown, and the second round hi
   expect(secondRound.map(user).join()).not.toMatch(/Alpha|Beta/);
   expect(turn.answer).toContain("The council agrees.");
   expect(turn.answer).toContain("Combined by Alpha. Gamma did not finish.");
+});
+
+test("a failed critique is absent from both leads, the saved replies, links and replay", async () => {
+  script = async function* (a) {
+    if (system(a).includes("testing answers")) {
+      if (a.id === "alpha") {
+        yield { looked: "Read src/pump.ts lines 3 to 3" };
+        yield { link: { url: "https://example.org/discard", title: "unfinished" } };
+        throw new ChatFailure("Synthetic failure https://example.org/diagnostic");
+      }
+      yield { link: { url: "https://example.org/keep", title: "completed" } };
+      yield { text: "Answer A missed a timeout." };
+    } else if (system(a).includes("Set out what")) {
+      if (a.id === "alpha") throw new ChatFailure("Lead unavailable");
+      yield { text: "They disagree." };
+    } else yield { text: a.id + " view" };
+  };
+  const { turn, events } = await ask({ depth: "council", seats: ["alpha", "beta"], challenge: true, web: true });
+  expect(asked.map(a => a.id)).toEqual(["alpha", "beta", "alpha", "beta", "alpha", "beta"]);
+  for (const lead of asked.slice(-2)) {
+    expect(user(lead)).not.toContain("Synthetic failure");
+    expect(user(lead)).not.toContain("Read src/pump.ts");
+    expect(user(lead)).toContain("alpha view");
+    expect(user(lead)).toContain("beta view");
+    expect(user(lead)).toContain("Alpha's answer missed a timeout.");
+  }
+  expect(turn.state).toBe("completed");
+  expect(turn.replies[0].challenge).toBeUndefined();
+  expect(turn.looked).toEqual(["Alpha: Read src/pump.ts lines 3 to 3"]);
+  expect(events).toContain('"kind":"look"');
+  expect(turn.replies[1].challenge).toBe("Alpha's answer missed a timeout.");
+  expect(turn.links.map((l: any) => l.url)).toEqual(["https://example.org/keep"]);
+  expect(turn.answer).toContain("1 of 2 critiques completed");
+  expect(turn.answer).toContain("Missing critique from Alpha");
+  expect(turn.answer).toContain("Combined by Beta.");
+  expect(events).not.toMatch(/Synthetic failure|discard|diagnostic/);
+  expect(events.match(/1 of 2 critiques completed/g)).toHaveLength(1);
+});
+
+test("a completed critique and its distinct sources survive Stop while a peer is still working", async () => {
+  script = async function* (a) {
+    if (!system(a).includes("testing answers")) {
+      yield { text: a.id + " view" };
+    } else if (a.id === "alpha") {
+      for (let i = 0; i < 201; i++) yield { link: { url: "https://example.org/first#" + i, title: "First" } };
+      yield { link: { url: "https://example.org/second", title: "Second" } };
+      yield { text: "Completed critique" };
+    } else {
+      yield { link: { url: "https://example.org/pending", title: "Pending" } };
+      await new Promise<void>(resolve => a.signal.addEventListener("abort", () => resolve(), { once: true }));
+    }
+  };
+  const id = (await post("threads")).json().id;
+  const r = await post(`threads/${id}/turns`, {
+    requestKey: "stop-review", question: "go", depth: "council", seats: ["alpha", "beta"], challenge: true, web: true,
+  });
+  const url = "turns/" + r.json().turnId;
+  try {
+    await expect.poll(async () => (await read(url)).json().replies?.[0]?.challenge).toBe("Completed critique");
+  } finally {
+    await post(url + "/cancel");
+  }
+  const saved = (await read(url)).json();
+  expect(saved.state).toBe("cancelled");
+  expect(saved.replies[0].challenge).toBe("Completed critique");
+  expect(saved.replies[1].challenge).toBeUndefined();
+  expect(saved.links.map((l: any) => l.title)).toEqual(["First", "Second"]);
+});
+
+test("blank and oversized critiques leave only original answers, even if both leads fail", async () => {
+  script = async function* (a) {
+    if (system(a).includes("testing answers")) yield { text: a.id === "alpha" ? " " : "x".repeat(65_537) };
+    else if (system(a).includes("Set out what")) throw new Error("Unavailable");
+    else yield { text: a.id + " view" };
+  };
+  const { turn, events } = await ask({ depth: "council", seats: ["beta", "alpha"], challenge: true });
+  expect(turn.answer).toContain("0 of 2 critiques completed. Missing critique from Beta, Alpha.");
+  expect(turn.answer).toContain("Only the original answers");
+  expect(turn.answer).toContain("could not be combined");
+  expect(events).not.toMatch(/"kind":"challenge"|empty answer|character limit/);
+  for (const lead of asked.slice(-2)) {
+    expect(system(lead)).toContain("challenge round was incomplete");
+    expect(user(lead)).not.toContain("after testing");
+  }
+});
+
+test("a partial lead cannot hide incomplete coverage or trigger another synthesis", async () => {
+  script = async function* (a) {
+    if (system(a).includes("testing answers")) throw new ChatFailure("Reviewer timed out");
+    if (system(a).includes("Set out what")) {
+      yield { text: "Partway" };
+      throw new ChatFailure("Lead interrupted");
+    }
+    yield { text: a.id + " view" };
+  };
+  const { turn } = await ask({ depth: "council", seats: ["alpha", "beta"], challenge: true });
+  expect(turn.state).toBe("failed");
+  expect(turn.answer).toMatch(/^\*0 of 2 critiques completed[\s\S]+Partway$/);
+  expect(asked).toHaveLength(5);
+});
+
+test.each(["abort", "storage", "lookup storage"])("challenge %s stops the turn before synthesis", async (cause) => {
+  const ctrl = new AbortController();
+  const failure = new Error(cause);
+  let writes = 0;
+  const table: Table = {
+    signal: ctrl.signal, replies: [], moved: new Set(),
+    async emit(step) {
+      if ((step.kind === "challenge" || step.kind === "look") && ++writes === 1) throw failure;
+      if (step.kind === "delta" && step.seat)
+        table.replies.find(r => r.seat === step.seat)!.text += step.text;
+    },
+  };
+  asked.length = 0;
+  script = async function* (a) {
+    if (a.messages[0]?.content.includes("testing answers")) {
+      if (cause === "abort") ctrl.abort(failure);
+      if (cause === "lookup storage") yield { looked: "Read src/pump.ts lines 3 to 3" };
+    }
+    yield { text: "answer" };
+  };
+  await expect(council(table, [seat("alpha", "Alpha", "A"), seat("beta", "Beta", "B")], {
+    question: { role: "user", content: "Question" }, messages: [], citations: [], web: false, challenge: true,
+  })).rejects.toBe(failure);
+  expect(writes).toBe(cause === "abort" ? 0 : 1);
+  expect(asked.some(a => a.messages[0]?.content.includes("Set out what"))).toBe(false);
+});
+
+test("a quiet seat's deadline ends that review without aborting the parent turn", async () => {
+  const ctrl = new AbortController();
+  script = async function* (a) {
+    await new Promise<void>(resolve => a.signal.addEventListener("abort", () => resolve(), { once: true }));
+    yield { text: "Too late" };
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const result = listen(seat("alpha", "Alpha", "A"), [], false, ctrl.signal);
+    const check = expect(result).rejects.toThrow("went quiet");
+    await vi.advanceTimersByTimeAsync(300_001);
+    await check;
+    expect(ctrl.signal.aborted).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an oversized answer explains recovery and cannot contribute to the comparison", async () => {
+  script = async function* (a) {
+    if (a.id === "alpha") {
+      yield { text: "Incomplete view" };
+      yield { text: "x".repeat(65_536) };
+    } else yield { text: a.id + " view" };
+  };
+  const { turn } = await ask({ depth: "council", seats: ["alpha", "beta", "gamma"] });
+  expect(turn.replies[0]).toMatchObject({ state: "failed", text: "Incomplete view" });
+  expect(turn.replies[0].reason).toMatch(/65,536.*incomplete.*one section/);
+  expect(user(asked.at(-1)!)).not.toContain("Incomplete view");
+  expect(turn.answer).not.toContain("critiques completed");
+  expect(asked).toHaveLength(4);
+  for (const size of [65_535, 65_536]) {
+    script = async function* () { yield { text: "x".repeat(size) }; };
+    await expect(listen(seat("beta", "Beta", "B"), [], false, new AbortController().signal)).resolves.toHaveLength(size);
+  }
 });
 
 test("the terminal's second opinion goes to the other assistant without the first answer", async () => {

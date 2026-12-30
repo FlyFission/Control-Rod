@@ -1,6 +1,6 @@
 # Chat
 
-**Scope** · Chat is on by default and is the first screen once an assistant is ready. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job, and Chat cannot approve, sign, import or change anything.
+**Scope** · Chat opens by default, including when assistants need setup. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job, and Chat cannot approve, sign, import or change anything.
 
 ## Your assistants
 
@@ -14,6 +14,14 @@ Chat finds the assistants already signed in on the computer that runs Control Ro
 | On this computer | Ollama, or another local model server | None |
 
 An assistant that is not ready is listed with the one thing it needs. The line under the message box always says which companies the next question goes to.
+
+## Voice
+
+Open **Voice** and choose an installed English voice and reading speed. Use **Preview** to hear it. Select **Read new replies aloud in this chat** before sending, or tap **Listen** on an answer. **Stop audio** interrupts playback. Keep the written answer open for code, links and citations. A link alone does not establish that the assistant visited it.
+
+**Dictate** listens for one question. Your browser may send audio to its speech service even when the text goes to a local assistant. Use typing for sensitive material. Review the transcript and press **Send**. If recognition is unavailable or denied, use your keyboard's dictation feature or type. If automatic playback is blocked, tap **Listen**. Playback requires a voice the browser identifies as local.
+
+For a device check, try an ordinary question, interrupt playback, reopen the chat and confirm old answers stay silent. Repeat on the phone from the Home Screen icon and test microphone denial.
 
 ## Three ways to ask
 

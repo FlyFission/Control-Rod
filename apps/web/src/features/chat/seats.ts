@@ -22,10 +22,16 @@ export function seatsOf(caps: Caps | undefined): Seat[] {
 
 const KEY = "cr.chat-choice";
 const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").slice(0, 4) : undefined);
+// An explicitly empty or unreadable roster must never select the default cloud assistants.
+function councilIds(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && !!id.trim()))].slice(0, 4);
+}
 export function loadChoice(): Choice {
   try {
     const v = JSON.parse(readString(KEY) ?? "{}") as Record<string, unknown>;
-    const council = list(v.council);
+    const council = councilIds(v.council);
     const deep = list(v.deep);
     return {
       ...(typeof v.chat === "string" ? { chat: v.chat } : {}),
@@ -46,7 +52,7 @@ export function chosen(mode: Mode, choice: Choice, seats: Seat[]): Seat[] {
   if (mode === "chat") return choice.chat === undefined ? ready.slice(0, 1) : ready.filter(s => s.id === choice.chat);
   // Research starts with Claude writing and ChatGPT checking, because ChatGPT opens the PDF files that standards and filings come in.
   const usual = ready.filter(s => s.place === "cloud").sort((a, b) => mode === "deep" ? Number(b.id === "claude") - Number(a.id === "claude") : 0);
-  const wanted = choice[mode];
+  const wanted = mode === "council" ? councilIds(choice.council) : choice.deep;
   const picked = wanted ? wanted.flatMap(id => ready.filter(s => s.id === id)) : usual.length > 1 ? usual : ready;
   return (mode === "deep" ? picked.filter(s => s.web) : picked).slice(0, 4);
 }

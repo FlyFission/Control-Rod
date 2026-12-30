@@ -78,7 +78,10 @@ export function useVoice(scope: string, active: { thread: string; turn: Turn; re
     };
   }, [scope, stop]);
   useEffect(() => { if (!allowed) stop(); }, [allowed, stop]);
-  const token = active?.thread ? active.readback : undefined;
+  // Turning off audio takes effect even before the server assigns a thread ID.
+  // Only the initial handoff to the new thread may carry the unused token.
+  const token = active?.readback;
+  const attached = !!active?.thread;
   const disable = () => { if (token) token.consumed = true; };
   useEffect(() => {
     if (!token) return;
@@ -86,9 +89,9 @@ export function useVoice(scope: string, active: { thread: string; turn: Turn; re
     document.addEventListener("visibilitychange", discard);
     return () => {
       document.removeEventListener("visibilitychange", discard);
-      token.consumed = true;
+      if (attached) token.consumed = true;
     };
-  }, [token]);
+  }, [token, attached]);
 
   const speak = useCallback((text: string) => {
     stop();

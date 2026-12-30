@@ -106,12 +106,18 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
   // The default head and an explicit selection of that same answer own one draft.
   // Keep the previous draft on its branch during a blind check, even on refusal.
   const draftKey = scope + (head?.turnId || (preview?.turn.challengeOf ? leaf || last?.turnId : leaf) || "");
+  // Only migration can retarget an unfinished read. Switching versions must
+  // neither move the files to the other answer nor switch back on completion.
+  const readTarget = useRef<string | undefined>(undefined);
+  const visibleKey = useRef(draftKey);
   // A person may start typing before the first thread snapshot or turn acknowledgement.
   // Move that provisional draft once, never between two known answer IDs.
   useLayoutEffect(() => {
+    visibleKey.current = draftKey;
     if (unavailable || draftKey === scope || !head?.turnId) return;
     const early = memory.drafts.get(scope);
     if (early && !memory.drafts.has(draftKey)) {
+      if (readTarget.current === scope) readTarget.current = draftKey;
       memory.drafts.set(draftKey, early);
       memory.drafts.delete(scope);
       repaintDraft();
@@ -241,23 +247,33 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
   }, []);
   /** Adds to whatever is in the draft once reading ends, so typing can go on meanwhile. */
   async function bring(files: File[]) {
-    if (!files.length || reading) return;
+    if (!files.length || reading || readTarget.current) return;
+    readTarget.current = draftKey;
+    // Give a files-only draft a place in the provisional migration too.
+    if (!memory.drafts.has(draftKey)) memory.drafts.set(draftKey, draft);
     setReading(true);
     setNotice(files.length === 1 ? "Reading " + (files[0]!.name || "the file") + "…" : "Reading " + files.length + " files…");
     const { next, problems } = await attach(files, draft);
     settle(next, problems.join(" "), draft);
   }
   function settle(attached: Attached, problem: string, before?: Attached) {
-    const now = memory.drafts.get(draftKey) ?? blank();
+    const key = readTarget.current ?? draftKey;
+    readTarget.current = undefined;
+    const now = memory.drafts.get(key) ?? blank();
     // attach appends to its starting snapshot. Keep removals and PDF page edits
     // made during the read by taking only the newly appended files from it.
-    update({
+    const next = {
       ...now,
       sources: before ? [...now.sources, ...attached.sources.slice(before.sources.length)] : attached.sources,
       pictures: before ? [...now.pictures, ...attached.pictures.slice(before.pictures.length)] : attached.pictures,
-    });
+    };
+    if (visibleKey.current === key && draftKey === key) update(next);
+    else {
+      memory.drafts.set(key, next);
+      repaintDraft();
+    }
     setReading(false);
-    setNotice(problem);
+    setNotice(visibleKey.current === key ? problem : "");
   }
   function select(id: string) {
     if (busy) return;
@@ -438,9 +454,9 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
               {t !== head && hasDraft(memory.drafts.get(scope + t.turnId)) &&
                 <button className="link" disabled={busy} onClick={() => select(t.turnId)}>Resume draft</button>}
               {t === head && followUp && <button className="link" disabled={busy} onClick={() => select(followUp.turnId)}>Show follow-up</button>}
-              <button className="link" disabled={busy} onClick={() => again(t)}>{complete ? "Edit or retry" : "Retry"}</button>
+              <button className="link" disabled={busy || reading} onClick={() => again(t)}>{complete ? "Edit or retry" : "Retry"}</button>
               {complete && !kind && !t.lookup && chosen("council", choice, seats).length > 1 &&
-                <button className="link" disabled={busy} onClick={() => again(t, "council")}>Ask the council</button>}
+                <button className="link" disabled={busy || reading} onClick={() => again(t, "council")}>Ask the council</button>}
               {complete && <button className="link" onClick={() => inspect(t, "Brief")}>Write a brief</button>}
             </footer>}
           </article>;

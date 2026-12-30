@@ -53,7 +53,7 @@ type Said = { question: string; answer: string; files?: FileRef[] };
  * Earlier questions and answers as messages, each with what was attached to it, so a follow-up can still
  * be about the file. The newest files go first. One that no longer fits is named, never silently dropped.
  */
-export async function recall(q: Db | Tx, turns: Said[], room: { text: number; images: number; bytes?: boolean }): Promise<Message[]> {
+export async function recall(q: Db | Tx, turns: Said[], room: { text: number; images: number; bytes?: boolean; onMissing?: () => never }): Promise<Message[]> {
   let { text, images } = room;
   // A program that cuts by bytes takes less text in other alphabets.
   const sizes = room.bytes
@@ -61,7 +61,12 @@ export async function recall(q: Db | Tx, turns: Said[], room: { text: number; im
     : new Map<string, number>();
   const size = (f: FileRef) => sizes.get(f.id) ?? f.size;
   const wanted = new Set<string>();
-  for (const f of turns.toReversed().flatMap((t) => t.files ?? [])) {
+  // If the second opinion follows the basis directly, include their shared file only
+  // once, on the latest turn. Charge its bytes and image slot only there as well.
+  const latest = new Map<string, Said>();
+  for (const t of turns) for (const f of t.files ?? []) latest.set(f.id, t);
+  const refs = (t: Said) => (t.files ?? []).filter((f) => latest.get(f.id) === t);
+  for (const f of turns.toReversed().flatMap(refs)) {
     if (f.kind === "image" ? images > 0 : size(f) <= text) {
       wanted.add(f.id);
       if (f.kind === "image") images--;
@@ -73,8 +78,9 @@ export async function recall(q: Db | Tx, turns: Said[], room: { text: number; im
     : [];
   const bodies = new Map(rows.map((r) => [r.id, r.body]));
   return turns.flatMap((t): Message[] => {
-    const files = (t.files ?? []).map((f) => ({ ...f, body: bodies.get(f.id) }));
+    const files = refs(t).map((f) => ({ ...f, body: bodies.get(f.id) }));
     const lost = files.filter((f) => !f.body).map((f) => f.title);
+    if (lost.length) room.onMissing?.();
     return [
       asking(
         t.question + (lost.length ? `\n\n[Attached then, not included now: ${lost.join(", ")}]` : ""),

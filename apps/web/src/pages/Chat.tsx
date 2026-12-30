@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { RetryAnswer } from "../features/chat/RetryAnswer.js";
+import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Workspace.js";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
 import { useActiveProject } from "../lib/projects.js";
@@ -8,6 +10,7 @@ import { blank, running, threadKey, useChat, type About, type Draft } from "../f
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
 import { again as fetchAgain, attach, without, type Attached } from "../features/chat/attach.js";
 import { Chips, Files, FileView } from "../features/chat/Attachments.js";
+import { useVoice } from "../features/chat/Voice.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
 import { cannotTake, chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, sizeOf, type Mode } from "../features/chat/seats.js";
@@ -32,13 +35,14 @@ export function Chat() {
   const session = useChat();
   const { threadId = "" } = useParams({ strict: false });
   const project = useActiveProject()?.id ?? "";
+  const resumeKey = useResumeKey(threadId);
   if (session?.loading) return <p role="status">Checking Chat availability…</p>;
   if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
   const scope = JSON.stringify([project, threadId]);
-  return <Conversation key={scope} thread={threadId} scope={scope} />;
+  return <Conversation key={scope} thread={threadId} scope={scope} resumeKey={resumeKey} />;
 }
 
-function Conversation({ thread, scope }: { thread: string; scope: string }) {
+function Conversation({ thread, scope, resumeKey }: { thread: string; scope: string; resumeKey: string | undefined }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -148,7 +152,16 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const search = choice.web && (!read || searchAgain);
   const web = mode !== "deep" && !about && search && asked.some(s => s.web);
   const enough = table || asked.length >= (mode === "council" ? 2 : 1);
-  const ready = enough && !busy && !waiting;
+  const voice = useVoice(scope, active, !unavailable && !waiting,
+    words => update({ ...draft, text: [draft.text.trimEnd(), words].filter(Boolean).join(" "), pasted: true }),
+    () => input.current?.focus());
+  const [readReplies, setReadReplies] = useState(() => !!active?.readback && !active.readback.consumed);
+  const missing = mode === "council" ? saved.council?.flatMap((id, i) => {
+    const seat = seats.find(s => s.id === id);
+    return seat?.ready ? [] : [seat?.name ?? `Saved assistant ${i + 1}`];
+  }) ?? [] : [];
+  const reduced = missing.length > 0 && enough;
+  const sendOnce = useRef<HTMLButtonElement>(null);
   const savedScroll = memory.scroll.get(scope);
   const restored = useRef(false);
 
@@ -230,11 +243,17 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     setReading(true);
     setNotice(files.length === 1 ? "Reading " + (files[0]!.name || "the file") + "…" : "Reading " + files.length + " files…");
     const { next, problems } = await attach(files, draft);
-    settle(next, problems.join(" "));
+    settle(next, problems.join(" "), draft);
   }
-  function settle(attached: Attached, problem: string) {
+  function settle(attached: Attached, problem: string, before?: Attached) {
     const now = memory.drafts.get(draftKey) ?? blank();
-    update({ ...now, sources: attached.sources, pictures: attached.pictures });
+    // attach appends to its starting snapshot. Keep removals and PDF page edits
+    // made during the read by taking only the newly appended files from it.
+    update({
+      ...now,
+      sources: before ? [...now.sources, ...attached.sources.slice(before.sources.length)] : attached.sources,
+      pictures: before ? [...now.pictures, ...attached.pictures.slice(before.pictures.length)] : attached.pictures,
+    });
     setReading(false);
     setNotice(problem);
   }
@@ -248,6 +267,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     setJump(false);
   }
   function openThread(id: string) {
+    voice.stop();
     show(null);
     if (!busy) run.clear();
     if (id) void navigate({ to: "/chat/$threadId", params: { threadId: id } });
@@ -259,7 +279,9 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     input.current?.focus();
   }
   function inspect(t: Turn, view: View) { setTarget(t); show(view); }
-  function send() {
+  function send(reducedConfirmed = false) {
+    if (voice.listening) return;
+    voice.stop();
     const q = draft.text.trim() || (filesOnly ? JUST_FILES : "");
     if (!q) return;
     if (!draft.pasted && q.startsWith("/")) {
@@ -289,6 +311,15 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       else show("Assistants");
       return;
     }
+    // Enter moves focus to the explicit one-time action. Never remember consent across drafts.
+    if (reduced && !reducedConfirmed) {
+      sendOnce.current?.focus();
+      return;
+    }
+    if (mode === "council" && (reducedConfirmed !== reduced || qc.getQueryData(["chat", "capabilities"]) !== caps)) {
+      setNotice("Assistants changed. Check who is ready before sending.");
+      return;
+    }
     if (new TextEncoder().encode(q).length > 8192) {
       setNotice("Shorten the question to 8 KiB of text or attach it instead.");
       return;
@@ -302,7 +333,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       ...(draft.sources.length ? { sources: draft.sources } : {}),
       ...(draft.pictures.length ? { pictures: draft.pictures } : {}),
       ...(about ? { about: about.id } : {}),
-    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined);
+    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported);
     update(blank());
     memory.branches.delete(scope);
     follow.current = "question";
@@ -351,7 +382,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         else if (up || gap > 64) setJump(true);
       }}>
       {waiting ? <p role="status">Opening conversation…</p> : !displayed.length ?
-        <div className="chat-empty"><h2>What would you like to know?</h2>
+        <div className="chat-empty"><ContinueWork open={openThread}><h2>What would you like to know?</h2>
           {seats.some(s => s.ready) ? <div className="chat-starters">
             {STARTERS.filter(s => s.mode === "chat" || chosen(s.mode, choice, seats).length >= (s.mode === "council" ? 2 : 1)).map(s =>
               <button key={s.mode} type="button" onClick={() => { update({ ...draft, text: s.text, mode: s.mode }); input.current?.focus(); }}>
@@ -359,7 +390,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             {caps?.enabled && caps.work && <button type="button" onClick={() => { update({ ...draft, text: NEXT, mode: "chat", about: WORK }); input.current?.focus(); }}>
               <small>My work</small>{NEXT}</button>}
           </div> : <p>No assistant is ready yet. <button className="link" onClick={() => show("Assistants")}>Set up assistants</button></p>}
-        </div> :
+        </ContinueWork></div> :
         displayed.map(t => {
           const live = preview?.turn === t ? preview : undefined;
           const siblings = versions.get(t.parentTurnId)!;
@@ -387,8 +418,20 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             {council ? <SeatAnswers turn={t} steps={live?.steps} openPlace={openPlace} /> : <ResearchNotes turn={t} steps={live?.steps} />}
             <Looked turn={t} />
             <Links links={t.links} />
+            {complete && !t.lookup && <small className="chat-basis">
+              {t.citations.length ? "Selected passages included. " : ""}
+              {t.links?.length ? "Links can include pages the assistant did not open." :
+                t.web ? "Web enabled. No links returned." : "No web search requested."}
+            </small>}
+            {t === head && !preview && !edit && !busy && !elsewhere && !voice.listening && !reading && !t.files?.length && !t.about && !hasDraft(draft) && <RetryAnswer turn={t} thread={thread} onStart={() => {
+              memory.branches.delete(scope);
+              setLeaf(undefined);
+              follow.current = "question";
+            }} />}
             {!running(t) && <footer className="chat-actions">
               {t.answer && <CopyAnswer text={t.answer} />}
+              {complete && t.answer && voice.supported && <button className="link" type="button"
+                onClick={() => voice.speak(t.answer)}>Listen</button>}
               {t !== head && hasDraft(memory.drafts.get(scope + t.turnId)) &&
                 <button className="link" disabled={busy} onClick={() => select(t.turnId)}>Resume draft</button>}
               {t === head && followUp && <button className="link" disabled={busy} onClick={() => select(followUp.turnId)}>Show follow-up</button>}
@@ -401,7 +444,13 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         })}
     </div>
     <div className="chat-bottom">
+      {thread && snapshot.isSuccess && turns.length > 0 && <TaskShortcut thread={thread} resumeKey={resumeKey} />}
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
+      {!busy && missing.length > 0 && <p role="status" id="council-availability">
+        {missing.join(", ")} unavailable. {enough ? `Ask just ${names(asked)} this time?` :
+          "Choose at least two ready assistants or reconnect."}{" "}
+        <button type="button" className="link" onClick={() => show("Assistants")}>Check assistants</button>
+      </p>}
       {edit && <p>New version of this question <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
       {notice && <p role="status">{notice}</p>}
       {offer && <p role="status">{partly ? names(asked) + " will not get everything attached earlier in this chat." : offer.why}{" "}
@@ -409,6 +458,11 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         {refused && !!draft.pictures.length && !!draft.sources.length && !cannotTake(mode, asked, seats, 0, own) && <button type="button" className="btn small" onClick={() => { update({ ...draft, ...without(draft, draft.pictures) }); input.current?.focus(); }}>Send the text only</button>}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
       {elsewhere && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
+      {voice.controls}
+      {voice.open && voice.supported && <label className="chat-auto-read">
+        <input type="checkbox" checked={readReplies} onChange={e => { voice.stop(); if (!e.target.checked) voice.disable(); setReadReplies(e.target.checked); }} />
+        Read new replies aloud in this chat
+      </label>}
       <input ref={picker} type="file" multiple hidden aria-label="Choose files" onChange={e => {
         const files = [...(e.target.files ?? [])];
         e.target.value = "";
@@ -430,7 +484,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             } else update({ ...draft, pasted: true });
           }}
           onDrop={() => update({ ...draft, pasted: true })}
-          onChange={e => update({ ...draft, text: e.target.value, pasted: !!e.target.value && !!draft.pasted })}
+          onChange={e => { if (voice.listening) voice.stop(); update({ ...draft, text: e.target.value, pasted: !!e.target.value && !!draft.pasted }); }}
           onKeyDown={e => {
             // A touch keyboard has no Shift+Enter: there Return starts a new line and the button sends.
             if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -443,13 +497,18 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table}
             web={search} setWeb={on => { if (read) setSearchAgain(on); if (!read || on) choose({ ...choice, web: on }); }}
             about={about} look={caps?.enabled && caps.work ? next => { update({ ...draft, about: next }); input.current?.focus(); } : undefined} />
-          {busy ? stopButton :
-            <button type="submit" className="btn primary" disabled={reading || !!refused || !(draft.text.trim() || filesOnly) || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
+          {voice.trigger}
+          {busy ? stopButton : reduced ?
+            <button key={JSON.stringify(asked.map(s => s.id))} ref={sendOnce} type="button" className="btn primary"
+              aria-describedby="council-availability" disabled={voice.listening || reading || !!refused || !(draft.text.trim() || filesOnly) || waiting}
+              onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
+              onClick={() => send(true)}>Send to {asked.length} once</button> :
+            <button type="submit" className="btn primary" disabled={voice.listening || reading || !!refused || !(draft.text.trim() || filesOnly) || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
         </div>
       </form>
       <div className="chat-hint">
         {/* The answer above says who is being asked. This line is about the next question. */}
-        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)), about?.name, own.text)}</span>
+        <span>{voice.open && !busy && "Text · "}{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)), about?.name, own.text)}</span>
       </div>
     </div>
 

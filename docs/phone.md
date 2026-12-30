@@ -47,7 +47,7 @@ Open it from the new icon. It keeps its own sign-in, so it may ask for the passk
 
 ## Your assistants
 
-Chat is the first screen once an assistant is ready. ChatGPT, Claude and Gemini answer through the sign-ins on your computer, so the phone needs none. [chat-pilot.md](chat-pilot.md) covers signing in and choosing. Until then the Home Screen app opens the Board.
+Chat opens first when enabled. ChatGPT, Claude and Gemini answer through the sign-ins on your computer, so the phone needs none. [chat-pilot.md](chat-pilot.md) covers signing in and choosing. If no assistant is ready, choose **Set up assistants** from Chat.
 
 ## Verify the handoff
 

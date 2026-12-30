@@ -234,6 +234,8 @@ describe("PR receipt", () => {
     const v = await verifyBundleText(JSON.stringify(sealed), { receiptText: res.markdown! });
     expect(v.code, v.lines.join("\n")).toBe(0);
     expect(v.lines.join("\n")).toContain("Acceptance link holds");
+    expect(v.lines.join("\n")).toContain("This offline check does not read the current issue or base branch.");
+    expect(v.lines.join("\n")).not.toContain("The standalone check's criteria");
     // Editing the verdict, the checker or the accepting person invalidates the receipt.
     const md = res.markdown!;
     expect(md).toContain("**PASS**");

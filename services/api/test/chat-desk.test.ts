@@ -35,6 +35,7 @@ beforeAll(async () => {
   mkdirSync(path);
   g("init", "-q", "-b", "main");
   put("src/pump.ts", "\n// Pump head\nexport const limit = 3;\nexport function head() {\n  return limit;\n}\n");
+  put("old/retired.ts", "historical version");
   put(".env", `TOKEN=${TOKEN}\n`);
   put("certs/site.pem", KEY);
   put("notes/key.md", `Before\n${KEY}\nAfter ${TOKEN}\n`);
@@ -43,6 +44,7 @@ beforeAll(async () => {
   g("add", "-A", "-f");
   g("commit", "-qm", "First version");
   put("src/pump.ts", "\n// Pump head\nexport const limit = 4;\nexport function head() {\n  return limit;\n}\n");
+  g("rm", "-q", "old/retired.ts");
   put(".env", "TOKEN=changed-value-123456\n");
   g("commit", "-qam", "Raise the limit");
   // Neither committed nor followed: the first shows only as a change, the second never.
@@ -229,6 +231,44 @@ test("the owner picks a repository, and the answer keeps its version and what wa
   expect((await get(`turns/${turn.turnId}/page?path=pump.ts&line=3`)).json().path).toBe("src/pump.ts");
   const both = await send({ seats: ["alpha", "beta"], depth: "council", about });
   expect(both.turn.looked).toEqual(expect.arrayContaining(["Alpha: Read src/pump.ts lines 3 to 3", "Beta: Read src/pump.ts lines 3 to 3"]));
+});
+
+test("a historical citation follows the commit read, even after deleting the file and moving the branch", async () => {
+  const about = (await get("places")).json().places[1].id;
+  const original = g("rev-parse", "HEAD~1");
+  g("branch", "prior", original);
+  script = (_a, round) => round === 0
+    ? ["```look\nread src/pump.ts:3-3 at:prior\nread old/retired.ts at:prior\n```"]
+    : ["It was 3 (`pump.ts:3`, `retired.ts:1`)."];
+  const { id } = (await post("threads")).json();
+  const { turnId } = (await post(`threads/${id}/turns`, { seats: ["alpha", "beta"], depth: "council", about,
+    question: "What was the limit?", requestKey: "prior-version" })).json();
+  const events = (await get(`turns/${turnId}/events?after=0`)).body;
+  expect(events).not.toContain('"sourceReads"');
+  const turn = (await get("turns/" + turnId)).json();
+  expect(turn.state).toBe("completed");
+  expect(turn).not.toHaveProperty("sourceReads");
+  expect((await get("threads/" + id)).json().turns[0]).not.toHaveProperty("sourceReads");
+  expect(turn.looked).toContain(`Alpha: Read src/pump.ts@${original.slice(0, 12)} lines 3 to 3`);
+  g("branch", "-f", "prior", "HEAD");
+  for (const path of ["src/pump.ts", "pump.ts", "pump.ts@" + original.slice(0, 12)]) {
+    const shown = (await get(`turns/${turnId}/page?path=${path}&line=3&commit=HEAD`)).json();
+    expect(shown.commit).toBe(original);
+    expect(shown.lines[2]).toBe("export const limit = 3;");
+  }
+  expect((await get(`turns/${turnId}/page?path=retired.ts&line=1`)).json()).toMatchObject({
+    path: "old/retired.ts", commit: original, lines: ["historical version"],
+  });
+});
+
+test("unqualified citations cannot silently choose between revisions read for the same lines", async () => {
+  const about = (await get("places")).json().places[1].id;
+  script = (_a, round) => round === 0
+    ? ["```look\nread src/pump.ts:3-3 at:HEAD~1\nread src/pump.ts:3-4\n```"]
+    : ["Two versions (`pump.ts:3`)."];
+  const { turn } = await send({ seats: ["alpha"], about });
+  expect((await get(`turns/${turn.turnId}/page?path=pump.ts&line=3`)).statusCode).toBe(404);
+  expect((await get(`turns/${turn.turnId}/page?path=src/pump.ts&line=4`)).json().commit).toBe(g("rev-parse", "HEAD"));
 });
 
 test("looking into work keeps the web off, and a place that is not on the list is refused", async () => {

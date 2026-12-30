@@ -218,7 +218,32 @@ export async function named(repo: Repo, file: string, read: string[], ref?: stri
   return one && !others.length ? one : path;
 }
 
-export type Page = { path: string; commit: string; from: number; to: number; total: number; lines: string[] };
+export type SourceRead = { path: string; commit: string; from: number; to: number };
+export type Page = SourceRead & { total: number; lines: string[] };
+
+/** Use the explicit commit on a versioned citation, otherwise use the recorded read. A short name
+ * or overlapping line read at two revisions is not enough to choose one of them. */
+export async function citedPage(repo: Repo, file: string, line: number, reads: SourceRead[] | undefined, legacy: string[]) {
+  const wanted = versionIn(file);
+  const path = inRepo(wanted.path);
+  if (wanted.ref) {
+    const commit = await commitOf(repo, wanted.ref);
+    if (!commit.startsWith(wanted.ref)) return no("The cited commit is ambiguous.");
+    const snapshot = { ...repo, commit };
+    const target = await named(snapshot, path, legacy, wanted.ref);
+    return page(snapshot, target, Math.max(1, line - 60), line + 240);
+  }
+  const matching = reads?.filter((r) => r.path === path || r.path.endsWith("/" + path)) ?? [];
+  const exact = matching.filter((r) => r.path === path);
+  const candidates = exact.length ? exact : matching;
+  const covering = candidates.filter((r) => r.from <= line && line <= r.to);
+  const [one, ...others] = covering.length ? covering : candidates;
+  if (one && others.some((r) => r.commit !== one.commit || r.path !== one.path))
+    return no("More than one file or revision matches that citation. Ask for a single version.");
+  const source = one ? { ...repo, commit: one.commit } : repo;
+  const target = one?.path ?? await named(repo, path, reads ? [] : legacy);
+  return page(source, target, Math.max(1, line - 60), line + 240);
+}
 
 /** A path as answers name it. One read at another version says which, so that opening it shows the same lines. */
 const versioned = (repo: Repo, path: string, commit: string) => (commit === repo.commit ? path : `${path}@${commit.slice(0, 12)}`);
@@ -252,11 +277,12 @@ export async function page(repo: Repo, file: string, from = 1, to?: number, ref?
   return { path, commit, from: start, to: end, total: lines.length, lines: lines.slice(start - 1, end).map((l) => l.slice(0, 2000)) };
 }
 
-export async function read(repo: Repo, file: string, from?: number, to?: number, ref?: string): Promise<Found> {
+export async function read(repo: Repo, file: string, from?: number, to?: number, ref?: string): Promise<Found & { source: SourceRead }> {
   const p = await page(repo, file, from, to, ref);
   const whole = p.from === 1 && p.to === p.total;
   const name = versioned(repo, p.path, p.commit);
   return {
+    source: { path: p.path, commit: p.commit, from: p.from, to: p.to },
     did: `Read ${name}${whole ? "" : ` lines ${p.from} to ${p.to}`}`,
     text: `${name}, lines ${p.from} to ${p.to} of ${p.total}:\n` + p.lines.map((l, i) => `${p.from + i}\t${l}`).join("\n"),
   };

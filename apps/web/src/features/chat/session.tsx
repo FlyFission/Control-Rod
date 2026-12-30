@@ -17,6 +17,7 @@ export const running = (t: Turn) => t.state === "running" || t.state === "pendin
 export const threadKey = (id: string) => ["chat", "thread", id];
 
 interface Run {
+  readback?: { consumed: boolean };
   thread: string;
   turn: Turn;
   status: string;
@@ -29,13 +30,21 @@ interface Run {
 }
 
 // The observer lives above the route tree, so switching to Code leaves Stop available.
-// No conversation data goes to browser storage or the Code action system.
+// No conversation text goes to browser storage or the Code action system.
 function useChatRun() {
   const qc = useQueryClient();
   const router = useRouter();
   const [view, setView] = useState<Run>();
   const active = useRef<Run | undefined>(undefined);
   const reader = useRef<AbortController | undefined>(undefined);
+  // This session survives navigation, including while chat.create() has no ID.
+  // Only the handoff into the same answer's thread may keep automatic speech.
+  useEffect(() => router.subscribe("onBeforeNavigate", ({ toLocation }) => {
+    const r = active.current;
+    if (!r?.readback) return;
+    const target = r.thread ? "/chat/" + encodeURIComponent(r.thread) : "/chat";
+    if (toLocation.pathname !== target) r.readback.consumed = true;
+  }), [router]);
   useEffect(() => () => {
     reader.current?.abort();
     active.current = undefined;
@@ -207,12 +216,13 @@ function useChatRun() {
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string, about?: About) {
+  async function submit(thread: string, question: Question, model: string, about?: About, read = false) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
     const r: Run = {
       thread, stopping: false, status: "Sending",
+      ...(read ? { readback: { consumed: false } } : {}),
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
         answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
         files: [
@@ -334,7 +344,7 @@ export function useDestinations(path: string) {
   const navigate = useNavigate();
   const onChat = /^\/chat(?:\/|$)/.test(path);
   const enabled = session?.caps?.enabled === true;
-  const ready = enabled && !!session?.caps?.model.trim();
+  const ready = enabled;
   const settled = !!session && !session.loading;
   if (session) {
     if (onChat) session.memory.chat = path;
@@ -344,8 +354,7 @@ export function useDestinations(path: string) {
   }
   useEffect(() => {
     if (!launch || !settled) return;
-    // Chat is the standard opening. Reloading the Board stays on the Board, and so does a computer
-    // with no model yet, where the Board is the more useful place to start.
+    // The launch marker opens Chat even during provider setup. Explicit Code routes stay put.
     const reloaded = (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
     void navigate({ to: ready && !reloaded ? "/chat" : "/", replace: true });
   }, [settled, ready, launch, navigate]);

@@ -14,7 +14,7 @@ import { asking, keep, LOCAL_TEXT_ROOM, MAX_FILES, pictures, recall, TEXT_ROOM, 
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
 import { linksIn, modelTag, publicPage, samePage, type Link, type Seat, type Status } from "./seats.js";
 import { atDesk, type Desk } from "./desk.js";
-import { named, NotFound, openRepo, page, versionIn, type Repo } from "./repo.js";
+import { citedPage, NotFound, openRepo, type Repo, type SourceRead } from "./repo.js";
 import { readRunEnd, statusText, workStatus, type WorkSource } from "./work-status.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
@@ -33,6 +33,8 @@ type Turn = {
   about?: { id: string; name: string; branch?: string; commit?: string };
   /** Every look-up made for this answer, in plain words. */
   looked?: string[];
+  /** Resolved Git sources for citations, omitted from both public turn projections. */
+  sourceReads?: SourceRead[];
   lookup?: boolean;
   challengeOf?: string;
   turnId: string;
@@ -83,7 +85,7 @@ function denied(): never {
 function conflict(reason: string): never {
   throw new Refusal(409, "conflict", reason);
 }
-const view = ({ events, sharedWithCloud, ...turn }: Turn) => turn;
+const view = ({ events, sharedWithCloud, sourceReads, ...turn }: Turn) => turn;
 
 /** The whole visible conversation, newest first, as far as it fits. A stopped or failed answer counts
  * with the words it has, so "continue" works. A cloud assistant gets the cloud part of it: private turns
@@ -219,7 +221,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       conflict(error instanceof NotFound ? error.message : `${picked.name} could not be read just now.`));
     const at = `${repo.branch ? `branch ${repo.branch}, ` : ""}commit ${repo.commit.slice(0, 12)}`;
     return {
-      desk: { ...shared, repo, about: `The repository ${repo.name}${repo.github ? ` (GitHub ${repo.github})` : ""} is open for reading at ${at}.` },
+      desk: { ...shared, repo, sourceReads: [], about: `The repository ${repo.name}${repo.github ? ` (GitHub ${repo.github})` : ""} is open for reading at ${at}.` },
       about: { id, name: repo.name, commit: repo.commit, ...(repo.branch ? { branch: repo.branch } : {}) },
     };
   }
@@ -434,7 +436,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     await thread(db, a, id);
     const turns = (
       await db.query(
-        "select payload-'events'-'sharedWithCloud' as item from chat_turns where org=$1 and member=$2 and thread=$3 order by created",
+        "select payload-'events'-'sharedWithCloud'-'sourceReads' as item from chat_turns where org=$1 and member=$2 and thread=$3 order by created",
         [...scope(a), id],
       )
     ).rows.map((r) => r.item);
@@ -654,6 +656,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     if (!validateStart(body)) reject("Invalid Chat request. Check the selected model, depth, message and sources.");
     const { question, key, depth, citations: found, sources, long, lookup } = prepare(body, table.length > 0);
     const seen = pictures(body.pictures);
+    if (seen.length && body.challengeOf !== undefined) reject("Challenge cannot add new evidence.");
     if (seen.length && !table.length) conflict("The local model reads text only.");
     const seats = table.length && !lookup ? await chooseSeats(a, body, depth) : undefined;
     if (!table.length && (body.seats !== undefined || body.web || body.challenge || depth === "deep"))
@@ -746,6 +749,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         answer: "",
         citations,
         ...(open ? { about: open.about } : {}),
+        ...(open?.desk.sourceReads ? { sourceReads: open.desk.sourceReads } : {}),
         events: [],
       };
       let history: Message[] = [];
@@ -763,7 +767,15 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         if (!sees && basis.files?.some((f) => f.kind === "image")) conflict(`${seats[0]!.name} cannot see the picture in this question.`);
         // The same files as the first assistant had. Text already quoted as passages is not sent twice.
         const files = basis.files?.filter((f) => f.kind === "image" || !basis.citations.length);
-        if (files?.length) asks = (await recall(c, [{ question, answer: "", files }], room))[0]!;
+        if (files?.length) {
+          asks = (await recall(c, [{ question, answer: "", files }], {
+            ...room,
+            onMissing: () => conflict("This assistant cannot read all the original attachments. Choose another assistant."),
+          }))[0]!;
+          // Sibling branches do not traverse the basis. Reuse its same-thread references
+          // so follow-ups see exactly the files passed to this assistant, without copying bytes.
+          t.files = files;
+        }
         t.challengeOf = basis.turnId;
         t.citations = basis.citations;
         t.depth = basis.depth;
@@ -851,7 +863,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
   /** The lines behind a `path:line` in an answer, at the version the assistants read. */
   app.get("/turns/:id/page", async (req) => {
     const a = await actor(req);
-    const { about, looked } = await turn(a, param(req));
+    const { about, looked, sourceReads } = await turn(a, param(req));
     if (!about?.commit) missing();
     const { path, line } = req.query as Body;
     if (line !== undefined && (typeof line !== "string" || !/^[1-9]\d{0,8}$/.test(line))) reject("Invalid line.");
@@ -859,8 +871,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const picked = await pickedRepo(a, about.id);
     try {
       const repo: Repo = { name: picked.name, path: picked.path, root: picked.folder_path, branch: "", commit: about.commit, github: null };
-      const wanted = versionIn(checked(path, 4096));
-      return await page(repo, await named(repo, wanted.path, looked ?? [], wanted.ref), Math.max(1, at - 60), at + 240, wanted.ref);
+      return await citedPage(repo, checked(path, 4096), at, sourceReads, looked ?? []);
     } catch (error) {
       if (error instanceof NotFound) throw new Refusal(404, "not-found", error.message);
       throw error;

@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { RetryAnswer } from "../features/chat/RetryAnswer.js";
+import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Workspace.js";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
 import { useActiveProject } from "../lib/projects.js";
@@ -8,7 +10,7 @@ import { blank, running, threadKey, useChat, type Draft } from "../features/chat
 import { chat, type Citation, type Turn } from "../features/chat/client.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
-import { chosen, destination, isPrivate, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
+import { chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
 import { Answer, branch, CopyAnswer, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
 import "../features/chat/chat.css";
@@ -23,13 +25,14 @@ export function Chat() {
   const session = useChat();
   const { threadId = "" } = useParams({ strict: false });
   const project = useActiveProject()?.id ?? "";
+  const resumeKey = useResumeKey(threadId);
   if (session?.loading) return <p role="status">Checking Chat availability…</p>;
   if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
   const scope = JSON.stringify([project, threadId]);
-  return <Conversation key={scope} thread={threadId} scope={scope} />;
+  return <Conversation key={scope} thread={threadId} scope={scope} resumeKey={resumeKey} />;
 }
 
-function Conversation({ thread, scope }: { thread: string; scope: string }) {
+function Conversation({ thread, scope, resumeKey }: { thread: string; scope: string; resumeKey: string | undefined }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -102,7 +105,12 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const asked = chosen(mode, choice, seats);
   const web = mode !== "deep" && choice.web && asked.some(s => s.web);
   const enough = table || asked.length >= (mode === "council" ? 2 : 1);
-  const ready = enough && !busy && !waiting;
+  const missing = mode === "council" ? choice.council?.flatMap((id, i) => {
+    const seat = seats.find(s => s.id === id);
+    return seat?.ready ? [] : [seat?.name ?? `Saved assistant ${i + 1}`];
+  }) ?? [] : [];
+  const reduced = missing.length > 0 && enough;
+  const sendOnce = useRef<HTMLButtonElement>(null);
   const savedScroll = memory.scroll.get(scope);
   const restored = useRef(false);
 
@@ -177,7 +185,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     input.current?.focus();
   }
   function inspect(t: Turn, view: View) { setTarget(t); show(view); }
-  function send() {
+  function send(once = false) {
     const q = draft.text.trim();
     if (!q) return;
     if (!draft.pasted && q.startsWith("/")) {
@@ -204,6 +212,15 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       else if (mode === "council" && seats.filter(s => s.ready).length > 1) setNotice("Choose at least two assistants for Council.");
       else if (mode === "deep" && seats.some(s => s.ready && s.web)) setNotice("Choose at least one assistant for Deep research.");
       else show("Assistants");
+      return;
+    }
+    // Enter moves focus to the explicit one-time action. Never remember consent across drafts.
+    if (reduced && !once) {
+      sendOnce.current?.focus();
+      return;
+    }
+    if (mode === "council" && (once !== reduced || qc.getQueryData(["chat", "capabilities"]) !== caps)) {
+      setNotice("Assistants changed. Check who is ready before sending.");
       return;
     }
     if (new TextEncoder().encode(q).length > 8192) {
@@ -260,13 +277,13 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         else if (up || gap > 64) setJump(true);
       }}>
       {waiting ? <p role="status">Opening conversation…</p> : !displayed.length ?
-        <div className="chat-empty"><h2>What would you like to know?</h2>
+        <div className="chat-empty"><ContinueWork open={openThread}><h2>What would you like to know?</h2>
           {seats.some(s => s.ready) ? <div className="chat-starters">
             {STARTERS.filter(s => s.mode === "chat" || chosen(s.mode, choice, seats).length >= (s.mode === "council" ? 2 : 1)).map(s =>
               <button key={s.mode} type="button" onClick={() => { update({ ...draft, text: s.text, mode: s.mode }); input.current?.focus(); }}>
                 <small>{MODES[s.mode].name}</small>{s.text}</button>)}
           </div> : <p>No assistant is ready yet. <button className="link" onClick={() => show("Assistants")}>Set up assistants</button></p>}
-        </div> :
+        </ContinueWork></div> :
         displayed.map(t => {
           const live = preview?.turn === t ? preview : undefined;
           const siblings = versions.get(t.parentTurnId)!;
@@ -290,6 +307,11 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             <References citations={t.citations} open={c => { setCitation(c); show("Source passage"); }} />
             {council ? <SeatAnswers turn={t} steps={live?.steps} /> : <ResearchNotes turn={t} steps={live?.steps} />}
             <Links links={t.links} />
+            {t === head && !preview && !edit && !busy && !elsewhere && !hasDraft(draft) && <RetryAnswer turn={t} thread={thread} onStart={() => {
+              memory.branches.delete(scope);
+              setLeaf(undefined);
+              follow.current = "question";
+            }} />}
             {!running(t) && <footer className="chat-actions">
               {t.answer && <CopyAnswer text={t.answer} />}
               {t !== head && hasDraft(memory.drafts.get(scope + t.turnId)) &&
@@ -304,7 +326,13 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         })}
     </div>
     <div className="chat-bottom">
+      {thread && snapshot.isSuccess && turns.length > 0 && <TaskShortcut thread={thread} resumeKey={resumeKey} />}
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
+      {!busy && missing.length > 0 && <p role="status" id="council-availability">
+        {missing.join(", ")} unavailable. {enough ? `Ask just ${names(asked)} this time?` :
+          "Choose at least two ready assistants or reconnect."}{" "}
+        <button type="button" className="link" onClick={() => show("Assistants")}>Check assistants</button>
+      </p>}
       {edit && <p>New version · {draft.sources.length ? "Check the attached text." : "Attach any text again for this answer."} <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
       {notice && <p role="status">{notice}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
@@ -327,7 +355,11 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         <div className="chat-controls">
           <ComposerMenus draft={{ ...draft, mode }} update={update} attach={() => show("Attach text")} focus={() => input.current?.focus()}
             setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table} />
-          {busy ? stopButton :
+          {busy ? stopButton : reduced ?
+            <button key={JSON.stringify(asked.map(s => s.id))} ref={sendOnce} type="button" className="btn primary"
+              aria-describedby="council-availability" disabled={!draft.text.trim() || waiting}
+              onKeyDown={e => { if (e.key === "Enter" && e.repeat) e.preventDefault(); }}
+              onClick={() => send(true)}>Send to {asked.length} once</button> :
             <button type="submit" className="btn primary" disabled={!draft.text.trim() || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
         </div>
       </form>

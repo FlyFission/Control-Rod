@@ -25,7 +25,7 @@ interface Run {
 }
 
 // The observer lives above the route tree, so switching to Code leaves Stop available.
-// No conversation data goes to browser storage or the Code action system.
+// No conversation text goes to browser storage or the Code action system.
 function useChatRun() {
   const qc = useQueryClient();
   const router = useRouter();

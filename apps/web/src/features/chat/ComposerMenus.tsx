@@ -43,14 +43,15 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
   const asked = chosen(draft.mode, choice, seats);
   const ready = seats.filter(s => s.ready);
   const blocked = (m: Mode) =>
-    m === "council" && ready.length < 2 ? "Needs two assistants that are ready." :
+    m === "council" && ready.length < 2 && !choice.council ? "Needs two assistants that are ready." :
       m === "deep" && !ready.some(s => s.web) ? "Needs an assistant that can search the web." :
         m !== "chat" && table ? "A table lookup answers by itself." : undefined;
   const label = table ? "Table lookup" : asked.length ? names(asked) : ready.length ? "Choose an assistant" : "Set up an assistant";
-  function toggle(s: Seat) {
+  // Edit the saved Council, including offline assistants, rather than its dispatchable subset.
+  const ids = draft.mode === "council" && choice.council ? choice.council : asked.map(a => a.id);
+  function toggle(id: string) {
     if (draft.mode === "chat") return;
-    const ids = asked.map(a => a.id);
-    choose({ ...choice, [draft.mode]: ids.includes(s.id) ? ids.filter(id => id !== s.id) : [...ids, s.id].slice(0, 4) });
+    choose({ ...choice, [draft.mode]: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id].slice(0, 4) });
   }
   return <>
     <button type="button" className="chat-attach" onClick={attach} aria-label={count ? count + (count === 1 ? " file" : " files") : "Add text or a file"}>
@@ -74,9 +75,16 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
         <>
           <p>{MODES[draft.mode].hint}</p>
           {seats.filter(s => draft.mode !== "deep" || s.web).map(s => <label className="chat-row chat-pick" key={s.id}>
-            <input type="checkbox" checked={asked.some(a => a.id === s.id)} disabled={!s.ready} onChange={() => toggle(s)} />
+            <input type="checkbox" checked={ids.includes(s.id)}
+              disabled={!ids.includes(s.id) && (!s.ready || (draft.mode === "council" && ids.length >= 4))} onChange={() => toggle(s.id)} />
             <span><strong>{s.name}</strong>{s.ready ? place(s) : s.note ?? "Not ready"}</span>
           </label>)}
+          {draft.mode === "council" && ids.map((id, i) => !seats.some(s => s.id === id) &&
+            <label key={id} className="chat-row chat-pick">
+              <input type="checkbox" checked onChange={() => toggle(id)} />
+              <span><strong>Saved assistant {i + 1}</strong>Unavailable. Uncheck to remove.</span>
+            </label>)}
+          {draft.mode === "council" && ids.length === 4 && <p>Remove an assistant before adding another.</p>}
           {draft.mode === "council" && <label className="chat-row chat-pick">
             <input type="checkbox" checked={choice.challenge} onChange={() => choose({ ...choice, challenge: !choice.challenge })} />
             <span><strong>Second round</strong>Each one tests the other answers, with names hidden. Takes about twice as long.</span>

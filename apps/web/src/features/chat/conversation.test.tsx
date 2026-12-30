@@ -14,8 +14,9 @@ const table = [seat("chatgpt", "ChatGPT", "OpenAI"), seat("claude", "Claude", "A
   seat("gemini", "Gemini", "Google", { ready: false, note: "Run agy in a terminal and sign in with your plan." }),
   seat("local", "On this computer", "This computer", { place: "local", web: false })];
 
-async function mount(enabled = true, marked = true, seats: unknown[] = table, turns: unknown[] = [], threadId = "t") {
+async function mount(enabled = true, marked = true, seats: unknown[] = table, turns: unknown[] = [], threadId = "t", council?: string[]) {
   localStorage.clear();
+  if (council) localStorage.setItem("cr.chat-choice", JSON.stringify({ council, web: true }));
   if (marked) {
     const marker = document.createElement("meta");
     marker.name = "controlrod-chat";
@@ -45,6 +46,75 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
 }
 
 describe("conversation", () => {
+  it("requires explicit consent on each reduced send, including after refusal", async () => {
+    const submit = vi.fn();
+    server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
+      submit(await request.json());
+      return HttpResponse.json({ message: "Not ready" }, { status: 409 });
+    }));
+    const saved = ["chatgpt", "claude", "gemini"];
+    const { qc } = await mount(true, true, table, [], "t", saved);
+    fireEvent.click(await screen.findByRole("button", { name: "Council" }));
+    expect(screen.getByText(/Gemini unavailable.*ChatGPT and Claude/)).toBeDefined();
+    const input = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "What changed?" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const once = screen.getByRole("button", { name: "Send to 2 once" });
+    expect(document.activeElement).toBe(once);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(once);
+    fireEvent.click(once);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect((input as HTMLTextAreaElement).value).toBe("What changed?");
+    expect(document.activeElement).toBe(input);
+    expect(submit).toHaveBeenCalledWith(expect.objectContaining({ seats: saved.slice(0, 2) }));
+    expect(JSON.parse(localStorage.getItem("cr.chat-choice")!).council).toEqual(saved);
+    fireEvent.keyDown(input, { key: "Enter" });
+    const stale = screen.getByRole("button", { name: "Send to 2 once" });
+    qc.setQueryData(["chat", "capabilities"], { enabled: true, seats: table.map(s => ({ ...s, ready: true })) });
+    fireEvent.click(stale);
+    await screen.findByRole("button", { name: /Assistant · ChatGPT, Claude, and Gemini/ });
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+  it("blocks one remaining assistant and lets a person remove an unknown ID by position", async () => {
+    const submit = vi.fn();
+    server.use(http.post("*/chat/threads/t/turns", () => { submit(); return HttpResponse.error(); }));
+    await mount(true, true, table, [], "t", ["chatgpt", "gemini", "unknown-private-id"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Council" }));
+    const input = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "Who is available?" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText(/Choose at least two assistants for Council/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: /Assistant · ChatGPT/ }));
+    expect(screen.queryByText(/unknown-private-id/)).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Saved assistant 3/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Gemini/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^Claude/ }));
+    expect(JSON.parse(localStorage.getItem("cr.chat-choice")!).council).toEqual(["chatgpt", "claude"]);
+    expect(submit).not.toHaveBeenCalled();
+  });
+  it("keeps an offline assistant through unrelated edits and asks the restored team in order", async () => {
+    const submit = vi.fn();
+    server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
+      submit(await request.json());
+      return HttpResponse.json({ message: "Test refusal" }, { status: 409 });
+    }));
+    const saved = ["chatgpt", "claude", "gemini"];
+    const { qc } = await mount(true, true, [...table, seat("extra", "Extra", "Extra")], [], "t", saved);
+    fireEvent.click(await screen.findByRole("button", { name: "Council" }));
+    fireEvent.click(screen.getByRole("button", { name: /Assistant · ChatGPT/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /^On this computer/ }));
+    expect(JSON.parse(localStorage.getItem("cr.chat-choice")!).council).toEqual([...saved, "local"]);
+    expect((screen.getByRole("checkbox", { name: /^Extra/ }) as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /^On this computer/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Assistant · ChatGPT/ }));
+    qc.setQueryData(["chat", "capabilities"], { enabled: true, seats: table.map(s => ({ ...s, ready: true })) });
+    await screen.findByRole("button", { name: /Assistant · ChatGPT, Claude, and Gemini/ });
+    const input = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "Restored?" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ seats: saved })));
+  });
   it("never probes a disabled installation, including stale thread URLs", async () => {
     const probe = await mount(true, false);
     expect(await screen.findByRole("link", { name: "Open the Board" })).toBeDefined();
@@ -263,4 +333,38 @@ it("keeps unsent notes on their original turn when the terminal appends a reply"
   expect(screen.getByText("Terminal follow-up")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Resume draft" }));
   expect(draft.value).toBe("Browser notes");
+});
+
+describe("selective Council recovery", () => {
+  const base = {
+    turnId: "r1", parentTurnId: null, question: "Compare the options", depth: "council", seq: 5, model: "Claude, ChatGPT",
+    reason: "Council", state: "completed", answer: "Only one answer", citations: [], seats: ["claude", "chatgpt"],
+    replies: [{ seat: "claude", name: "Claude", state: "answered", text: "Do not replay this" },
+      { seat: "chatgpt", name: "ChatGPT", state: "failed", text: "", reason: "Timed out" }],
+  };
+  it("sends only the original question to the missing assistant on explicit request", async () => {
+    const submit = vi.fn();
+    server.use(http.post("*/chat/threads/t/turns", async ({ request }) => {
+      submit(await request.json());
+      return HttpResponse.json({ message: "No longer available" }, { status: 409 });
+    }));
+    await mount(true, true, table, [base]);
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    await screen.findByText("Ask a missing assistant separately");
+    fireEvent.change(input, { target: { value: "Work in progress" } });
+    expect(screen.queryByText("Ask a missing assistant separately")).toBeNull();
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(await screen.findByText("Ask a missing assistant separately"));
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Ask ChatGPT only/ }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]![0]).toEqual({ question: base.question, parentTurnId: null, depth: "auto",
+      seats: ["chatgpt"], requestKey: expect.any(String) });
+  });
+  it.each([{ web: true }, { citations: [{ title: "Attached", locator: "1", quote: "term" }] },
+    { seats: ["claude"] }, { state: "cancelled" }])("does not replay an ineligible turn %j", async extra => {
+    await mount(true, true, table, [{ ...base, ...extra }]);
+    await screen.findByText("Only one answer");
+    expect(screen.queryByText("Ask a missing assistant separately")).toBeNull();
+  });
 });

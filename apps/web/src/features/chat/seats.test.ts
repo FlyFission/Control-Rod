@@ -1,5 +1,23 @@
 import { expect, test } from "vitest";
-import { chosen, destination, isPrivate, type Seat } from "./seats.js";
+import { chosen, destination, isPrivate, loadChoice, type Seat } from "./seats.js";
+
+test("only absent Council preferences use defaults, while duplicate seats cannot satisfy quorum", () => {
+  const seats: Seat[] = ["a", "b", "c", "d", "e"].map(id => ({ id, name: id, by: id, place: "cloud", ready: true, web: true }));
+  const read = (council?: unknown) => {
+    localStorage.setItem("cr.chat-choice", JSON.stringify({ council, chat: "local", web: false }));
+    return chosen("council", loadChoice(), seats).map(s => s.id);
+  };
+  try {
+    expect(read()).toEqual(["a", "b", "c", "d"]);
+    expect(read([])).toEqual([]);
+    expect(read("invalid")).toEqual([]);
+    expect(read(["a", "a", "missing", null])).toEqual(["a"]);
+    expect(read(["a", "a", "missing", "d", "b", "e"])).toEqual(["a", "d", "b"]);
+    expect(loadChoice()).toMatchObject({ chat: "local", web: false, council: ["a", "missing", "d", "b"] });
+  } finally {
+    localStorage.removeItem("cr.chat-choice");
+  }
+});
 
 test("an unavailable local choice never defaults to a signed-in cloud provider", () => {
   const cloud: Seat = { id: "chatgpt", name: "ChatGPT", by: "OpenAI", web: true, ready: true, place: "cloud" };

@@ -1,6 +1,6 @@
 import { ChatFailure, type Message } from "./local.js";
 import type { Citation } from "./evidence.js";
-import { firstObject, linksIn, samePage, unlink, type Link, type Part, type Seat } from "./seats.js";
+import { firstObject, linksIn, publicPage, samePage, unlink, webLink, type Link, type Part, type Seat } from "./seats.js";
 
 /** One line in a turn's record. Text with a seat belongs to that seat's own answer. */
 export type Step =
@@ -75,7 +75,8 @@ export async function listen(
         if (!text || (!answer && !text.trim())) continue;
         answer += text;
         buffer += text;
-        if (answer.length > MAX_REPLY) throw new ChatFailure(`${seat.name} wrote more than Chat can keep. Ask for a shorter answer.`);
+        if (answer.length > MAX_REPLY)
+          throw new ChatFailure(`${seat.name} exceeded Chat's ${MAX_REPLY.toLocaleString("en-US")}-character limit. The answer is incomplete. Ask for one section at a time.`);
         // Each batch saves the whole turn, so long answers are saved less often.
         if (Date.now() - last >= (answer.length < 2000 ? 50 : answer.length < 8000 ? 200 : 500)) await flush();
       }
@@ -163,13 +164,17 @@ export async function council(
     });
     return;
   }
+  let coverage = "";
   if (ask.challenge) {
     await table.emit({ kind: "stage", text: "Each assistant is testing the other answers" });
-    await Promise.all(
+    const failure = new AbortController();
+    const signal = AbortSignal.any([table.signal, failure.signal]);
+    let writes = Promise.resolve();
+    const outcomes = await Promise.all(
       answered.map(async (seat) => {
         const others = answered.filter((s) => s !== seat);
-        try {
-          const note = await listen(
+        const review = (table: Pick<Table, "signal" | "emit">) =>
+          listen(
             seat,
             [
               {
@@ -191,27 +196,67 @@ export async function council(
             table.signal,
             { link: (link) => table.emit({ kind: "link", text: link.title, link }) },
           );
-          // Letters were for the seat. The reader sees who is meant.
-          await table.emit({
-            kind: "challenge",
-            seat: seat.id,
-            text: note.replace(/\bAnswer ([A-D])\b/g, (all, c: string) => {
-              const other = others[c.charCodeAt(0) - 65];
-              return other ? `${other.name}'s answer` : all;
-            }),
+        // Keep sources with their critique. A partial review must not supply evidence.
+        const pending: Step[] = [];
+        const pages = new Set<string>();
+        let note: string;
+        try {
+          note = await review({
+            signal,
+            emit: async (step) => {
+              if (step.kind === "link") {
+                const link = webLink(step.link.url, step.link.title);
+                if (!link || !publicPage(link.url)) return;
+                const page = samePage(link.url);
+                if (pages.size >= 200 || pages.has(page) || table.moved.has(page)) return;
+                pages.add(page);
+                pending.push({ kind: "link", text: link.title, link });
+              } else pending.push(step);
+            },
           });
-        } catch (error) {
-          table.signal.throwIfAborted();
-          await table.emit({ kind: "challenge", seat: seat.id, text: plain(error, seat.name) });
+        } catch {
+          signal.throwIfAborted();
+          return seat.name;
         }
+        pending.push({
+          kind: "challenge",
+          seat: seat.id,
+          text: note.replace(/\bAnswer ([A-D])\b/g, (all, c: string) => {
+            const other = others[c.charCodeAt(0) - 65];
+            return other ? `${other.name}'s answer` : all;
+          }),
+        });
+        // Persist each completed critique immediately. A write failure stops queued writes
+        // and outstanding reviewers, even when other seats are still answering.
+        writes = writes.then(async () => {
+          for (const step of pending) {
+            signal.throwIfAborted();
+            await table.emit(step);
+          }
+        });
+        await writes;
+        return undefined;
       }),
-    );
+    ).catch((error: unknown) => {
+      failure.abort(error);
+      throw error;
+    });
+    table.signal.throwIfAborted();
+    const skipped = outcomes.filter((name) => name !== undefined);
+    if (skipped.length) {
+      const done = answered.length - skipped.length;
+      coverage = `${done} of ${answered.length} critiques completed. Missing critique from ${skipped.join(", ")}.` +
+        (done ? "" : " Only the original answers are available to compare.");
+      // Save this before any synthesis so a failed lead cannot hide incomplete coverage.
+      await table.emit({ kind: "delta", text: `*${coverage}*\n\n` });
+    }
   }
   const messages: Message[] = [
     {
       role: "system",
       content:
         `Today is ${today()}. Several assistants answered the same question without seeing each other. Set out what their answers add up to, for the person who asked. ` +
+        (coverage ? "The challenge round was incomplete. Never imply that every answer was checked or that silence means agreement. " : "") +
         "Weigh evidence and reasoning. Do not count votes, and do not favour any assistant, including one that may be you. " +
         "Start with the bottom line in one to three sentences. Say all agree only when every one of them does. Otherwise say the council is split, with the count on each side, and leave open what the evidence leaves open. " +
         "Then **Where they agree**, **Where they differ** (name who said what, and what evidence each has) and **What would settle it**. Leave out a section that has nothing in it. " +

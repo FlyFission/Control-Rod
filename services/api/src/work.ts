@@ -1,3 +1,4 @@
+import { planningDigest, planningHandoff, PlanningCheckpointError, type PlanningCheckpoint } from "./work/planning-checkpoints.js";
 import { MAX_RUN_EVENTS } from "./run-limits.js";
 import type { Json, PackageRow, WorkConfig } from "./work-types.js";
 import { draftEtag, fixScope, modelMismatch, outsideScope, commitTrailers, prBody, publishBranchOf, ranAs, splitFindings, writerSentence } from "./work-contracts.js";
@@ -1198,6 +1199,7 @@ type WorkflowResolution = {
   addons?: Partial<Record<AddonPackId, AddonPack>>;
   /** Which planning step an intake run is, when a saved workflow gives its planning stages different agents. */
   intakeStep?: IntakeStep;
+  planningDigest?: string;
 };
 
 /** One intake run of a saved workflow: the planning stages it does, and the agent they ask for. */
@@ -1245,8 +1247,8 @@ export function specIntakeSteps(spec: WorkflowSpecV1, seat: string | null) {
 
 /**
  * The step an intake run does. Its round is its place in the list, so running a step again keeps its
- * place. A workflow edited while a request is being planned can leave fewer steps than runs: the last
- * step is then done. The practice agent plans in one step, whatever the stages ask for.
+ * place. A removed step cannot be mapped to a different one.
+ * The practice agent plans in one step, whatever the stages ask for.
  */
 async function intakeStepOf(c: Tx, run: Json, spec: WorkflowSpecV1, seat: string | null) {
   const cap = (await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id])).rows[0]?.body;
@@ -1256,10 +1258,12 @@ async function intakeStepOf(c: Tx, run: Json, spec: WorkflowSpecV1, seat: string
     ? [{ agent: stages.map(stageRunAgent).find((a) => a !== null) ?? null, stages }]
     : specIntakeSteps(spec, seat);
   if (steps.length === 0) return null;
-  const step = Math.min(Math.max(Number(run.round) || 1, 1), steps.length);
+  const step = Number(run.round);
+  if (!steps[step - 1]) return null;
   const at = steps[step - 1]!;
   return {
     stages: at.stages,
+    digest: steps.length > 1 ? planningDigest(spec, steps, seat) : undefined,
     info: { step, of: steps.length, stages: at.stages.map((s) => s.label), ...(at.agent ? { agent: at.agent } : {}) } as IntakeStep,
   };
 }
@@ -1450,9 +1454,10 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
       nuclearLaneModified = { modified: true };
     }
 
-    // Validate Nuclear pack integrity when spec.contextDepth === "nuclear"
+    // Check all planning sources together. Only this step's skills go to the runner.
+    const requiredSkills = intake?.digest ? specStagesForRole(spec, "intake").flatMap((s) => s.skills) : stageSkills;
     let nuclearPack: NuclearPack | null = null;
-    const needsNuclear = spec.contextDepth === "nuclear" || stageSkills.some((b) => b.packId === "nuclear-grade");
+    const needsNuclear = spec.contextDepth === "nuclear" || requiredSkills.some((b) => b.packId === "nuclear-grade");
     if (needsNuclear) {
       if (nuclearLane?.packError) {
         return { resolved, packs: {}, spec, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `required Nuclear pack failed verification: ${nuclearLane.packError}` };
@@ -1470,7 +1475,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
     // Load any built-in workflow packs referenced by this stage's ordered skills
     const packs: WorkflowPacks = {};
     const neededBasePacks = new Set<PackWorkflow>();
-    for (const block of stageSkills) {
+    for (const block of requiredSkills) {
       if (block.packId === "superpowers" || block.packId === "pocock") {
         neededBasePacks.add(block.packId);
       }
@@ -1490,7 +1495,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
     // Load any add-on packs the stage names, verified against lock.json and their manifests.
     const addons: Partial<Record<AddonPackId, AddonPack>> = {};
     const isAddon = (id: string): id is AddonPackId => (ADDON_PACKS as readonly string[]).includes(id);
-    for (const packId of new Set(stageSkills.map((b) => b.packId).filter(isAddon))) {
+    for (const packId of new Set(requiredSkills.map((b) => b.packId).filter(isAddon))) {
       try {
         const loaded = loadAddonPack(join(cfg.root, "packs", "workflows"), packId);
         if (!loaded) {
@@ -1498,7 +1503,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
         }
         addons[packId] = loaded;
         // A block naming a skill the pinned pack does not ship stops the run, as an unresolved base skill does.
-        for (const b of stageSkills.filter((x) => x.packId === packId)) {
+        for (const b of requiredSkills.filter((x) => x.packId === packId)) {
           const bare = bareSkillName(b.skill);
           if (!loaded.skills[bare]) {
             return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, problem: `stage skill ${packId}:${bare} is not in the ${packId} add-on pack` };
@@ -1509,7 +1514,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
       }
     }
 
-    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, addons, ...(intakeStep ? { intakeStep } : {}) };
+    return { resolved, packs, spec, nuclearPack, stageSkills, skillVersions, nuclearLaneModified, autoUpdatedLanes, addons, ...(intakeStep ? { intakeStep } : {}), ...(intake?.digest ? { planningDigest: intake.digest } : {}) };
   }
 
   let resolved: ReturnType<typeof resolveWorkflow>;
@@ -1535,7 +1540,7 @@ async function resolveRunWorkflow(c: Tx, cfg: WorkConfig, run: Json, body: Json 
   }
 }
 
-async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution) {
+async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution, checkpoint?: PlanningCheckpoint) {
   await appendEvent(c, "run.workflow", run.id, SYSTEM, {
     package: run.package_id, role: run.role, workflow: n.resolved.workflow,
     ...(n.resolved.reason ? { reason: n.resolved.reason } : {}),
@@ -1545,6 +1550,7 @@ async function workflowEvent(c: Tx, run: Json, n: WorkflowResolution) {
       skill_versions: n.skillVersions ?? [],
       nuclear_lane_modified: n.nuclearLaneModified ?? { modified: false },
       ...(n.autoUpdatedLanes?.length ? { auto_updated_lanes: n.autoUpdatedLanes } : {}),
+      ...(checkpoint ? { planning_checkpoint: checkpoint } : {}),
       ...(n.intakeStep && n.intakeStep.of > 1 ? { intake_step: n.intakeStep } : {}),
     } : {}),
     ...(n.problem ? { problem: n.problem } : {}),
@@ -1639,12 +1645,11 @@ function specWorkflowBriefSections(n: WorkflowResolution, role: string): { secti
  * the stage card/ordered skills go in the brief, the skills go in as inputs, and the choice is
  * recorded on the run as a run.workflow event.
  */
-async function workflowContext(c: Tx, cfg: WorkConfig, run: Json, body: Json | undefined): Promise<{ sections: string[]; inputs: Input[]; intakeStep?: IntakeStep }> {
-  const n = await resolveRunWorkflow(c, cfg, run, body);
+async function workflowContext(c: Tx, run: Json, n: WorkflowResolution, checkpoint?: PlanningCheckpoint): Promise<{ sections: string[]; inputs: Input[] }> {
   if (n.spec) {
     if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
-    await workflowEvent(c, run, n);
-    return { ...specWorkflowBriefSections(n, String(run.role)), ...(n.intakeStep ? { intakeStep: n.intakeStep } : {}) };
+    await workflowEvent(c, run, n, checkpoint);
+    return specWorkflowBriefSections(n, String(run.role));
   }
   if (n.resolved.workflow === "playbook") return { sections: [], inputs: [] };
   if (n.problem) throw new Error(`workflow pack unavailable at launch: ${n.problem}`);
@@ -1706,17 +1711,6 @@ async function lastFailedCheck(c: Tx, id: string, rev: number, round: number): P
   return null;
 }
 
-/** What the earlier planning steps of this request wrote, oldest first: one succeeded run per step. */
-async function earlierPlanning(c: Tx, run: Json): Promise<Input[]> {
-  const runs = await c.query<{ id: string; round: number }>(
-    `select distinct on (round) id, round from runs
-      where package_id = $1 and role = 'intake' and round < $2 and status = 'succeeded'
-      order by round, created_at desc, id desc`, [run.package_id, run.round]);
-  const inputs: Input[] = [];
-  for (const r of runs.rows) for (const o of await outputsOf(c, r.id)) inputs.push(file(`earlier/${r.round}/${o.name}`, o.bytes));
-  return inputs;
-}
-
 async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, hosts: string[]) {
   const inputs: Input[] = fakeScript(run, runtime);
   const header = briefHeader(run);
@@ -1726,12 +1720,17 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     const cap = await c.query<{ body: Json }>("select body from captures where id = $1", [run.package_id]);
     const capture = cap.rows[0] ? { ...cap.rows[0].body } : undefined;
     if (capture) delete capture.checkout;
-    const workflow = await workflowContext(c, cfg, run, undefined);
+    const resolved = await resolveRunWorkflow(c, cfg, run, undefined);
+    const step = resolved.intakeStep;
+    const attachments = await attachmentsFor(c, run.package_id);
+    const skills = resolved.spec && resolved.planningDigest
+      ? specWorkflowBriefSections({ ...resolved, stageSkills: specStagesForRole(resolved.spec, "intake").flatMap((s) => s.skills) }, "intake").inputs
+      : [];
+    const { earlier, checkpoint } = await planningHandoff(c, run, capture, [...attachments, ...skills], resolved.planningDigest, step?.of);
+    const workflow = await workflowContext(c, run, resolved, checkpoint);
     const isNuclearCapture = (captureTags(capture?.text) ?? []).some(
       (t) => t.key === "mode" && t.value.toLowerCase() === "nuclear-grade",
     );
-    const earlier = await earlierPlanning(c, run);
-    const step = workflow.intakeStep;
     const brief = [
       header,
       // Only the last planning step answers the request or drafts its cards; the ones before it hand notes on.
@@ -1745,7 +1744,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
     ].join("\n");
     inputs.push(...workflow.inputs, ...earlier);
     inputs.push(file("BRIEF.md", brief), file("TOOLS.txt", toolsFile(readRoleTools(INTAKE_TOOLS).tools, hosts)));
-    inputs.push(...(await attachmentsFor(c, run.package_id)));
+    inputs.push(...attachments);
     return { run, capture, inputs };
   }
   const pkg = await currentPackage(c, run.package_id);
@@ -1889,7 +1888,7 @@ async function buildJob(c: Tx, cfg: WorkConfig, run: Json, runtime: string, host
   }
   const commands = repoCommandsSection(detectRepoCommands(await checkoutFolder(c, run, pkg.capture_id)), run.role);
   if (commands) extra.push(commands);
-  const workflow = await workflowContext(c, cfg, run, pkg.body);
+  const workflow = await workflowContext(c, run, await resolveRunWorkflow(c, cfg, run, pkg.body));
   inputs.push(...workflow.inputs);
   const nuclear = await nuclearContext(c, cfg, run, pkg.body);
   inputs.push(...nuclear.inputs);
@@ -2008,8 +2007,9 @@ async function failBadQueuedRun(db: Db, cfg: WorkConfig, runId: string, cause: u
       if (owner && owner.role !== "intake") await currentPackage(c, owner.package_id, true);
       const row = (await c.query<RunLike & { status: string }>("select id, package_id, package_revision, role, round, body, status from runs where id = $1 for update", [runId])).rows[0];
       if (!row || row.status !== "queued") return;
-      await failQueuedRun(c, cfg, row,
-        `Not started: Control Rod could not hand this run to the daemon. ${why}. Fix what that names, then run the card again.`.slice(0, 2000));
+      await failQueuedRun(c, cfg, row, cause instanceof PlanningCheckpointError
+        ? `Step ${row.round} did not start. ${why}.`
+        : `Not started: Control Rod could not hand this run to the daemon. ${why}. Fix what that names, then run the card again.`.slice(0, 2000));
     });
   } catch (e) {
     console.error(`[control-rod] claim: queued run ${runId} could not be handed out, and could not be failed either; it is skipped:`, cause, e);
@@ -4269,7 +4269,8 @@ async function finishIntake(c: Tx, cfg: WorkConfig, row: Json, outputs: { name: 
       where body->>'type' = 'run.workflow' and body->>'subject' = $1 and not (body->'data' ? 'problem')
       order by seq desc limit 1`, [row.id])).rows[0]?.step;
   if (planned && planned.step < planned.of) {
-    if (outputs.length === 0) throw new Refusal(400, "invalid", `${planned.stages.join(" and ")} wrote nothing to hand on. Run it again.`);
+    if (!outputs.some((o) => o.name === "notes.md" && o.bytes.toString("utf8").trim()))
+      throw new Refusal(400, "invalid", `${planned.stages.join(" and ")} wrote nothing to hand on in notes.md. Run it again.`);
     await queueRun(c, cfg, capture.id, 0, "intake", Number(row.round) + 1);
     return;
   }

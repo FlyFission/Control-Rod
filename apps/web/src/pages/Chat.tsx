@@ -5,6 +5,8 @@ import { RetryAnswer } from "../features/chat/RetryAnswer.js";
 import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Workspace.js";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
+import { useOpenNewWork } from "../lib/newWork.js";
+import { useActionLock } from "../lib/scramLock.js";
 import { useMode } from "../lib/mode.js";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
@@ -47,6 +49,9 @@ export function Chat() {
 function Conversation({ thread, scope, resumeKey }: { thread: string; scope: string; resumeKey: string | undefined }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
+  const openWork = useOpenNewWork();
+  const workLock = useActionLock();
+  const project = useActiveProject();
   const qc = useQueryClient();
   const [checking, setChecking] = useState(false);
   async function check() {
@@ -457,6 +462,17 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
               <button className="link" disabled={busy || reading} onClick={() => again(t)}>{complete ? "Edit or retry" : "Retry"}</button>
               {complete && !kind && !t.lookup && chosen("council", choice, seats).length > 1 &&
                 <button className="link" disabled={busy || reading} onClick={() => again(t, "council")}>Ask the council</button>}
+              {complete && !live && !t.lookup && resumeKey && openWork &&
+                <button type="button" className="btn small chat-transfer" disabled={reading || workLock.locked} title={workLock.why}
+                  onClick={() => openWork({
+                    project_id: project?.id, repo: "", folder: "", objective: t.question,
+                    fromChat: {
+                      scope: resumeKey, thread, answer: t.answer, private: isPrivate(t, seats),
+                      briefs: (snapshot.data?.proposals ?? [])
+                        .filter(p => p.turnId === t.turnId && p.state === "held")
+                        .map(({ title, body }) => ({ title, body })),
+                    },
+                  })}>Open in Code <span aria-hidden="true">→</span></button>}
               {complete && <button className="link" onClick={() => inspect(t, "Brief")}>Write a brief</button>}
             </footer>}
           </article>;

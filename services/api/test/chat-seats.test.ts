@@ -539,9 +539,13 @@ test("a private file never follows into a cloud question", async () => {
 test("a second opinion gets the same picture, or a refusal when that assistant cannot see it", async () => {
   script = async function* (a) { yield { text: a.id + " looked" }; };
   const first = await ask({ seats: ["alpha"], question: "What is this?", pictures: [picture] });
-  await ask({ seats: ["beta"], question: "What is this?", challengeOf: first.turn.turnId }, first.thread);
+  const second = await ask({ seats: ["beta"], question: "What is this?", challengeOf: first.turn.turnId, parentTurnId: null }, first.thread);
   expect(asked[0]!.messages.at(-1)!.images).toEqual([picture]);
   expect(asked[0]!.messages).toHaveLength(2);
+  // A follow-up to the second opinion still has the picture.
+  expect(second.turn.files).toEqual(first.turn.files);
+  await ask({ seats: ["beta"], question: "And its color?", parentTurnId: second.turn.turnId }, first.thread);
+  expect(asked[0]!.messages[1]!.images).toEqual([picture]);
 });
 
 test("a sibling second opinion retains the picture and whole document for its own follow-ups", async () => {

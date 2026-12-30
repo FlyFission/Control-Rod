@@ -1,7 +1,7 @@
 /** Chat with several assistants: who is asked, answers side by side, and a cited research report. */
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { connectedStream, json, mockApi } from "./mock-api.js";
 
 const seats = [
   { id: "chatgpt", name: "ChatGPT", by: "OpenAI", model: "GPT-6", place: "cloud", ready: true, web: true },
@@ -147,6 +147,7 @@ test("the first council in a new chat stays on its question while the answers ar
 for (const width of [1440, 390]) test("resume a conversation and its review task at " + width, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await page.addInitScript(() => localStorage.setItem("cr.mode", "capital-projects"));
+  await connectedStream(page);
   const question = "What still needs checking on the P-101 datasheet?";
   const reply = "Compare the submitted pump curve with the duty point and confirm the seal specification.";
   await open(page, [{ ...council, question, model: "Claude, ChatGPT", seats: ["claude", "chatgpt"], answer: "Review the **pump curve** before sign-off. The seal specification is still open.",

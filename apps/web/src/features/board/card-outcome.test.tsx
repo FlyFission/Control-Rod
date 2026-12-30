@@ -43,6 +43,11 @@ describe("the drawer while the check is inconclusive", () => {
     serve(inconclusiveView(), choices);
     await open();
     const where = await screen.findByRole("region", { name: "Where this stands" });
+    const stages = within(where).getByText("Workflow stages");
+    expect(stages.closest("details")?.open).toBe(false);
+    expect(within(where).getByText("3 findings: 2 major, 1 minor").closest("details")).toBeNull();
+    await userEvent.setup().click(stages);
+    expect(stages.closest("details")?.open).toBe(true);
     const items = within(where).getAllByRole("listitem");
     expect(items.map((i) => i.textContent)).toEqual([
       "✓Ready (done)", "✓Agent working (done)", "●Being checked (you are here)", "○Ready to accept (not yet)", "○Accepted (not yet)",
@@ -51,6 +56,36 @@ describe("the drawer while the check is inconclusive", () => {
     expect(within(where).getByText("Checked 3 times without a clear result. It is waiting for you.")).toBeTruthy();
     // The old, nearly empty "step 3 of 5" box is gone.
     expect(screen.queryByText(/step 3 of 5/)).toBeNull();
+  });
+
+  it("keeps scope drift visible before a decision, with the paths in Check result", async () => {
+    serve({ ...inconclusiveView(), scope_drift: { round: 2, scope_paths: ["a.md"], outside: ["notes.md"] } }, choices);
+    await open();
+    const where = await screen.findByRole("region", { name: "Where this stands" });
+    expect(within(where).getByText("1 file changed outside the fix scope")).toBeTruthy();
+    expect(screen.getByText("notes.md")).toBeTruthy();
+    const user = userEvent.setup();
+    const check = screen.getByRole("button", { name: /Check result/ });
+    await user.click(check);
+    expect(screen.queryByText("notes.md")).toBeNull();
+    await user.click(within(where).getByRole("button", { name: "Review evidence" }));
+    expect(document.activeElement).toBe(check);
+    expect(check.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("notes.md")).toBeTruthy();
+    expect(within(where).getByText("1 file changed outside the fix scope")).toBeTruthy();
+  });
+
+  it("keeps an older pass and its evidence separate from the current version", async () => {
+    const v = inconclusiveView();
+    serve({ ...v, package: { ...v.package, revision: 1 }, pre_check: { ...v.pre_check!, outcome: "pass" } });
+    await open();
+    const user = userEvent.setup();
+    const check = await screen.findByRole("button", { name: /Check result.*Not run yet/ });
+    expect(screen.queryByText(/Ready to accept/, { selector: ".bd-calm-meta" })).toBeNull();
+    expect(screen.queryByText("3 findings: 2 major, 1 minor")).toBeNull();
+    await user.click(check);
+    await user.click(screen.getByText("Earlier check · Version 1"));
+    expect(screen.getByRole("list", { name: "Findings" })).toBeTruthy();
   });
 
   it("explains inconclusive, the environment, the rounds, and what each choice does", async () => {

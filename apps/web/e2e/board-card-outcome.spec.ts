@@ -18,7 +18,7 @@ const SHOTS = process.env["CARD_OUTCOME_SHOTS"];
 const shot = async (page: Page, name: string) => {
   if (!SHOTS) return;
   mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+  await page.screenshot({ animations: "disabled", path: join(SHOTS, `${name}.png`) });
 };
 
 const withId = (v: ReturnType<typeof inconclusiveView>, id: string, title: string) => ({ ...v, package: { ...v.package, id, title, mode: "software" as const } });
@@ -90,8 +90,12 @@ test("the inconclusive card: where it stands, what inconclusive means, readable 
   await page.getByRole("button", { name: "Recommend UI/UX upgrades", exact: true }).click();
   const drawer = page.getByRole("complementary", { name: "Review UX-CHECKING" });
   const where = drawer.getByRole("region", { name: "Where this stands" });
+  await expect(where.getByRole("list")).toBeHidden();
+  await where.getByText("Workflow stages").click();
+  await expect(where.getByRole("list")).toBeVisible();
   await expect(where).toContainText("Being checked");
   await expect(where.locator("[aria-current=step]")).toHaveText(/Being checked/);
+  await where.getByText("Workflow stages").click();
   await expect(where).toContainText("Checked 3 times without a clear result. It is waiting for you.");
   await expect(drawer).not.toContainText("step 3 of 5");
   await expect(drawer.getByText("It did not find it wrong.")).toBeVisible();
@@ -101,6 +105,16 @@ test("the inconclusive card: where it stands, what inconclusive means, readable 
   await expect(drawer.getByRole("list", { name: "What each choice does" })).toContainText("Marks this done and records the 3 findings as open.");
   await expect(drawer.getByRole("button", { name: "Accept with findings" })).toBeVisible();
   await shot(page, "drawer-inconclusive-top");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(drawer.getByRole("button", { name: "Accept with findings" })).toBeInViewport({ ratio: 1 });
+  await expect(where.getByText("3 findings: 2 major, 1 minor")).toBeInViewport({ ratio: 1 });
+  await shot(page, "drawer-inconclusive-phone");
+  const check = drawer.getByRole("button", { name: /^Check result/ });
+  await check.click();
+  await where.getByRole("button", { name: "Review evidence" }).click();
+  await expect(check).toBeFocused();
+  await expect(drawer.getByRole("list", { name: "Findings" }).getByRole("listitem").first()).toBeInViewport();
+  await page.setViewportSize({ width: 1440, height: 1100 });
   // The evidence is folded until asked for.
   const first = drawer.getByRole("list", { name: "Findings" }).getByRole("listitem").first();
   await expect(first.getByText(/git rev-parse --show-toplevel exited 128/)).toBeHidden();

@@ -5,6 +5,7 @@ import { RetryAnswer } from "../features/chat/RetryAnswer.js";
 import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Workspace.js";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
+import { useMode } from "../lib/mode.js";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
@@ -35,10 +36,11 @@ export function Chat() {
   const session = useChat();
   const { threadId = "" } = useParams({ strict: false });
   const project = useActiveProject()?.id ?? "";
+  const mode = useMode();
   const resumeKey = useResumeKey(threadId);
   if (session?.loading) return <p role="status">Checking Chat availability…</p>;
   if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
-  const scope = JSON.stringify([project, threadId]);
+  const scope = JSON.stringify([mode, project, threadId]);
   return <Conversation key={scope} thread={threadId} scope={scope} resumeKey={resumeKey} />;
 }
 
@@ -176,7 +178,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     setLeaf(active.turn.turnId);
   }, [active, leaf, memory, scope, unavailable]);
   useLayoutEffect(() => {
-    if (waiting || !feed.current) return;
+    if (waiting || !feed.current || !displayed.length) return;
     const el = feed.current;
     if (!restored.current) {
       restored.current = true;
@@ -200,7 +202,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     // Formatting lands a moment after the words do, and can make the answer taller.
     for (const child of el.children) ro.observe(child);
     return () => ro.disconnect();
-  }, [waiting, head?.turnId, head?.answer, head?.state, head?.citations.length, head?.replies, savedScroll, jump, leaf]);
+  }, [waiting, displayed.length, head?.turnId, head?.answer, head?.state, head?.citations.length, head?.replies, savedScroll, jump, leaf]);
 
   function hasDraft(d?: Draft) {
     return d && (d.text.length > 0 || d.sources.length > 0 || d.pictures.length > 0 || d.about !== undefined || d.mode !== "chat");
@@ -327,7 +329,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
       ...(draft.sources.length ? { sources: draft.sources } : {}),
       ...(draft.pictures.length ? { pictures: draft.pictures } : {}),
       ...(about ? { about: about.id } : {}),
-    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported);
+    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported, resumeKey);
     update(blank());
     memory.branches.delete(scope);
     follow.current = "question";
@@ -367,6 +369,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     </header>
     <div className="chat-feed" ref={feed} tabIndex={0} aria-label="Messages" role="region"
       onScroll={e => {
+        if (!displayed.length) return;
         const el = e.currentTarget;
         const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
         const up = el.scrollTop < (memory.scroll.get(scope) ?? 0) - 1;
@@ -376,7 +379,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
         else if (up || gap > 64) setJump(true);
       }}>
       {waiting ? <p role="status">Opening conversation…</p> : !displayed.length ?
-        <div className="chat-empty"><ContinueWork open={openThread}><h2>What would you like to know?</h2>
+        <div className="chat-empty"><ContinueWork open={openThread} ready={seats.some(s => s.ready)}><h2>What would you like to know?</h2>
           {seats.some(s => s.ready) ? <div className="chat-starters">
             {STARTERS.filter(s => s.mode === "chat" || chosen(s.mode, choice, seats).length >= (s.mode === "council" ? 2 : 1)).map(s =>
               <button key={s.mode} type="button" onClick={() => { update({ ...draft, text: s.text, mode: s.mode }); input.current?.focus(); }}>

@@ -26,3 +26,16 @@ it("changing scope does not migrate an open thread into another workspace", () =
   expect(result.current).not.toBe(initial);
   localStorage.clear();
 });
+
+it("a first send after switching project is saved in the destination", () => {
+  localStorage.clear();
+  const user = "reader";
+  const project = { id: "p2", name: "South", mode: "software" };
+  localStorage.setItem("cr.projects.v1:reader", JSON.stringify([project]));
+  const { result } = renderHook(() => useResumeKey(""), {
+    wrapper: ({ children }) => <WorkspaceProjectUser value={user}>{children}</WorkspaceProjectUser>,
+  });
+  act(() => selectProject(user, project.id));
+  expect(result.current).toBe('cr.resume:["reader","software","p2"]');
+  localStorage.clear();
+});

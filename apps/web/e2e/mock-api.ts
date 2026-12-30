@@ -96,3 +96,20 @@ export async function mockApi(page: Page) {
     return r.fulfill(json([]));
   });
 }
+
+// A fulfilled SSE route closes immediately and simulates a dropped connection.
+// Keep the test stream open until the spec explicitly disconnects it.
+export async function connectedStream(page: Page) {
+  await page.addInitScript(() => {
+    class Stream extends EventTarget {
+      drop = () => this.dispatchEvent(new Event("error"));
+      constructor() {
+        super();
+        window.addEventListener("test-drop", this.drop);
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      close() { window.removeEventListener("test-drop", this.drop); }
+    }
+    Object.defineProperty(window, "EventSource", { value: Stream, configurable: true });
+  });
+}

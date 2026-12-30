@@ -4,6 +4,20 @@ Control Rod runs on your computer. This page puts it on your phone's Home Screen
 
 On a phone, Chat fills the screen. The top row also shows how many cards wait on you and opens the Inbox, where you answer them. **Code** opens the Board.
 
+## MacBook pilot from source
+
+For a prerelease checkout, keep the pilot separate from an installed copy. Use the [source prerequisites](../README.md) and a dedicated browser profile. Check that port 7300 is free and that Tailscale Serve has no existing route on 8443. Leave existing routes alone. From the reviewed checkout in Terminal, run the following in a fresh shell.
+
+```sh
+export CONTROLROD_HOME="$HOME/.controlrod-chat-pilot"
+unset CONTROLROD_DATABASE_URL CONTROLROD_EXTERNAL_DATABASE CONTROLROD_ORIGIN CONTROLROD_RP_ID CONTROLROD_PASSKEYS CONTROLROD_PORT CONTROLROD_CHAT
+pnpm install --frozen-lockfile && pnpm cr doctor && pnpm cr start -b
+```
+
+Keep that shell open for setup. In a new shell, return to this checkout and repeat the export and unset lines first. Use **pnpm cr** in place of **controlrod** throughout this guide, including for rollback. Use `pnpm cr restart -b` to keep the terminal available. The pilot starts the normal stack, including the coding daemon. Leave Code idle.
+
+Finish owner setup on the Mac before sharing the address. Open Chat and check **Set up assistants**. Use [the sign-in table](chat-pilot.md#your-assistants) if a provider is missing. A local model is optional. Ask each provider a public sample question and check the name beneath the composer. Keep private work out of the pilot.
+
 ## Set it up once
 
 1. Install Tailscale on the computer and on the phone, and sign in to the same account on both.
@@ -34,6 +48,12 @@ Open it from the new icon. It keeps its own sign-in, so it may ask for the passk
 ## Your assistants
 
 Chat is the first screen once an assistant is ready. ChatGPT, Claude and Gemini answer through the sign-ins on your computer, so the phone needs none. [chat-pilot.md](chat-pilot.md) covers signing in and choosing. Until then the Home Screen app opens the Board.
+
+## Verify the handoff
+
+1. Open the same private HTTPS address on both devices. On the Mac, start a new chat with a unique, harmless phrase. On the phone, reopen it from History and reply. Confirm the reply appears on the Mac after refresh.
+2. Start a two-assistant Council. Check the companies beneath Send, switch away from Safari, then return. Confirm one conversation resumes. Try Stop during a second sample and check that it stays stopped after reload.
+3. If the address fails, check `pnpm cr status` for the pilot and `tailscale serve status` on the Mac. A missing passkey usually means you opened a different hostname or saved it outside the shared keychain. Reopen the exact HTTPS address before adding another key.
 
 ## Day to day
 

@@ -19,7 +19,7 @@ An assistant that is not ready is listed with the one thing it needs. The line u
 
 | Choice | What happens | Typical time |
 |---|---|---|
-| **Chat** | One assistant answers. Switch assistants at any point and the next one sees the conversation so far. | Seconds |
+| **Chat** | One assistant answers. Switch between cloud assistants to continue with recent cloud history. A local answer or table lookup starts a privacy boundary. | Seconds |
 | **Council** | Two to four assistants answer on their own, side by side. With **Second round** on, each then tests the others' answers with the names hidden. One of them sets out what they agree on, where they differ and what the evidence supports. | One to two minutes |
 | **Deep research** | One assistant plans, several research separate parts, one looks for gaps, and an assistant from another company checks the main claims against their sources. You get a cited report. | About five to ten minutes |
 
@@ -34,8 +34,8 @@ Every answer stays under the name that wrote it. If an assistant fails or reache
 - Each assistant runs as its maker's own program, under your own sign-in. Control Rod never reads, copies or stores the sign-in.
 - Assistants answer only the owner of the computer. Teammates use the model on this computer.
 - Each question runs in an empty temporary folder with file, command and connector tools switched off. If a program reports using anything beyond web search, Chat stops it and shows no answer from that point.
-- API keys are removed from each program's surroundings, and an assistant set to a metered key is refused. Chat stops Claude if an answer would use paid extra usage. For ChatGPT and Gemini, any extra credits follow the settings in your account with them.
-- The companies receive your question, the conversation and any text you attach, on the terms of your plan with them. Antigravity also keeps its own history on this computer.
+- API keys are removed from each program's surroundings, and an assistant set to a metered key is refused. Chat stops when Claude reports paid extra usage. This can occur after usage begins. Check spending and extra-credit settings with each provider before using Council or research. Gemini readiness checks the installed program, not the billing status of your Google account.
+- The named companies receive the question, selected evidence and recent cloud conversation. Automatic history stops at the most recent local-only, table or older unclassified turn. A mixed Council counts as cloud. Editing and resending a question explicitly shares its text with the new selection. Antigravity also keeps its own history on this computer.
 
 ## Adjust the assistants
 
@@ -53,6 +53,8 @@ Save `chat.json` in the Control Rod data folder (`~/.controlrod`) and restart Co
 ```
 
 `seats` picks a model for an assistant, or `false` leaves it out. Add `"challenger"` with another model name to seat a second local model. `server` and `model` choose the model on this computer: leave them out to use the newest one in [Ollama](https://ollama.com), or point at oMLX, LM Studio, llama.cpp or vLLM. The server address must be on this computer. `{"enabled": false}` switches Chat off, and Control Rod then opens on the Board. `CONTROLROD_CHAT_LOCAL_URL`, `CONTROLROD_CHAT_MODEL` and `CONTROLROD_CHAT=0` do the same and win over the file. The terminal still opens Chat only with `CONTROLROD_CHAT=1`.
+
+If the settings file cannot be read or parsed, or a seat switch has the wrong type, Chat stays off. Correct the file and restart. The rest of Control Rod can still start. If a saved assistant is unavailable, choose a replacement beside Send. The terminal sends Council questions to the two names displayed in its preview. Use the browser for a larger Council. Update older clients before using cloud assistants.
 
 **Terminal command change** · Even with Chat off, `/code` selects Code and `/c` no longer starts a coding agent. Use the exact `/agent` command in Code to launch one. Select a view with the Chat and Code controls or type `/chat` and `/code`. Switching views does not move private conversation text into a task.
 
@@ -83,7 +85,7 @@ Type `/pair` and press Enter first. Enter the one-time code only at the masked p
 ## Walkthrough
 
 1. Ask a simple question. The words appear as they are written. Try Stop and check that a partial answer remains marked incomplete.
-2. Switch assistant and ask a follow-up. The new one has the conversation so far.
+2. Switch between two cloud assistants and ask a follow-up. Then ask a local-only question and verify a cloud follow-up starts fresh.
 3. Try Council, then open **After reading the others** on a card to see what the second round changed.
 4. Use `/threads` to resume a conversation in the terminal. Use `/code` to see work and `/chat` to return. Never paste a grant in a normal composer.
 5. For a deterministic table lookup in the browser, attach a single pasted source named `sample.tsv`. Use literal tabs, a header with units such as `Length [m]`, and unique keys in column one. Ask for the exact key and column label. The response copies cells directly with row and column references. No assistant is called. Quoted fields and ambiguous row selection are refused.

@@ -200,7 +200,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     }
     if (busy || waiting) return;
     if (!enough) {
-      if (mode === "council" && seats.filter(s => s.ready).length > 1) setNotice("Choose at least two assistants for Council.");
+      if (mode === "chat" && choice.chat && seats.some(s => s.ready)) setNotice("Your saved assistant is unavailable. Choose another assistant beside Send.");
+      else if (mode === "council" && seats.filter(s => s.ready).length > 1) setNotice("Choose at least two assistants for Council.");
       else if (mode === "deep" && seats.some(s => s.ready && s.web)) setNotice("Choose at least one assistant for Deep research.");
       else show("Assistants");
       return;

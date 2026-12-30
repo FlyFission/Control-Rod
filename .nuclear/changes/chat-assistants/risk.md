@@ -5,11 +5,11 @@
 | A seat reads files, runs commands or reaches a connector | Tools are switched off by the program's own options and the question runs in an empty temporary folder. Any other tool in the program's report stops the answer. |
 | A page tells an assistant to fetch a private address | Addresses that are not public names never become sources, and the live test tried a private page. Residual: a private service behind a public-looking name is judged by the maker's own page reader. |
 | The owner's plan is spent by someone else | Cloud seats appear only for the owner of the computer. Teammates get the local model. |
-| Unexpected charges | API keys are left out of the program's environment, and a metered sign-in is refused. A Claude answer on paid extra usage is stopped. |
+| Unexpected charges | API keys are left out of the program's environment, and a metered sign-in is refused. Claude and Codex check the account before sending. A Claude overage report stops the answer but cannot undo usage. Gemini CLI readiness does not independently prove billing status. Check provider credit settings before live use. |
 | A stopped question keeps running | Each program runs in its own process group, ended on Stop, SCRAM, timeout or shutdown. |
 | Agreement mistaken for proof | Every answer keeps its author. The combined answer reports the split, names who combined it, and tags claims whose page was not opened. |
 | Sign-in exposure | Control Rod never opens, copies or stores a maker's credentials. |
-| Text leaves the computer unnoticed | The companies are named beside Send before each question. A local seat is one choice away. |
+| Text leaves the computer unnoticed | The browser and terminal pin selected recipients. An unavailable saved solo choice cannot fall back. Local-only and legacy history stop automatic cloud forwarding. Switching cloud providers shares recent cloud context. |
 
 ## Selected mode
 

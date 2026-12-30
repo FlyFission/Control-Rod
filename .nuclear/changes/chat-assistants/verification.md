@@ -28,6 +28,12 @@
 - Sixteen faults found there were corrected, with tests for the ones a test can hold: where a new council opens, live steps, the refusal text, empty conversations, and a source page that had come to lead to another site.
 - Known limits: Claude cannot read PDF files here, and Gemini searches without opening pages. Links that were not opened are marked.
 
+## Independent review follow-up
+
+Reviewed ef22daa and tested the corrections in this revision on Linux with Node 24 and Go 1.24.7. The Chat API suite passed 98 tests on isolated PostgreSQL 17.10. Chat web unit tests passed 23 tests. The terminal UI package, five contract tests and both TypeScript checks passed. Vendor tests use scripted programs. They verify the requests and responses exercised by those fixtures, not billing or live accounts.
+
+Before release, repeat the signed-in checks on the revised Mac build and the [phone handoff](../../../docs/phone.md#verify-the-handoff). Confirm account eligibility, Stop, reconnect and device access. Earlier live observations cover earlier revisions.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

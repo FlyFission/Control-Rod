@@ -15,11 +15,44 @@ const (
 	Chat Destination = "chat"
 )
 
+type chatRecipient struct {
+	ID, Name string
+	Ready    bool
+}
+
 type ChatBinding struct {
+	// Fixed size matches ChatCapabilities and keeps bindings comparable.
+	Seats                   [12]chatRecipient
 	Challenger              string
 	Enabled                 bool
 	Actor, Org, Model, Cost string
 	Challenge               bool
+}
+
+// Resolve the exact names shown at compose time, before readiness can change.
+func (b ChatBinding) recipients(model string, council bool) ([]string, error) {
+	if b.Seats[0].ID == "" && b.local() {
+		return nil, nil // Older local-only server.
+	}
+	names := []string{model}
+	if council {
+		names = []string{b.Model, b.Challenger}
+	}
+	var ids []string
+	for _, name := range names {
+		found := ""
+		for _, seat := range b.Seats {
+			if seat.Ready && seat.Name == name {
+				found = seat.ID
+				break
+			}
+		}
+		if found == "" {
+			return nil, badChatResponse
+		}
+		ids = append(ids, found)
+	}
+	return ids, nil
 }
 
 func (b ChatBinding) paired() bool {
@@ -140,8 +173,8 @@ func (b ChatBinding) place() string {
 
 func (c ChatState) councilRoute() string {
 	b := c.Binding
-	if !b.local() {
-		return "Every assistant that is ready answers on its own, then one sets out where they agree and differ. " + b.place() + "."
+	if b.Seats[0].ID != "" || !b.local() {
+		return b.Model + " and " + b.Challenger + " receive the question and available history. Each answers separately, then one compares them."
 	}
 	return "Two local answers · " + c.Binding.Model + " and " + c.Binding.Challenger + ". No history or synthesis."
 }
@@ -349,7 +382,7 @@ func chatCommand(s AppState, cmd string, separate bool) (AppState, Action) {
 		if c.twoModels() {
 			c.dialog("Council", c.councilRoute(), "Cancel", "Use Council")
 		} else {
-			c.dialog("Council", "Two distinct approved local models are required.")
+			c.dialog("Council", "Two distinct available models are required.")
 		}
 	case "/fork", "/refresh":
 		if c.Busy || c.Loading || len(c.Turns) == 0 || c.Draft != "" || c.Source != "" || !c.Binding.paired() {
@@ -510,7 +543,7 @@ func updateChatDialog(s AppState, k KeyEvent) (AppState, Action) {
 			}
 		case "Next turn":
 			if depths[index] == "Council" && !c.twoModels() {
-				c.Notice = "Council needs two approved local models. Preference unchanged."
+				c.Notice = "Council needs two available models. Preference unchanged."
 			} else {
 				c.Depth = depths[index]
 				c.Notice = c.Depth + " selected for the next message."
@@ -554,11 +587,11 @@ func sendChat(s AppState, text string) (AppState, Action) {
 		c.Turns = append(c.Turns, ChatTurn{Question: text, Answer: "Offline sample. This message stays in memory. No model is connected.", State: "completed"})
 		c.Draft, c.Cursor, c.Depth = "", 0, ""
 	case !c.canSend():
-		c.Notice = "Pair a local model or select a TSV table in Sources. Draft kept."
+		c.Notice = "Pair a model or select a TSV table in Sources. Draft kept."
 	case c.Depth == "Council" && c.Table:
 		c.dialog("Council", "A TSV lookup cannot run Council. Choose Auto or clear the table.")
 	case c.Depth == "Council" && !c.twoModels():
-		c.dialog("Council", "Two distinct approved local models are required.")
+		c.dialog("Council", "Two distinct available models are required.")
 	case (c.Depth == "Research" || c.Depth == "Grounded") && c.Source == "":
 		c.dialog(c.Depth, "Choose text with Ctrl+P then sources. Web search is unavailable.")
 	case c.Depth == "Quick" && c.Source != "":

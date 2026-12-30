@@ -27,10 +27,16 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
       const value: unknown = JSON.parse(readFileSync(file, "utf8"));
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("not an object");
       saved = value as Record<string, unknown>;
-    } catch (error) {
+    } catch {
       // A typing mistake here must not keep Control Rod from starting.
-      console.error(`Chat ignored ${file}: ${(error as Error).message}`);
+      console.error(`Chat disabled. Check ${file} and restart Control Rod.`);
+      return undefined;
     }
+  }
+  if (saved.seats !== undefined && (!saved.seats || typeof saved.seats !== "object" || Array.isArray(saved.seats) ||
+      Object.values(saved.seats).some((v) => typeof v !== "boolean" && (!v || typeof v !== "object" || Array.isArray(v))))) {
+    console.error(`Chat disabled. Check the assistants in ${file} and restart Control Rod.`);
+    return undefined;
   }
   const off = env.CONTROLROD_CHAT?.trim().toLowerCase();
   if (off ? ["0", "off", "false", "no"].includes(off) : saved.enabled === false) return undefined;

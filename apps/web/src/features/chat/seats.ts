@@ -40,10 +40,10 @@ export function loadChoice(): Choice {
 }
 export const saveChoice = (c: Choice) => writeString(KEY, JSON.stringify(c));
 
-/** Who will be asked: the saved choice where it is still ready, otherwise a sensible start. */
+/** Who will be asked: a saved solo choice must never silently fall back to another provider. */
 export function chosen(mode: Mode, choice: Choice, seats: Seat[]): Seat[] {
   const ready = seats.filter(s => s.ready);
-  if (mode === "chat") return ready.filter(s => s.id === choice.chat).concat(ready).slice(0, 1);
+  if (mode === "chat") return choice.chat === undefined ? ready.slice(0, 1) : ready.filter(s => s.id === choice.chat);
   // Research starts with Claude writing and ChatGPT checking, because ChatGPT opens the PDF files that standards and filings come in.
   const usual = ready.filter(s => s.place === "cloud").sort((a, b) => mode === "deep" ? Number(b.id === "claude") - Number(a.id === "claude") : 0);
   const wanted = choice[mode];

@@ -29,7 +29,7 @@ test("choices come from chat.json, and the environment wins", () => {
 test("a broken file or an address on another computer is reported and never stops startup", () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   save("{nope");
-  expect(chatSettings(home, {})).toMatchObject({ model: "" });
+  expect(chatSettings(home, {})).toBeUndefined();
   save('{"server":"http://192.168.1.9:8000"}');
   expect(chatSettings(home, {})).toBeDefined();
   expect(error).toHaveBeenCalledTimes(2);
@@ -56,4 +56,12 @@ test("a second local model has its own place at the table, so two can still be c
   save(JSON.stringify({ seats: { local: { model: "two" } } }));
   const same = table({ CONTROLROD_CHAT_MODEL: "one", CONTROLROD_CHAT_CHALLENGER: "two" });
   expect((await same[1]!.status()).ready).toBe(false);
+});
+
+test("invalid seat switches never restore cloud defaults", () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const seats of [null, [], { chatgpt: "false" }, { claude: 0 }]) {
+    save(JSON.stringify({ seats }));
+    expect(chatSettings(home, {})).toBeUndefined();
+  }
 });

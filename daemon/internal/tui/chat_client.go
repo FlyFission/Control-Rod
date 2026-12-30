@@ -258,8 +258,17 @@ func (c *ChatClient) perform(ctx context.Context, out chan<- chatResult, act Act
 		key := fmt.Sprintf("%x-%x-%x-%x-%x", uuid[:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:])
 		msg := map[string]any{"question": act.PromptText, "depth": act.Reason, "requestKey": key}
 		last := st.Turns[len(st.Turns)-1]
-		if last.useChallenger && st.ChallengeOf == "" && !st.Table && act.Reason != "council" {
-			msg["seat"] = "challenger"
+		if !last.Lookup {
+			ids, err := st.Binding.recipients(last.Model, act.Reason == "council" && st.ChallengeOf == "")
+			if err != nil {
+				r.err = err
+				break
+			}
+			if len(ids) > 0 {
+				msg["seats"] = ids
+			} else if last.useChallenger && st.ChallengeOf == "" && act.Reason != "council" {
+				msg["seat"] = "challenger"
+			}
 		}
 		if parent := last.ParentTurnID; parent != "" {
 			msg["parentTurnId"] = parent

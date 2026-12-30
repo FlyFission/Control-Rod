@@ -119,12 +119,12 @@ test("the terminal's second opinion goes to the other assistant without the firs
   script = async function* (a) {
     yield { text: a.id + " says" };
   };
-  const first = await ask({ seat: "challenger" });
+  const first = await ask({ seats: ["beta"] });
   expect(first.turn.model).toBe("Beta");
-  const second = await ask({ challengeOf: first.turn.turnId }, first.thread);
+  const second = await ask({ seats: ["alpha"], challengeOf: first.turn.turnId }, first.thread);
   expect(second.turn).toMatchObject({ model: "Alpha", challengeOf: first.turn.turnId, answer: "alpha says" });
   expect(asked[0]!.messages).toHaveLength(2);
-  expect((await ask({ challengeOf: second.turn.turnId }, first.thread)).status).toBe(409);
+  expect((await ask({ seats: ["beta"], challengeOf: second.turn.turnId }, first.thread)).status).toBe(409);
 });
 
 test("a council of one says so instead of claiming agreement", async () => {
@@ -250,4 +250,41 @@ test("one page under several spellings counts once, and a page that leads to ano
   expect(leadsAway("https://doi.org/10.1/x", "https://publisher.example/x")).toBe(false);
   expect(unlink("See [the preview](https://old.example/a.pdf) and [B](https://b.example/).", new Set([samePage("https://old.example/a.pdf")])))
     .toBe("See the preview (this address now leads to another site) and [B](https://b.example/).");
+});
+
+test("local exchanges form a boundary for cloud history in both clients", async () => {
+  script = async function* (a) { yield { text: a.id + " response" }; };
+  const local = await ask({ seats: ["local"], question: "Private original" });
+  expect(local.turn.state).toBe("completed");
+  const next = await ask({ seats: ["beta"], question: "Public follow-up" }, local.thread);
+  expect(next.turn.state).toBe("completed");
+  expect(JSON.stringify(asked)).not.toMatch(/Private original|local response/);
+  expect(next.turn).not.toHaveProperty("sharedWithCloud");
+  expect((await read("threads/" + local.thread)).body).not.toContain("sharedWithCloud");
+});
+
+test("a second opinion cannot follow a changed recipient", async () => {
+  script = async function* () { yield { text: "First" }; };
+  const first = await ask({ seats: ["alpha"] });
+  const challengeOf = first.turn.turnId;
+  expect((await ask({ challengeOf, seats: ["gamma"] }, first.thread)).status).toBe(409);
+  expect(asked).toHaveLength(0);
+  expect((await ask({ challengeOf, seats: ["beta"] }, first.thread)).turn.model).toBe("Beta");
+});
+
+test("neither streamed nor quoted private addresses become source cards", async () => {
+  script = async function* () {
+    yield { link: { url: "https://computer.tail.ts.net/", title: "Private" } };
+    yield { text: "See http://127.0.0.1/ and https://example.org/report" };
+  };
+  const result = await ask({ seats: ["alpha"], web: true });
+  expect(result.turn.links.map((l: { url: string }) => l.url)).toEqual(["https://example.org/report"]);
+  expect(result.events).not.toContain("computer.tail.ts.net");
+});
+
+test("old clients cannot implicitly route a question to a cloud assistant", async () => {
+  for (const body of [{}, { seat: "challenger" }, { depth: "council" }, { depth: "deep" }]) {
+    expect((await ask(body)).status).toBe(409);
+    expect(asked).toHaveLength(0);
+  }
 });

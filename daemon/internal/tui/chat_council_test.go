@@ -38,3 +38,20 @@ func TestChatCouncilKeepsEachAnswerApart(t *testing.T) {
 		}
 	}
 }
+
+func TestChatPinsOnlyDisplayedRecipients(t *testing.T) {
+	b := ChatBinding{Cost: "subscription", Model: "One", Challenger: "Two"}
+	b.Seats[0] = chatRecipient{ID: "one", Name: "One", Ready: true}
+	b.Seats[1] = chatRecipient{ID: "two", Name: "Two", Ready: true}
+	b.Seats[2] = chatRecipient{ID: "three", Name: "Three", Ready: true}
+	if ids, err := b.recipients("Two", false); err != nil || strings.Join(ids, ",") != "two" {
+		t.Fatalf("solo recipient changed: %v, %v", ids, err)
+	}
+	if ids, err := b.recipients("", true); err != nil || strings.Join(ids, ",") != "one,two" {
+		t.Fatalf("council includes undisclosed recipients: %v, %v", ids, err)
+	}
+	b.Seats[1].Ready = false
+	if _, err := b.recipients("", true); err == nil {
+		t.Fatal("missing assistant was silently replaced")
+	}
+}

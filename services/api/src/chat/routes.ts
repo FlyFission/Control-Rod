@@ -11,13 +11,15 @@ import { activeScrams, enterScramGate } from "../scram.js";
 import { Refusal } from "../refusal.js";
 import { ChatFailure, checked, digest, ollama, prepare, prompt, reject, seatPrompt, type Message, type Provider } from "./local.js";
 import { council, listen, research, unopened, type Reply, type Step } from "./panel.js";
-import { linksIn, modelTag, samePage, type Link, type Seat, type Status } from "./seats.js";
+import { linksIn, modelTag, publicPage, samePage, type Link, type Seat, type Status } from "./seats.js";
 import type { TableCell } from "./revision.js";
 import type { Citation } from "./evidence.js";
 
 type Actor = { orgId: string; memberId: string; userName: string };
 type Frame = Step | { kind: "source"; text: string; citation: Citation } | { kind: "finished"; text: string; state: string };
 type Turn = {
+  /** Internal only. Legacy turns and local lookups are private by default. */
+  sharedWithCloud?: true;
   seats?: string[];
   web?: true;
   replies?: Reply[];
@@ -70,17 +72,17 @@ function denied(): never {
 function conflict(reason: string): never {
   throw new Refusal(409, "conflict", reason);
 }
-const view = ({ events, ...turn }: Turn) => turn;
+const view = ({ events, sharedWithCloud, ...turn }: Turn) => turn;
 
 /** The whole visible conversation, newest first, as far as it fits. A stopped or failed answer counts
  * with the words it has, so "continue" works. */
-function earlier(past: Turn[], from: string | null): Message[] {
+function earlier(past: Turn[], from: string | null, cloud = false): Message[] {
   const history: Message[] = [];
   let next = from;
   let room = HISTORY_CHARS;
   while (next) {
     const p = past.find((x) => x.turnId === next);
-    if (!p || p.state === "running") break;
+    if (!p || p.state === "running" || (cloud && !p.sharedWithCloud)) break;
     const answer = p.answer.trim();
     room -= p.question.length + answer.length;
     if (room < 0 && history.length) break;
@@ -133,11 +135,20 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const ready = await readySeats(a);
     // The terminal knows the first two that are ready as its own model and the other one.
     const pair = ready.slice(0, 2);
+    // A stale client must not turn a formerly local request into a subscription call.
+    if (!body.seats && ready.some((s) => s.place === "cloud"))
+      conflict("Choose assistants by name. Update or refresh Chat before sending.");
     if (body.challengeOf !== undefined) {
-      if (body.seats || body.web || body.challenge) conflict("A second opinion takes no other choices.");
+      if (body.web || body.challenge) conflict("A second opinion takes no web or panel options.");
       const basis = await turn(a, checked(body.challengeOf, 128));
       const other = pair.some((s) => s.name === basis.model) ? pair.find((s) => s.name !== basis.model) : undefined;
-      return [other ?? conflict("A second opinion needs another assistant that is ready.")];
+      if (!other) conflict("A second opinion needs another assistant that is ready.");
+      const requested = body.seats as string[] | undefined;
+      if (requested && (requested.length !== 1 || requested[0] !== other.id))
+        conflict("The second assistant changed. Refresh and confirm the recipient again.");
+      if (other.place === "cloud" && !basis.sharedWithCloud)
+        conflict("This answer was private. Start a new question to share text with a cloud assistant.");
+      return [other];
     }
     if (body.seat !== undefined) {
       if (body.seats) conflict("Choose assistants one way.");
@@ -152,10 +163,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         return seat;
       });
     } else {
-      // Council and research use everyone who is ready. A plain question goes to the first.
-      const cloud = ready.filter((s) => s.place === "cloud");
-      const many = cloud.length > 1 ? cloud : ready;
-      seats = depth === "council" || depth === "deep" ? many.slice(0, 4) : ready.slice(0, 1);
+      seats = depth === "council" || depth === "deep" ? ready.slice(0, 4) : ready.slice(0, 1);
     }
     if (!seats.length) conflict("No assistant is ready yet. Sign in to one, or start a local model.");
     if (depth === "council") {
@@ -379,7 +387,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     await thread(db, a, id);
     const turns = (
       await db.query(
-        "select payload-'events' as item from chat_turns where org=$1 and member=$2 and thread=$3 order by created",
+        "select payload-'events'-'sharedWithCloud' as item from chat_turns where org=$1 and member=$2 and thread=$3 order by created",
         [...scope(a), id],
       )
     ).rows.map((r) => r.item);
@@ -419,6 +427,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const write = async (e: Frame) => {
       if (e.kind !== "finished") ctrl.signal.throwIfAborted();
       if (e.kind === "link") {
+        if (!publicPage(e.link.url) || e.link.url.length > 2048) return;
         t.links ??= [];
         const page = samePage(e.link.url);
         if (t.links.length >= 200 || moved.has(page) || t.links.some((l) => samePage(l.url) === page)) return;
@@ -641,6 +650,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       const t: Turn = {
         turnId: randomUUID(),
         parentTurnId: parent,
+        ...(seats?.some((s) => s.place === "cloud") ? { sharedWithCloud: true as const } : {}),
         model: lookup ? "TSV lookup" : chosen!,
         ...(lookup ? { lookup: true } : {}),
         question,
@@ -674,7 +684,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         if (web) t.web = true;
         if (depth === "council" || depth === "deep") t.replies = [];
         t.reason = depth === "council" ? "Council" : depth === "deep" ? "Deep research" : web ? "Web search on" : "";
-        history.push(...earlier(past, parent));
+        history.push(...earlier(past, parent, !!t.sharedWithCloud));
       } else if (depth === "council") {
         if (body.challengeOf || !options.challenger || options.challenger === options.model || !options.model)
           conflict("Two separate installed models are required.");

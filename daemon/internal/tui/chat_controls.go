@@ -31,7 +31,7 @@ func (c ChatState) secondOpinionUnavailable() string {
 	case !c.Binding.ready():
 		return "Pair a device to request a second opinion."
 	case !c.twoModels():
-		return "A different approved local model is required."
+		return "A different available model is required."
 	case c.Busy || c.Loading:
 		return "Wait for the current request to finish."
 	case len(c.Turns) == 0:
@@ -68,9 +68,9 @@ func (c ChatState) focusHelp() string {
 		if reason := c.secondOpinionUnavailable(); reason != "" {
 			return reason
 		}
-		return "Preview a second local answer without conversation history."
+		return "Preview a second answer without conversation history."
 	case focusModel:
-		return "Choose a local model for one solo answer."
+		return "Choose a model for one solo answer."
 	case focusCommands:
 		return "Open a command line without changing the draft."
 	case focusCode:
@@ -102,7 +102,7 @@ func (c *ChatState) openDepthPicker() {
 		entries[1] = "Quick     Remove selected text before sending"
 	}
 	if !c.twoModels() {
-		entries[4] = "Council   Unavailable without two approved local models"
+		entries[4] = "Council   Unavailable without two available models"
 	}
 	c.dialog("Next turn", hint, entries...)
 	for i, d := range depths {
@@ -169,13 +169,13 @@ func (c *ChatState) openModelPicker() {
 	case c.Table && c.Binding.paired():
 		c.dialog("Model", "A TSV lookup reads recorded values without a model.")
 	case !c.Binding.ready():
-		c.dialog("Model", "A paired, configured local model is required for a generated answer.")
+		c.dialog("Model", "A paired, configured model is required for a generated answer.")
 	case c.Depth == "Council":
 		c.dialog("Model", c.councilRoute()+" Choose another depth for a solo reply.")
 	case !c.twoModels():
-		c.dialog("Model", "Primary · "+c.Binding.Model+"\nA second approved local model is unavailable.")
+		c.dialog("Model", "Primary · "+c.Binding.Model+"\nA second available model is unavailable.")
 	default:
-		c.dialog("Next model", "One solo answer on this device. The next message returns to Primary.", "Primary · "+c.Binding.Model, "Challenger · "+c.Binding.Challenger)
+		c.dialog("Next model", "One solo answer. The next message returns to Primary.", "Primary · "+c.Binding.Model, "Challenger · "+c.Binding.Challenger)
 		if c.UseChallenger {
 			c.Selected = 1
 		}

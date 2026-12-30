@@ -46,7 +46,7 @@ export function ComposerMenus({ draft, update, focus, attach, setup, seats, choi
     m === "council" && ready.length < 2 ? "Needs two assistants that are ready." :
       m === "deep" && !ready.some(s => s.web) ? "Needs an assistant that can search the web." :
         m !== "chat" && table ? "A table lookup answers by itself." : undefined;
-  const label = table ? "Table lookup" : asked.length ? names(asked) : "Set up an assistant";
+  const label = table ? "Table lookup" : asked.length ? names(asked) : ready.length ? "Choose an assistant" : "Set up an assistant";
   function toggle(s: Seat) {
     if (draft.mode === "chat") return;
     const ids = asked.map(a => a.id);

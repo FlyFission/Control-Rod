@@ -57,6 +57,7 @@ async function gather(seat: Seat, web = false, signal = AbortSignal.timeout(10_0
 const leftovers = () => (existsSync(join(dir, "chat-work")) ? readdirSync(join(dir, "chat-work")) : []);
 
 const claude = (init: string, rest: string) => `
+if (args[0] === "auth") { say({ loggedIn: true, authMethod: "claude.ai" }); process.exit(0); }
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", () => {
   note({ args, input, env: Object.keys(process.env) });
@@ -293,4 +294,18 @@ test("Stop ends the vendor's program", async () => {
   await expect(done).rejects.toThrow();
   const { pid } = seen().find((s) => s.pid);
   await expect.poll(() => { try { process.kill(pid, 0); return true; } catch { return false; } }).toBe(false);
+});
+
+test("Gemini cannot complete a reply before confirming the selected agent", async () => {
+  program("agy", `lines(() => say({ event: "result", result: { status: "SUCCESS", response: "Unconfirmed" } }));`);
+  await expect(gather(geminiSeat(dir))).rejects.toThrow("did not confirm");
+});
+
+test("Claude checks the active sign-in again before sending conversation text", async () => {
+  program("claude", claude(plain, ""));
+  const seat = claudeSeat(dir);
+  expect((await seat.status()).ready).toBe(true);
+  program("claude", `if (args[0] === "auth") say({ loggedIn: true, authMethod: "api_key" }); else note({ sent: true });`);
+  await expect(gather(seat)).rejects.toThrow("sign in");
+  expect(seen()).toEqual([]);
 });

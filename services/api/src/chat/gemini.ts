@@ -101,6 +101,7 @@ export function geminiSeat(home: string, model = "gemini-4-neon-medium"): Seat {
           } else if (e.event === "result") {
             if (e.result?.status !== "SUCCESS")
               throw new ChatFailure(explain(NAME, JSON.stringify(e.result?.error ?? e.result?.finished_reason ?? "")));
+            if (!opened) throw new ChatFailure("Antigravity did not confirm the Chat agent.");
             if (!wrote && e.result.response) yield { text: String(e.result.response) };
             return;
           }

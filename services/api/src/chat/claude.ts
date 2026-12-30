@@ -21,6 +21,12 @@ const SETTINGS = JSON.stringify({
 export function claudeSeat(home: string, model = "sonnet"): Seat {
   const root = join(home, "chat-work");
   let answers = "";
+  async function plan(program: string, cwd: string) {
+    const { code, text } = await output(program, ["auth", "status", "--json"], cwd);
+    if (code !== 0) return false;
+    const state = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as Json;
+    return state.loggedIn === true && state.authMethod === "claude.ai" && (!state.apiKeySource || state.apiKeySource === "none");
+  }
   return {
     id: "claude",
     name: NAME,
@@ -32,9 +38,7 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
       if (!program) return { ready: false, note: "Install Claude Code on this computer, then sign in." };
       const work = workFolder(root);
       try {
-        const { text } = await output(program, ["auth", "status", "--json"], work.path);
-        const state = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as Json;
-        return state.loggedIn === true
+        return await plan(program, work.path)
           ? { ready: true, model: answers || model }
           : { ready: false, note: "Run claude in a terminal and sign in with your plan." };
       } catch {
@@ -54,6 +58,9 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
       const opening = new Map<string, Link>();
       let finished = false;
       try {
+        if (!(await plan(program, work.path).catch(() => false)))
+          throw new ChatFailure("Run claude in a terminal and sign in with your Claude plan.");
+        signal.throwIfAborted();
         const events = jsonLines(
           {
             name: NAME,
@@ -89,7 +96,7 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
             if (typeof e.model === "string") answers = e.model;
             opened = true;
           } else if (e.type === "rate_limit_event" && e.rate_limit_info?.isUsingOverage === true) {
-            throw new ChatFailure("Claude has reached its plan limit. Chat stopped before using paid extra usage.");
+            throw new ChatFailure("Claude has reached its plan limit. Chat stopped when Claude reported paid extra usage.");
           } else if (!opened) continue;
           else if (e.type === "stream_event") {
             const d = e.event;

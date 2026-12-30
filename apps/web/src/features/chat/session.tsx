@@ -13,6 +13,7 @@ export const running = (t: Turn) => t.state === "running" || t.state === "pendin
 export const threadKey = (id: string) => ["chat", "thread", id];
 
 interface Run {
+  readback?: { consumed: boolean };
   thread: string;
   turn: Turn;
   status: string;
@@ -197,12 +198,13 @@ function useChatRun() {
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string) {
+  async function submit(thread: string, question: Question, model: string, read = false) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
     const r: Run = {
       thread, stopping: false, status: "Sending",
+      ...(read ? { readback: { consumed: false } } : {}),
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
         answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
         ...(question.challengeOf ? { challengeOf: question.challengeOf } : {}),
@@ -319,7 +321,7 @@ export function useDestinations(path: string) {
   const navigate = useNavigate();
   const onChat = /^\/chat(?:\/|$)/.test(path);
   const enabled = session?.caps?.enabled === true;
-  const ready = enabled && !!session?.caps?.model.trim();
+  const ready = enabled;
   const settled = !!session && !session.loading;
   if (session) {
     if (onChat) session.memory.chat = path;
@@ -329,8 +331,7 @@ export function useDestinations(path: string) {
   }
   useEffect(() => {
     if (!launch || !settled) return;
-    // Chat is the standard opening. Reloading the Board stays on the Board, and so does a computer
-    // with no model yet, where the Board is the more useful place to start.
+    // The launch marker opens Chat even during provider setup. Explicit Code routes stay put.
     const reloaded = (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
     void navigate({ to: ready && !reloaded ? "/chat" : "/", replace: true });
   }, [settled, ready, launch, navigate]);

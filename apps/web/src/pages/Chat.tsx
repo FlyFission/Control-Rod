@@ -6,6 +6,7 @@ import { ApiError } from "../api/client.js";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn } from "../features/chat/client.js";
+import { useVoice } from "../features/chat/Voice.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
 import { chosen, destination, isPrivate, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
@@ -103,6 +104,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const web = mode !== "deep" && choice.web && asked.some(s => s.web);
   const enough = table || asked.length >= (mode === "council" ? 2 : 1);
   const ready = enough && !busy && !waiting;
+  const voice = useVoice(scope, active, !unavailable && !waiting,
+    words => update({ ...draft, text: [draft.text.trimEnd(), words].filter(Boolean).join(" "), pasted: true }),
+    () => input.current?.focus());
+  const [readReplies, setReadReplies] = useState(() => !!active?.readback && !active.readback.consumed);
   const savedScroll = memory.scroll.get(scope);
   const restored = useRef(false);
 
@@ -166,6 +171,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     setJump(false);
   }
   function openThread(id: string) {
+    voice.stop();
     show(null);
     if (!busy) run.clear();
     if (id) void navigate({ to: "/chat/$threadId", params: { threadId: id } });
@@ -178,6 +184,8 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }
   function inspect(t: Turn, view: View) { setTarget(t); show(view); }
   function send() {
+    if (voice.listening) return;
+    voice.stop();
     const q = draft.text.trim();
     if (!q) return;
     if (!draft.pasted && q.startsWith("/")) {
@@ -217,7 +225,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       ...(web ? { web: true } : {}),
       ...(mode === "council" && choice.challenge ? { challenge: true } : {}),
       ...(draft.sources.length ? { sources: draft.sources } : {}),
-    }, table ? "Table lookup" : asked.map(s => s.name).join(", "));
+    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), voice.open && readReplies && voice.supported);
     update(blank());
     memory.branches.delete(scope);
     follow.current = "question";
@@ -290,8 +298,15 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             <References citations={t.citations} open={c => { setCitation(c); show("Source passage"); }} />
             {council ? <SeatAnswers turn={t} steps={live?.steps} /> : <ResearchNotes turn={t} steps={live?.steps} />}
             <Links links={t.links} />
+            {complete && !t.lookup && <small className="chat-basis">
+              {t.citations.length ? "Selected passages included. " : ""}
+              {t.links?.length ? "Links can include pages the assistant did not open." :
+                t.web ? "Web enabled. No links returned." : "No web search requested."}
+            </small>}
             {!running(t) && <footer className="chat-actions">
               {t.answer && <CopyAnswer text={t.answer} />}
+              {complete && t.answer && voice.supported && <button className="link" type="button"
+                onClick={() => voice.speak(t.answer)}>Listen</button>}
               {t !== head && hasDraft(memory.drafts.get(scope + t.turnId)) &&
                 <button className="link" disabled={busy} onClick={() => select(t.turnId)}>Resume draft</button>}
               {t === head && followUp && <button className="link" disabled={busy} onClick={() => select(followUp.turnId)}>Show follow-up</button>}
@@ -312,11 +327,16 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       {!!draft.sources.length && <button type="button" className="link chat-scope" onClick={() => show("Attach text")}>
         {draft.sources.map(s => s.title).join(" · ")}
       </button>}
+      {voice.controls}
+      {voice.open && voice.supported && <label className="chat-auto-read">
+        <input type="checkbox" checked={readReplies} onChange={e => { voice.stop(); if (!e.target.checked) voice.disable(); setReadReplies(e.target.checked); }} />
+        Read new replies aloud in this chat
+      </label>}
       <form className="chat-compose" onSubmit={e => { e.preventDefault(); send(); }}>
         <textarea aria-label="Message" placeholder={mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
           onPaste={() => update({ ...draft, pasted: true })}
           onDrop={() => update({ ...draft, pasted: true })}
-          onChange={e => update({ ...draft, text: e.target.value, pasted: !!e.target.value && !!draft.pasted })}
+          onChange={e => { if (voice.listening) voice.stop(); update({ ...draft, text: e.target.value, pasted: !!e.target.value && !!draft.pasted }); }}
           onKeyDown={e => {
             // A touch keyboard has no Shift+Enter: there Return starts a new line and the button sends.
             if (e.key === "Enter" && !e.shiftKey && !touch && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -327,13 +347,14 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
         <div className="chat-controls">
           <ComposerMenus draft={{ ...draft, mode }} update={update} attach={() => show("Attach text")} focus={() => input.current?.focus()}
             setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table} />
+          {voice.trigger}
           {busy ? stopButton :
-            <button type="submit" className="btn primary" disabled={!draft.text.trim() || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
+            <button type="submit" className="btn primary" disabled={voice.listening || !draft.text.trim() || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
         </div>
       </form>
       <div className="chat-hint">
         {/* The answer above says who is being asked. This line is about the next question. */}
-        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)))}</span>
+        <span>{voice.open && !busy && "Text · "}{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)))}</span>
       </div>
     </div>
 

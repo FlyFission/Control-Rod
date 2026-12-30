@@ -92,8 +92,28 @@ for (const width of [1440, 390]) {
   });
 }
 
-for (const width of [1440, 390]) test("the linked task warns on changed evidence and hides stale details at " + width, async ({ page }) => {
-  await page.setViewportSize({ width, height: 880 });
+test("a failed Inbox refresh hides the cached count while the stream stays live", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const writes = await prepare(page, true);
+  await page.goto("/?launch=1");
+  await expect(page.getByRole("link", { name: "3 in Inbox" })).toBeInViewport({ ratio: 1 });
+  let attempts = 0;
+  await page.route("**/inbox", route => {
+    attempts++;
+    return route.fulfill({ status: 503, json: { message: "Unavailable" } });
+  });
+  // Age the cached query past its freshness window, then simulate returning to the tab.
+  await page.clock.setFixedTime(new Date(await page.evaluate(() => Date.now() + 10000)));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("link", { name: "Inbox", exact: true })).toBeVisible();
+  expect(attempts).toBeGreaterThan(0);
+  await expect(page.getByText("3 in Inbox")).toHaveCount(0);
+  await expect(page.getByText("Not live")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+for (const width of [1440, 390, 320]) test("the linked task warns on changed evidence and hides stale details at " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: width === 320 ? 640 : 880 });
   const writes = await prepare(page, true);
   let digest = "a";
   await page.route("**/inbox", route => route.fulfill(json({
@@ -136,5 +156,14 @@ for (const width of [1440, 390]) test("the linked task warns on changed evidence
   await expect(task).toContainText("Status unavailable");
   await expect(task).not.toContainText("Review evidence changed");
   await expect(panel).not.toContainText("Waiting on you");
+  if (width === 320) {
+    await expect(page.getByText("Not live", { exact: true })).toBeVisible();
+    // Page width alone misses buttons painted over one another.
+    const header = page.getByRole("banner");
+    const code = await header.getByRole("link", { name: "Code", exact: true }).boundingBox();
+    const inbox = await header.getByRole("link", { name: "Inbox", exact: true }).boundingBox();
+    expect(code && inbox && (code.x + code.width <= inbox.x || code.y + code.height <= inbox.y)).toBe(true);
+    await page.screenshot({ animations: "disabled", path: test.info().outputPath("offline-320.png") });
+  }
   expect(writes).toEqual([]);
 });

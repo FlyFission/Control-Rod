@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
@@ -215,17 +215,28 @@ describe("SCRAM", () => {
       }),
     );
     await renderPage(<ScramControl passkeys={passkeys} patienceMs={300} />);
+    // Typing the reason can take longer than the preview deadline on a busy runner.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "SCRAM" }));
+      const dialog = screen.getByRole("dialog", { name: "Pull SCRAM" });
+      const sign = within(dialog).getByRole("button", { name: "Stop now" }) as HTMLButtonElement;
+      act(() => { vi.advanceTimersByTime(299); });
+      expect(within(dialog).getByText("Counting what this stops…")).toBeTruthy();
+      expect(sign.disabled).toBe(true);
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(within(dialog).getByText(/Counting what it stops is taking too long\./)).toBeTruthy();
+      expect(sign.disabled).toBe(true);
+      expect(sent).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "SCRAM" }));
     const dialog = screen.getByRole("dialog", { name: "Pull SCRAM" });
-    await user.clear(within(dialog).getByRole("textbox", { name: "Why (optional)" }));
-    await user.type(within(dialog).getByRole("textbox", { name: "Why (optional)" }), "Bad prompt shipped");
-    const sign = within(dialog).getByRole("button", { name: "Stop now" }) as HTMLButtonElement;
-    // While it is still counting, nothing fires.
-    expect(within(dialog).getByText("Counting what this stops…")).toBeTruthy();
-    expect(sign.disabled).toBe(true);
-    expect(await within(dialog).findByText(/Counting what it stops is taking too long\./)).toBeTruthy();
-    expect(sign.disabled).toBe(true);
+    const sign = within(dialog).getByRole("button", { name: "Stop now" });
+    const reason = within(dialog).getByRole("textbox", { name: "Why (optional)" });
+    await user.clear(reason);
+    await user.type(reason, "Bad prompt shipped");
     await user.click(within(dialog).getByRole("checkbox", { name: "Stop without a count" }));
     await user.click(sign);
     await waitFor(() => expect(sent).toEqual(["scram.pull"]));

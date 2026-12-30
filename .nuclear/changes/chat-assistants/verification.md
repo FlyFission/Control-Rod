@@ -10,7 +10,7 @@
 | E-02 | CA-05 | yes | apps/web chat unit and browser tests, daemon/internal/tui tests | Implementing agent | vitest, Playwright, go test | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
 | E-03 | CA-06 | yes | node --test spec/chat.test.mjs, 5 passed | Implementing agent | node | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
 | E-04 | CA-01, CA-02, CA-03 | yes | Live runs on a signed-in Mac at 24e134c, 0678c47 and b80d9c7 | Implementing agent | The makers' programs | Implementing agent | Implementing agent | Separate session on the owner's computer | Observations below | Implementing agent | Self-check |
-| E-05 | CA-06, CA-07 | yes | Chat API tests, contract tests and apps/web/e2e/chat-files.spec.ts | Implementing agent | vitest, node, Playwright | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
+| E-05 | CA-06, CA-07, CA-08 | yes | Chat API tests, contract tests and apps/web/e2e/chat-files.spec.ts | Implementing agent | vitest, node, Playwright | Implementing agent | Implementing agent | Cloud container | CI run on the pull request | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|

@@ -128,7 +128,8 @@ export function atDesk(seat: Seat, desk: Desk): Seat {
       const system = messages.findIndex((m) => m.role === "system");
       const talk: Message[] = messages.map((m, i) => (i === system ? { ...m, content: m.content + intro(desk) } : m));
       if (system < 0) talk.unshift({ role: "system", content: intro(desk).trim() });
-      let left = room.all;
+      // What the question already carries counts too, for an assistant that takes less.
+      let left = seat.room ? Math.max(0, Math.min(room.all, seat.room - talk.reduce((n, m) => n + m.content.length, 0))) : room.all;
       let wrote = false;
       for (let round = 0; ; round++) {
         let said = "";

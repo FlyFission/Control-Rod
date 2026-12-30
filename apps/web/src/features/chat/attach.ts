@@ -11,6 +11,7 @@ const LONG_SIDE = 2000;
 export type Attached = { sources: Source[]; pictures: Picture[] };
 /** A problem the person can fix, in words for them. */
 class Unreadable extends Error {}
+class NoRoom extends Error {}
 
 export const pictureUrl = (p: Picture) => `data:${p.type};base64,${p.data}`;
 
@@ -18,12 +19,15 @@ export const pictureUrl = (p: Picture) => `data:${p.type};base64,${p.data}`;
 export async function attach(files: File[], have: Attached): Promise<{ next: Attached; problems: string[] }> {
   let next = have;
   const problems: string[] = [];
-  for (const file of files) {
+  const left: string[] = [];
+  const isPicture = (f: File) => f.type.startsWith("image/");
+  // Pictures someone chose take their places before drawings found inside a PDF do.
+  for (const file of files.toSorted((a, b) => Number(isPicture(b)) - Number(isPicture(a)))) {
     try {
       const got = await read(file, MAX_FILES - next.pictures.length);
       const all = { sources: [...next.sources, ...got.sources], pictures: [...next.pictures, ...got.pictures] };
       if (all.sources.length > MAX_FILES || all.pictures.length > MAX_FILES)
-        throw new Unreadable(`${file.name} was not added. A question can carry ${MAX_FILES} files and ${MAX_FILES} pictures.`);
+        throw new NoRoom();
       if (all.sources.reduce((n, s) => n + s.text.length, 0) > MAX_TEXT)
         throw new Unreadable(`${file.name} is too long to add. A question can carry about 200 pages of text. Attach only the pages that matter.`);
       if (all.sources.length > 1 && all.sources.some(s => /\.tsv$/i.test(s.title)))
@@ -31,10 +35,24 @@ export async function attach(files: File[], have: Attached): Promise<{ next: Att
       next = all;
       if (got.note) problems.push(got.note);
     } catch (error) {
-      problems.push(error instanceof Unreadable ? error.message : `${file.name || "That file"} could not be read. Save it again or paste its text.`);
+      if (error instanceof NoRoom) left.push(file.name || "A file");
+      else problems.push(error instanceof Unreadable ? error.message : `${file.name || "That file"} could not be read. Save it again or paste its text.`);
     }
   }
+  if (left.length) problems.push(`${left.length === 1 ? left[0] + " was" : left.length + " files were"} not added. A question can carry ${MAX_FILES} files and ${MAX_FILES} pictures.`);
   return { next, problems };
+}
+
+/** Takes pictures away. A document whose page was among them no longer says the page is attached. */
+export function without(have: Attached, gone: Picture[]): Attached {
+  return {
+    pictures: have.pictures.filter(p => !gone.includes(p)),
+    sources: have.sources.map(s => gone.reduce((source, p) => {
+      if (!p.title.startsWith(s.title + ", page ")) return source;
+      const n = p.title.slice(s.title.length + 7);
+      return { ...source, text: source.text.replace(`[Page ${n}, attached as a picture]`, `[Page ${n}, ${NOT_SENT}]`) };
+    }, s)),
+  };
 }
 
 const tidy = (name: string) => name.replace(/[\p{Cc}\p{Cs}]/gu, " ").trim().slice(0, 120);
@@ -46,7 +64,7 @@ async function read(file: File, room: number): Promise<Attached & { note?: strin
   const title = tidy(file.name) || "Pasted file";
   if (file.type === "image/svg+xml" || ending === "svg") return words(title, await file.text());
   if (file.type.startsWith("image/") || ["heic", "heif"].includes(ending)) {
-    if (room < 1) throw new Unreadable(`${title} was not added. A question can carry ${MAX_FILES} pictures.`);
+    if (room < 1) throw new NoRoom();
     // Browsers call every pasted screenshot image.png.
     const named = /^image\.png$/i.test(title) ? `Screenshot ${MAX_FILES - room + 1}.png` : title;
     return { sources: [], pictures: [await picture(file, named)] };
@@ -103,7 +121,57 @@ async function picture(from: Blob | HTMLCanvasElement, title: string): Promise<P
   throw new Unreadable(`${title} is too large to send. Attach a smaller copy.`);
 }
 
-/** Text page by page. A page that is only a scan or a drawing goes along as a picture, while there is room. */
+const NOT_SENT = "with a drawing or picture that was not attached";
+
+type Page = Awaited<ReturnType<Awaited<ReturnType<typeof import("react-pdf")["pdfjs"]["getDocument"]>["promise"]>["getPage"]>>;
+type Ops = typeof import("react-pdf")["pdfjs"]["OPS"];
+/** Whether a page shows something its text leaves out: a picture of some size, or a drawing made of lines.
+ * Rules and ruled tables are straight lines among plenty of text, so they do not count. */
+async function drawnOn(page: Page, ops: Ops, text: string): Promise<boolean> {
+  const { fnArray, argsArray } = await page.getOperatorList();
+  const [left = 0, top = 0, right = 0, bottom = 0] = page.view;
+  const whole = Math.abs((right - left) * (bottom - top));
+  // Only the size matters, so where things sit on the page is left out.
+  let now = [1, 0, 0, 1];
+  const saved: number[][] = [];
+  const by = ([a = 1, b = 0, c = 0, d = 1]: ArrayLike<number> & Iterable<number>) => {
+    const [e, f, g, h] = now as [number, number, number, number];
+    now = [e * a + g * b, f * a + h * b, e * c + g * d, f * c + h * d];
+  };
+  let pictures = 0;
+  let straight = 0;
+  let slanted = 0;
+  for (const [i, op] of fnArray.entries()) {
+    const args = argsArray[i];
+    if (op === ops.save) saved.push(now);
+    else if (op === ops.restore || op === ops.paintFormXObjectEnd) now = saved.pop() ?? now;
+    else if (op === ops.transform) by(args);
+    else if (op === ops.paintFormXObjectBegin) {
+      saved.push(now);
+      if (args[0]) by(args[0]);
+    } else if (op === ops.paintImageXObject || op === ops.paintInlineImageXObject || op === ops.paintImageMaskXObject)
+      pictures += Math.abs(now[0]! * now[3]! - now[1]! * now[2]!);
+    else if (op === ops.constructPath && args[0] !== ops.endPath && args[1]?.[0]) {
+      const path = args[1][0] as Float32Array;
+      let x = 0;
+      let y = 0;
+      for (let at = 0; at < path.length;) {
+        // Move, line, curve, short curve and close, each followed by its points.
+        const kind = path[at]!;
+        const size = [2, 2, 6, 4, 0][kind];
+        if (size === undefined) break;
+        const [u, v] = [path[at + size - 1]!, path[at + size]!];
+        if (kind === 2 || kind === 3) slanted++;
+        else if (kind === 1) Math.abs(u - x) > 0.5 && Math.abs(v - y) > 0.5 ? slanted++ : straight++;
+        if (size) [x, y] = [u, v];
+        at += size + 1;
+      }
+    }
+  }
+  return pictures >= whole * 0.04 || slanted >= 12 || (straight + slanted >= 10 && text.length < 600);
+}
+
+/** Text page by page. Pages with a scan, a picture or a drawing also go along as pictures, while there is room. */
 async function pdf(file: File, title: string, room: number): Promise<Attached & { note?: string }> {
   const [{ pdfjs }, worker] = await Promise.all([import("react-pdf"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
@@ -117,8 +185,8 @@ async function pdf(file: File, title: string, room: number): Promise<Attached & 
   });
   try {
     const pages: string[] = [];
-    const drawn: Picture[] = [];
-    const missed: number[] = [];
+    const bare: number[] = [];
+    const drawn: number[] = [];
     let length = 0;
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
@@ -126,27 +194,32 @@ async function pdf(file: File, title: string, room: number): Promise<Attached & 
       const text = content.items.map(i => "str" in i ? i.str + (i.hasEOL ? "\n" : "") : "").join("").trim();
       length += text.length;
       if (length > MAX_TEXT) throw new Unreadable(`${title} is too long to add. A question can carry about 200 pages of text. Attach only the pages that matter.`);
-      if (text.length < 40) {
-        if (drawn.length < room) {
-          const size = page.getViewport({ scale: 1 });
-          const viewport = page.getViewport({ scale: LONG_SIDE / Math.max(size.width, size.height) });
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.round(viewport.width);
-          canvas.height = Math.round(viewport.height);
-          await page.render({ canvas, viewport }).promise;
-          drawn.push(await picture(canvas, `${title}, page ${n}`));
-          pages.push(`[Page ${n}, attached as a picture]\n${text}`);
-        } else {
-          missed.push(n);
-          pages.push(`[Page ${n}, a scan or drawing that was not attached]\n${text}`);
-        }
-      } else pages.push(`[Page ${n}]\n${text}`);
+      if (text.length < 40) bare.push(n);
+      else if (await drawnOn(page, pdfjs.OPS, text)) drawn.push(n);
+      pages.push(text);
+      page.cleanup();
+    }
+    // A page with no text has nothing else to show for itself, so those go first.
+    const shown = [...bare, ...drawn].slice(0, room).sort((a, b) => a - b);
+    const missed = [...bare, ...drawn].slice(room).sort((a, b) => a - b);
+    const pictures: Picture[] = [];
+    for (const n of shown) {
+      const page = await doc.getPage(n);
+      const size = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: LONG_SIDE / Math.max(size.width, size.height) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      // Drawn as for paper: that goes on while the tab is in the background.
+      await page.render({ canvas, viewport, intent: "print" }).promise;
+      pictures.push(await picture(canvas, `${title}, page ${n}`));
       page.cleanup();
     }
     const some = missed.length > 6 ? `${missed.slice(0, 6).join(", ")} and ${missed.length - 6} more` : missed.join(", ");
+    const head = (n: number) => shown.includes(n) ? `, attached as a picture` : missed.includes(n) ? `, ${NOT_SENT}` : "";
     return {
-      sources: [{ title, text: pages.join("\n\n") }], pictures: drawn,
-      ...(missed.length ? { note: `${title}: page ${some} ${missed.length > 1 ? "are scans or drawings" : "is a scan or drawing"} that did not fit. Attach ${missed.length > 1 ? "them" : "it"} as pictures.` } : {}),
+      sources: [{ title, text: pages.map((text, i) => `[Page ${i + 1}${head(i + 1)}]\n${text}`).join("\n\n") }], pictures,
+      ...(missed.length ? { note: `${title}: ${missed.length > 1 ? "pages" : "page"} ${some} ${missed.length > 1 ? "go" : "goes"} as text only. A question can carry ${MAX_FILES} pictures. To show ${missed.length > 1 ? "those drawings" : "that drawing"}, attach ${missed.length > 1 ? "those pages" : "that page"} alone.` } : {}),
     };
   } finally {
     void task.destroy();

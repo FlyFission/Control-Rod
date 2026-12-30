@@ -7,6 +7,10 @@ import type { Part, Seat } from "./seats.js";
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const NAME = "Gemini";
 const AGENT = "control-rod-chat";
+/** Antigravity quietly drops what comes after about 190,000 characters, and the question comes last.
+ * Attached text stays well below that, with space left for the conversation and a second round. */
+const ROOM = 120_000;
+const MOST = 180_000;
 
 /**
  * Gemini, through the owner's own installed Antigravity and plan. The program has no way to start
@@ -22,6 +26,7 @@ export function geminiSeat(home: string, model = "gemini-4-neon-medium"): Seat {
     place: "cloud",
     web: true,
     searchOnly: true,
+    room: ROOM,
     async status() {
       if (!/^gemini-[a-z0-9.-]+$/.test(model)) return { ready: false, note: "Choose a Gemini model in Chat settings." };
       const program = findProgram("agy");
@@ -38,6 +43,8 @@ export function geminiSeat(home: string, model = "gemini-4-neon-medium"): Seat {
       const program = findProgram("agy");
       if (!program) throw new ChatFailure("Antigravity is not installed on this computer.");
       if (!/^gemini-[a-z0-9.-]+$/.test(model)) throw new ChatFailure("Choose a Gemini model in Chat settings.");
+      const said = transcript(messages);
+      if (Buffer.byteLength(said) > MOST) throw new ChatFailure("This is more than Gemini can read at once. Ask another assistant or attach less.");
       const work = workFolder(root);
       const stop = new AbortController();
       let opened = false;
@@ -67,7 +74,7 @@ export function geminiSeat(home: string, model = "gemini-4-neon-medium"): Seat {
             name: NAME,
             program,
             signal: AbortSignal.any([signal, stop.signal]),
-            talk: (send) => send({ event: "user", message: { content: transcript(messages) } }),
+            talk: (send) => send({ event: "user", message: { content: said } }),
             args: [
               "--input-format", "stream-json",
               "--output-format", "stream-json",

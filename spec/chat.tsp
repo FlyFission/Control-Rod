@@ -78,6 +78,9 @@ namespace Chat {
 
     /** The seat can see pictures. */
     pictures?: true;
+
+    /** How much attached text the seat reads in one question, in characters, when that is less than Chat allows. */
+    room?: int32;
   }
 
   /** Something Chat can look into: the owner's work in Control Rod, or one git repository in their Repo folders. */

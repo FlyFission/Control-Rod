@@ -132,6 +132,10 @@ test("an assistant that only looks is stopped, and a small model gets small resu
   script = (_a, turn) => (turn < 5 ? ["```look\nstatus\n```"] : ["Done."]);
   expect((await answer(atDesk(seat("local", "local"), big))).text).toBe("Done.");
   expect(asked.at(-1)!.messages.reduce((n, m) => n + m.content.length, 0)).toBeLessThan(32_000);
+  // One that takes less in all stops looking sooner and still answers.
+  asked.length = 0;
+  expect((await answer(atDesk({ ...seat("alpha"), room: 80_000 }, big))).text).toBe("Done.");
+  expect(asked.at(-1)!.messages.reduce((n, m) => n + m.content.length, 0)).toBeLessThan(90_000);
 });
 
 const post = (url: string, payload: Record<string, unknown> = {}) => h.app.inject({ method: "POST", url: "/chat/" + url, headers: { cookie, origin: ORIGIN }, payload });

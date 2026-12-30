@@ -34,14 +34,14 @@ Paste a screenshot, drop files anywhere in Chat, or press **＋**. A question ca
 | File | What the assistants get |
 |---|---|
 | Screenshot, photo (PNG, JPEG, WebP, and HEIC where the browser opens it) | The picture, at most 2,000 pixels on its long side. Location and camera details are removed. |
-| PDF | The text, page by page. A page that is a scan or drawing goes along as a picture. |
+| PDF | The text, page by page. Pages with a scan, a picture or a drawing also go along as pictures, up to six. |
 | Word (`.docx`) | The text with headings, lists and tables. |
 | Excel (`.xlsx`) | Every sheet, each cell with its address, saved value and formula. |
 | Text, code, logs, CSV | The text. A long paste is attached by itself. |
 
-Files are read in your browser. They go only to the assistants named beside Send, and stay with the conversation so that you can keep asking about them. Up to 400,000 characters of text go whole to a cloud assistant, about 200 pages. A model on this computer gets the passages that match your question. Drawings and charts inside a page that also has text are not sent: attach a screenshot of them.
+Files are read in your browser. They go only to the assistants named beside Send, and stay with the conversation so that you can keep asking about them. Up to 400,000 characters of text go whole to a cloud assistant, about 200 pages. A model on this computer gets the passages that match your question. Gemini takes about 60 pages. When a PDF has more drawings than fit, Chat names the pages that go as text only.
 
-ChatGPT and Claude can see pictures. Gemini gets text only for now. A local model can see them once `"pictures": true` is in `chat.json`. Deep research reads text only.
+ChatGPT and Claude can see pictures. Gemini gets text only for now. When an assistant you chose cannot take what you attached, Chat says so and offers the ones that can, for that question. A local model can see them once `"pictures": true` is in `chat.json`. Deep research reads text only.
 
 To keep a question on this computer, choose **On this computer**.
 

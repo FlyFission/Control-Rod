@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type DragEvent } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useMedia } from "../lib/useMedia.js";
@@ -6,11 +6,11 @@ import { ApiError } from "../api/client.js";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
-import { again as fetchAgain, attach, type Attached } from "../features/chat/attach.js";
+import { again as fetchAgain, attach, without, type Attached } from "../features/chat/attach.js";
 import { Chips, Files, FileView } from "../features/chat/Attachments.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
-import { cannotSee, chosen, destination, isPrivate, loadChoice, MODES, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
+import { cannotTake, chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, type Mode } from "../features/chat/seats.js";
 import { Answer, branch, CopyAnswer, Looked, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
 import { CodePage, Status } from "../features/chat/Work.js";
@@ -20,6 +20,8 @@ type View = "Assistants" | "History" | "Attached text" | "Attachment" | "Brief" 
 const WORK: About = { id: "work", name: "My work" };
 /** A longer paste, such as a log, is attached instead of filling the message box. */
 const LONG_PASTE = 4000;
+/** What is asked when files are sent without a word. */
+const JUST_FILES = "What matters in this?";
 const STARTERS: { mode: Mode; text: string }[] = [
   { mode: "chat", text: "Explain how a heat exchanger pinch point limits recovery" },
   { mode: "council", text: "Should a two-person firm run its own email server?" },
@@ -47,8 +49,17 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }
   const input = useRef<HTMLTextAreaElement>(null);
   const touch = useMedia("(pointer: coarse)");
-  const [choice, setChoice] = useState(loadChoice);
-  const choose = (next: typeof choice) => { saveChoice(next); setChoice(next); setNotice(""); };
+  const [saved, setSaved] = useState(loadChoice);
+  // Who is asked this once, because the usual ones cannot take what is attached. The usual choice stays saved.
+  const [once, setOnce] = useState<{ mode: Mode; ids: string[] }>();
+  const choice = once ? { ...saved, [once.mode]: once.mode === "chat" ? once.ids[0] : once.ids } : saved;
+  const choose = (next: typeof choice) => {
+    if (once && next[once.mode] === choice[once.mode]) next = { ...next, [once.mode]: saved[once.mode] };
+    else setOnce(undefined);
+    saveChoice(next);
+    setSaved(next);
+    setNotice("");
+  };
   // A new answer, a council or a report is read from its start. A saved chat opens where it ended.
   const follow = useRef<"end" | "question">("end");
   const feed = useRef<HTMLDivElement>(null);
@@ -111,7 +122,9 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const table = draft.sources.length === 1 && /\.tsv$/i.test(draft.sources[0]!.title);
   const mode: Mode = table ? "chat" : draft.mode;
   const asked = chosen(mode, choice, seats);
-  const blind = cannotSee(mode, asked, draft.pictures.length);
+  const length = table ? 0 : draft.sources.reduce((n, s) => n + s.text.length, 0);
+  const refused = cannotTake(mode, asked, seats, draft.pictures.length, length);
+  const filesOnly = !table && !draft.text.trim() && draft.sources.length + draft.pictures.length > 0;
   // A follow-up keeps looking into the same place until another one, or none, is picked.
   const kept = head?.about ? { id: head.about.id, name: head.about.name } : null;
   const about = caps?.enabled && caps.work && mode !== "deep" && !table ? draft.about === undefined ? kept : draft.about : null;
@@ -171,6 +184,28 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     repaintDraft();
     setNotice("");
   }
+  // Files dropped anywhere in the window are for this question. Outside the page a browser would open them instead.
+  const drop = useRef<(files: File[]) => void>(() => undefined);
+  useEffect(() => { drop.current = files => void bring(files); });
+  useEffect(() => {
+    const carries = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+    const over = (e: DragEvent) => { if (carries(e)) { e.preventDefault(); setOver(true); } };
+    const leave = (e: DragEvent) => { if (!e.relatedTarget) setOver(false); };
+    const take = (e: DragEvent) => {
+      if (!carries(e)) return;
+      e.preventDefault();
+      setOver(false);
+      drop.current([...e.dataTransfer!.files]);
+    };
+    window.addEventListener("dragover", over);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", take);
+    return () => {
+      window.removeEventListener("dragover", over);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", take);
+    };
+  }, []);
   /** Adds to whatever is in the draft once reading ends, so typing can go on meanwhile. */
   async function bring(files: File[]) {
     if (!files.length || reading) return;
@@ -207,7 +242,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
   }
   function inspect(t: Turn, view: View) { setTarget(t); show(view); }
   function send() {
-    const q = draft.text.trim();
+    const q = draft.text.trim() || (filesOnly ? JUST_FILES : "");
     if (!q) return;
     if (!draft.pasted && q.startsWith("/")) {
       const cmd = q.toLowerCase();
@@ -228,7 +263,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       }
     }
     if (busy || waiting || reading) return;
-    if (blind) return;
+    if (refused) return;
     if (!enough) {
       if (mode === "chat" && choice.chat && seats.some(s => s.ready)) setNotice("Your saved assistant is unavailable. Choose another assistant beside Send.");
       else if (mode === "council" && seats.filter(s => s.ready).length > 1) setNotice("Choose at least two assistants for Council.");
@@ -251,6 +286,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       ...(about ? { about: about.id } : {}),
     }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined);
     update(blank());
+    setOnce(undefined);
     memory.branches.delete(scope);
     follow.current = "question";
     setLeaf(undefined);
@@ -280,16 +316,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     <button className="btn" onClick={() => void snapshot.refetch()}>Retry</button>{" "}
     <button className="btn" onClick={() => openThread("")}>New chat</button></section>;
 
-  const carries = (e: DragEvent) => e.dataTransfer.types.includes("Files");
-  return <section className="chat-page" aria-label="Conversation"
-    onDragOver={e => { if (carries(e)) { e.preventDefault(); setOver(true); } }}
-    onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
-    onDrop={e => {
-      if (!carries(e)) return;
-      e.preventDefault();
-      setOver(false);
-      void bring([...e.dataTransfer.files]);
-    }}>
+  return <section className="chat-page" aria-label="Conversation">
     <header className="chat-toolbar">
       <h1>{displayed[0]?.question || "New chat"}</h1>
       {caps?.enabled && caps.work && <button className="btn small" onClick={() => show("Status")}>Status</button>}
@@ -359,7 +386,10 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
     <div className="chat-bottom">
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
       {edit && <p>New version of this question <button className="link" onClick={() => { setEdit(undefined); update(blank()); }}>Cancel edit</button></p>}
-      {(blind || notice) && <p role="status">{blind || notice}</p>}
+      {notice && <p role="status">{notice}</p>}
+      {refused && <p role="status">{refused.why}{" "}
+        {!!refused.instead.length && <button type="button" className="btn small" onClick={() => { setOnce({ mode, ids: refused.instead.map(s => s.id) }); input.current?.focus(); }}>Ask {names(refused.instead)}</button>}{" "}
+        {!!draft.pictures.length && !!draft.sources.length && <button type="button" className="btn small" onClick={() => { update({ ...draft, ...without(draft, draft.pictures) }); input.current?.focus(); }}>Send the text only</button>}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
       {elsewhere && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
       <input ref={picker} type="file" multiple hidden aria-label="Choose files" onChange={e => {
@@ -369,7 +399,7 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
       }} />
       <form className={over ? "chat-compose chat-over" : "chat-compose"} onSubmit={e => { e.preventDefault(); send(); }}>
         <Chips attached={draft} open={() => show("Attached text")} remove={next => update({ ...draft, ...next })} />
-        <textarea aria-label="Message" placeholder={mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
+        <textarea aria-label="Message" placeholder={filesOnly ? "Ask about this, or press Send for what matters in it" : mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
           onPaste={e => {
             const files = [...e.clipboardData.files];
             const text = e.clipboardData.getData("text/plain");
@@ -396,12 +426,12 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
             setup={() => show("Assistants")} seats={seats} choice={choice} choose={choose} table={table}
             about={about} look={caps?.enabled && caps.work ? next => { update({ ...draft, about: next }); input.current?.focus(); } : undefined} />
           {busy ? stopButton :
-            <button type="submit" className="btn primary" disabled={reading || !!blind || !draft.text.trim() || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
+            <button type="submit" className="btn primary" disabled={reading || !!refused || !(draft.text.trim() || filesOnly) || ((busy || waiting) && !draft.text.trim().startsWith("/"))}>Send ↑</button>}
         </div>
       </form>
       <div className="chat-hint">
         {/* The answer above says who is being asked. This line is about the next question. */}
-        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)), about?.name)}</span>
+        <span>{busy ? "\u00a0" : table ? "Looks up the table, no assistant" : destination(mode, asked, web, displayed.some(t => t.answer && isPrivate(t, seats)), about?.name, length)}</span>
       </div>
     </div>
 

@@ -320,6 +320,12 @@ test("Gemini cannot complete a reply before confirming the selected agent", asyn
   await expect(gather(geminiSeat(dir))).rejects.toThrow("did not confirm");
 });
 
+test("Gemini is never sent more than Antigravity passes on, because the question comes last", async () => {
+  program("agy", "");
+  const ask = geminiSeat(dir).ask({ messages: [{ role: "user", content: "x".repeat(180_001) }], web: false, signal: new AbortController().signal });
+  await expect(async () => { for await (const _ of ask); }).rejects.toThrow("more than Gemini can read at once");
+});
+
 test("Claude checks the active sign-in again before sending conversation text", async () => {
   program("claude", claude(plain, ""));
   const seat = claudeSeat(dir);

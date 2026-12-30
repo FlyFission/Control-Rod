@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { chat, type TurnFile } from "./client.js";
-import { pictureUrl, type Attached } from "./attach.js";
+import { pictureUrl, without, type Attached } from "./attach.js";
 
 /** What goes with the next question, above the words. */
 export function Chips({ attached, open, remove }: { attached: Attached; open: () => void; remove: (next: Attached) => void }) {
@@ -10,7 +10,7 @@ export function Chips({ attached, open, remove }: { attached: Attached; open: ()
   return <ul className="chat-chips" aria-label="Attached">
     {pictures.map((p, i) => <li key={"p" + i} className="chat-chip-picture">
       <img src={pictureUrl(p)} alt={p.title} />
-      <button type="button" aria-label={"Remove " + p.title} onClick={() => remove({ sources, pictures: pictures.filter((_, j) => j !== i) })}>×</button>
+      <button type="button" aria-label={"Remove " + p.title} onClick={() => remove(without(attached, [p]))}>×</button>
     </li>)}
     {sources.map((s, i) => <li key={"s" + i}>
       <button type="button" className="link" onClick={open}>{s.title}</button>

@@ -8,7 +8,7 @@ import { json, mockApi } from "./mock-api.js";
 const at = (name: string) => fileURLToPath(new URL("fixtures/chat/" + name, import.meta.url));
 const seat = (id: string, name: string, by: string, pictures: boolean) =>
   ({ id, name, by, place: "cloud", ready: true, web: true, ...(pictures ? { pictures: true } : {}) });
-type Sent = { question: string; sources?: { title: string; text: string }[]; pictures?: { title: string; type: string; data: string }[] };
+type Sent = { question: string; seats?: string[]; sources?: { title: string; text: string }[]; pictures?: { title: string; type: string; data: string }[] };
 
 async function open(page: Page) {
   const sent: Sent[] = [];
@@ -30,7 +30,7 @@ async function open(page: Page) {
       ],
     }] : [];
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "Claude", challenge: true, cost: "subscription",
-      seats: [seat("claude", "Claude", "Anthropic", true), seat("chatgpt", "ChatGPT", "OpenAI", true), seat("gemini", "Gemini", "Google", false)] }));
+      seats: [seat("claude", "Claude", "Anthropic", true), seat("chatgpt", "ChatGPT", "OpenAI", true), { ...seat("gemini", "Gemini", "Google", false), room: 120_000 }] }));
     if (path === "/chat/threads") return route.fulfill(json({ id: "t", threads: [] }));
     if (path === "/chat/threads/t") return route.fulfill(json({ id: "t", turns: done, proposals: [] }));
     if (path === "/chat/threads/t/turns") { sent.push(req.postDataJSON() as Sent); return route.fulfill(json({ turnId: "a" })); }
@@ -100,7 +100,8 @@ test("a dropped picture names the assistant that cannot see it, and nothing is s
     data.items.add(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], "plant.png", { type: "image/png" }));
     return data;
   }, readFileSync(at("screen.png")).toString("base64"));
-  await page.locator(".chat-feed").dispatchEvent("drop", { dataTransfer: drop });
+  // The whole window takes a file, not only the conversation.
+  await page.locator("body").dispatchEvent("drop", { dataTransfer: drop });
   await expect(page.getByRole("img", { name: "plant.png" })).toBeVisible();
   await page.getByRole("textbox", { name: "Message" }).fill("What is this?");
   await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
@@ -127,4 +128,59 @@ test("a long paste becomes an attachment, and a file nobody can read says what t
   await input.press("Enter");
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]!.sources![0]!.text).toHaveLength(11400);
+});
+
+test("a page with a labelled drawing or a picture goes along as a picture, and a ruled table does not", async ({ page }) => {
+  const sent = await open(page);
+  await choose(page, "drawings.pdf");
+  const attached = page.getByRole("list", { name: "Attached", exact: true });
+  await expect(attached.getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("button", { name: "Remove drawings.pdf, page 3" }).click();
+  await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.question).toBe("What matters in this?");
+  expect(sent[0]!.pictures!.map(p => p.title)).toEqual(["drawings.pdf, page 2"]);
+  const text = sent[0]!.sources![0]!.text;
+  expect(text).toContain("[Page 1]\n");
+  expect(text).toMatch(/\[Page 2, attached as a picture\]\n[^[]*P-101 FEED PUMP/);
+  expect(text).toContain("[Page 3, with a drawing or picture that was not attached]");
+});
+
+test("drawings that did not fit are named, and so are files past the limit, once", async ({ page }) => {
+  await open(page);
+  await choose(page, "drawings.pdf", "screen.png", "screen.png", "screen.png", "screen.png", "screen.png", "screen.png", "screen.png");
+  const said = page.locator(".chat-bottom [role=status]");
+  await expect(said).toContainText("screen.png was not added. A question can carry 6 files and 6 pictures.");
+  await expect(said).toContainText("drawings.pdf: pages 2, 3 go as text only.");
+  await shot(page, "limits");
+});
+
+test("Council with Gemini and a picture offers the assistants that can see it, this once", async ({ page }) => {
+  const sent = await open(page);
+  await page.getByRole("button", { name: "Council", exact: true }).click();
+  await choose(page, "screen.png");
+  await expect(page.getByText("Gemini cannot see pictures here.")).toBeVisible();
+  await shot(page, "offer");
+  await page.getByRole("button", { name: "Ask Claude and ChatGPT" }).click();
+  await page.getByRole("textbox", { name: "Message" }).fill("What is this?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.seats).toEqual(["claude", "chatgpt"]);
+  await page.getByRole("button", { name: "Council", exact: true }).click();
+  await expect(page.getByText("Claude, ChatGPT, and Gemini", { exact: true })).toBeVisible();
+});
+
+test("a text longer than Gemini reads offers one that reads it whole", async ({ page }) => {
+  const sent = await open(page);
+  await page.getByText("Claude", { exact: true }).first().click();
+  await page.getByRole("button", { name: /^Gemini/ }).click();
+  await page.getByLabel("Choose files").setInputFiles({ name: "log.txt", mimeType: "text/plain", buffer: Buffer.from("pump trip at 04:12\n".repeat(8000)) });
+  await expect(page.getByText("Gemini reads about 60 pages at a time. This is about 76.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  await page.getByRole("button", { name: "Ask Claude", exact: true }).click();
+  await page.getByRole("textbox", { name: "Message" }).fill("Why?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]!.seats).toEqual(["claude"]);
 });

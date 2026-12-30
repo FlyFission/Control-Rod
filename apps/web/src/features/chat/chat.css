@@ -116,7 +116,7 @@
 .chat-popup .chat-row:disabled { opacity: 1; color: var(--muted); }
 .chat-popup .chat-row:disabled strong { color: var(--muted); }
 .chat-popup p { margin: 10px 6px; }
-.chat-chips { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0 0 10px; padding: 0; }
+.chat-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; list-style: none; margin: 0 0 10px; padding: 0; }
 .chat-chips li { display: flex; align-items: center; max-width: 100%; border: 1px solid var(--line-2); border-radius: 8px; padding-inline: 10px 4px; position: relative; }
 .chat-chips li > .link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; min-height: 32px; }
 .chat-chips li > button:not(.link) { border: 0; background: none; color: var(--text-2); min-width: 28px; min-height: 32px; font-size: 18px; cursor: pointer; }

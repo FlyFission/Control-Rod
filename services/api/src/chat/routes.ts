@@ -344,7 +344,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         cost: ready.some((s) => s.place === "cloud") ? "subscription" : "local",
         challenge: ready.length > 1,
         ...(options.work && (await terminalOwner(db)) === a.userName ? { work: true } : {}),
-        seats: seats.map((s, i) => ({ id: s.id, name: s.name, by: s.by, place: s.place, web: s.web, ...(s.pictures ? { pictures: true } : {}), ...states[i]! })),
+        seats: seats.map((s, i) => ({ id: s.id, name: s.name, by: s.by, place: s.place, web: s.web, ...(s.pictures ? { pictures: true } : {}), ...(s.room ? { room: s.room } : {}), ...states[i]! })),
       };
     }
     // No model was named: use one that is installed. Asked again until there is one, so that
@@ -661,6 +661,11 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     const roomy = !!seats?.every((s) => s.place === "cloud");
     const documents: Attachment[] = roomy && long ? sources.map(textFile) : [];
     const citations = documents.length ? [] : found;
+    // The assistant that takes the least sets the limit, so nobody answers from half a document.
+    const least = seats?.reduce((a, b) => ((b.room ?? TEXT_ROOM) < (a.room ?? TEXT_ROOM) ? b : a));
+    const most = least?.room ?? TEXT_ROOM;
+    const carried = documents.length ? sources.reduce((n, s) => n + s.text.length, 0) : 0;
+    if (carried > most) conflict(`${least!.name} reads about ${Math.round(most / 2000)} pages at a time. Choose another assistant or attach fewer pages.`);
     const attached = lookup ? [] : [...sources.map(textFile), ...seen];
     const chosen = seats ? seats.map((s) => s.name).join(", ") : body.seat === "challenger" ? options.challenger : options.model;
     if (!seats && body.seat === "challenger" && (!chosen?.trim() || chosen === options.model))
@@ -743,7 +748,7 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
       let asks = asking(question, [...documents, ...seen]);
       const sees = !!seats?.every((s) => s.pictures);
       const room = {
-        text: depth === "deep" ? 0 : roomy ? TEXT_ROOM - documents.reduce((n, d) => n + d.body.length, 0) : LOCAL_TEXT_ROOM,
+        text: depth === "deep" ? 0 : roomy ? most - carried : LOCAL_TEXT_ROOM,
         images: sees && depth !== "deep" ? MAX_FILES - seen.length : 0,
       };
       if (seats && body.challengeOf !== undefined) {

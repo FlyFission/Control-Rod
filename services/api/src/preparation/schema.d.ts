@@ -3062,6 +3062,11 @@ export interface components {
              * @enum {boolean}
              */
             pictures?: true;
+            /**
+             * Format: int32
+             * @description How much attached text the seat reads in one question, in characters, when that is less than Chat allows.
+             */
+            room?: number;
         };
         /** @description A source is literal UTF-8 text. A single .tsv attachment selects a direct table lookup. */
         "Chat.ChatSource": {

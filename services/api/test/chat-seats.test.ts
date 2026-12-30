@@ -15,6 +15,7 @@ const seat = (id: keyof typeof ready, name: string, by: string, web = true): Sea
   by,
   web,
   place: id === "local" ? "local" : "cloud",
+  ...(id === "gamma" ? { room: 40_000 } : {}),
   ...(id === "alpha" || id === "beta" ? { pictures: true as const } : {}),
   status: async () => (ready[id] ? { ready: true, model: id + "-1" } : { ready: false, note: "Sign in." }),
   ask(ask) {
@@ -355,6 +356,12 @@ test("a long document reaches a cloud assistant whole and stays for the follow-u
   expect(asked[0]!.messages[1]!.content).toContain("not included now: Spec.pdf");
   const over = await ask({ seats: ["alpha"], sources: [1, 2].map((i) => ({ title: `Book ${i}`, text: "x y\n".repeat(60000) })) });
   expect(over.error).toContain("more text than one question can carry");
+  // One that takes less is named, before anyone is asked. As a follow-up it is told what it did not get.
+  const small = await ask({ depth: "council", seats: ["alpha", "gamma"], sources: [{ title: "Spec.pdf", text }] });
+  expect(small.error).toContain("Gamma reads about 20 pages at a time");
+  expect(asked).toEqual([]);
+  await ask({ seats: ["gamma"], question: "And you?" }, first.thread);
+  expect(asked[0]!.messages[1]!.content).toContain("not included now: Spec.pdf");
 });
 
 test("a private file never follows into a cloud question", async () => {

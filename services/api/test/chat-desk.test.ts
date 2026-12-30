@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
 import { atDesk, look, parseLook, type Desk } from "../src/chat/desk.js";
-import { inRepo, named, openRepo, page } from "../src/chat/repo.js";
+import { cleanDiff, inRepo, named, openRepo, page } from "../src/chat/repo.js";
 import { Reached, type Ask, type Part, type Seat } from "../src/chat/seats.js";
 
 const KEY = "-----BEGIN PRIVATE KEY-----\n" + "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n".repeat(3) + "-----END PRIVATE KEY-----";
@@ -76,6 +76,7 @@ afterAll(async () => {
 test("a repository is read at its commit, with line numbers that match the file", async () => {
   expect(await found("read src/pump.ts:3-3")).toBe("src/pump.ts, lines 3 to 3 of 6:\n3\texport const limit = 4;");
   expect(await found("read src/pump.ts:3-3 at:HEAD~1")).toContain("limit = 3");
+  expect(await found("search limit at:HEAD~1")).toMatch(/src\/pump\.ts@[0-9a-f]{12}:3: export const limit = 3;/);
   expect(await found("search limit in:src")).toContain("src/pump.ts:3: export const limit = 4;");
   expect(await found("grep limit = [0-9]")).toContain("src/pump.ts:3:");
   expect(await found("search -i 'LIMIT = 4'")).toContain("src/pump.ts:3:");
@@ -97,11 +98,35 @@ test("files that hold secrets, and secrets inside other files, never come back",
     const text = await found(line);
     expect(text, line).not.toMatch(/a1B2a1B2|changed-value|MIIEvQ|c2hvcnQ/);
   }
+  // Only what comes after a key changed. The parts of it that git shows around the change stay hidden.
+  put("notes/tail.txt", `${"Intro\n".repeat(9)}${KEY.replace("-----END", "dGFpbDEy\nc2hvcnQ=\n-----END")}\nLast\n`);
+  g("add", "notes/tail.txt");
+  g("commit", "-qm", "Add notes");
+  put("notes/tail.txt", `${"Intro\n".repeat(9)}${KEY.replace("-----END", "dGFpbDEy\nc2hvcnQ=\n-----END")}\nLast\nMore\n`);
+  const edited = await found("changes in:notes");
+  g("commit", "-qm", "Extend notes", "--", "notes/tail.txt");
+  for (const text of [edited, await found("show main in:notes")]) {
+    expect(text).toMatch(/\+More/);
+    expect(text).toContain("[secret hidden]");
+    expect(text).not.toMatch(/dGFpbDEy|c2hvcnQ|MIIEv/);
+    expect(text).toMatch(/^@@ -\d+,\d+ \+\d+,\d+ @@$/m);
+    expect(text).not.toContain("Intro");
+  }
+  g("reset", "-q", "--soft", "HEAD~2");
+  g("rm", "-q", "-f", "--cached", "notes/tail.txt");
   expect(await found("show HEAD")).toContain("1 files that usually hold passwords or keys were left out");
   // Searching for a hidden value answers the same whether the guess is right or wrong.
   for (const line of ["search ghp_a1", "grep ghp_a1", "search TOKEN=g", "search MIIEvQ", "grep a1B2", "search changed-value", "search c2hvcnQ", "grep c2hv.*="]) expect(await found(line), line).toBe("Nothing matches.");
   expect(await found("search After ghp_")).toContain("After ghp_[secret hidden]");
   expect(await found("read notes/key.md")).toMatch(/1\tBefore[\s\S]*After ghp_\[secret hidden\]/);
+});
+
+test("a diff from GitHub hides the parts of a key it shows, also in the line git adds after the numbers", () => {
+  const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7";
+  const text = cleanDiff(`diff --git a/n.txt b/n.txt\n--- a/n.txt\n+++ b/n.txt\n@@ -20,4 +20,5 @@ ${body}\n ${body}\n dGFpbDEy\n -----END PRIVATE KEY-----\n+const added = 1;\n Last\n@@ -40,2 +41,3 @@ ${body}\n c2hvcnQ=\n+more\n`, true);
+  expect(text).not.toMatch(/MIIEv|dGFpbDEy|c2hvcnQ/);
+  expect(text).toContain("@@ -20,4 +20,5 @@\n [secret hidden]");
+  expect(text).toContain("+const added = 1;");
 });
 
 test("a look-up cannot leave the repository, follow a link or pass an option to git", async () => {
@@ -198,6 +223,9 @@ test("the owner picks a repository, and the answer keeps its version and what wa
   const shown = (await get(`turns/${turn.turnId}/page?path=src/pump.ts&line=3`)).json();
   expect(shown.lines[2]).toBe("export const limit = 4;");
   expect((await get(`turns/${turn.turnId}/page?path=.env`)).statusCode).toBe(404);
+  // A place read at an earlier version opens that version.
+  const old = g("rev-parse", "HEAD~1").slice(0, 12);
+  expect((await get(`turns/${turn.turnId}/page?path=${encodeURIComponent("src/pump.ts@" + old)}&line=3`)).json().lines[2]).toBe("export const limit = 3;");
   // A short name in an answer opens the file it was read from.
   expect((await get(`turns/${turn.turnId}/page?path=pump.ts&line=3`)).json().path).toBe("src/pump.ts");
   const both = await send({ seats: ["alpha", "beta"], depth: "council", about });
@@ -220,9 +248,9 @@ test("a historical citation follows the commit read, even after deleting the fil
   expect(turn.state).toBe("completed");
   expect(turn).not.toHaveProperty("sourceReads");
   expect((await get("threads/" + id)).json().turns[0]).not.toHaveProperty("sourceReads");
-  expect(turn.looked).toContain(`Alpha: Read src/pump.ts lines 3 to 3 at ${original.slice(0, 12)}`);
+  expect(turn.looked).toContain(`Alpha: Read src/pump.ts@${original.slice(0, 12)} lines 3 to 3`);
   g("branch", "-f", "prior", "HEAD");
-  for (const path of ["src/pump.ts", "pump.ts"]) {
+  for (const path of ["src/pump.ts", "pump.ts", "pump.ts@" + original.slice(0, 12)]) {
     const shown = (await get(`turns/${turnId}/page?path=${path}&line=3&commit=HEAD`)).json();
     expect(shown.commit).toBe(original);
     expect(shown.lines[2]).toBe("export const limit = 3;");

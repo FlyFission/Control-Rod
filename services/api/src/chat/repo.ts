@@ -42,17 +42,76 @@ function mask(lines: string[]): string[] {
     if (KEY_BEGINS.test(line)) open = !KEY_ENDS.test(line);
     else if (open && /^[A-Za-z0-9+/=]*$/.test(text)) return text ? HIDDEN : line;
     else open = false;
-    return /^[A-Za-z0-9+/=]{40,}$/.test(text) && /[A-Z]/.test(text) && /[a-z]/.test(text) && /\d/.test(text) ? HIDDEN : line;
+    if (!/^[A-Za-z0-9+/=]{40,}$/.test(text) || !/[A-Z]/.test(text) || !/[a-z]/.test(text) || !/\d/.test(text)) return line;
+    // What follows it is the rest of the same key.
+    open = true;
+    return HIDDEN;
   }), { known });
 }
 /** Hides secrets in text that is about to be sent. */
 export const clean = (text: string) => mask(text.split("\n")).join("\n");
 
-/** The same for a diff, whose lines carry a sign in front. */
-function cleanDiff(text: string): string {
-  const lines = text.split("\n");
-  const bodies = mask(lines.map((l) => (/^[ +-]/.test(l) ? l.slice(1) : l)));
-  return bodies.map((b, i) => (/^[ +-]/.test(lines[i]!) ? lines[i]![0] + b : b)).join("\n");
+/** How many unchanged lines a diff shows around a change. */
+const AROUND = 3;
+/** Every line of the files, so that hiding sees a key from its first line even when only its end changed. */
+const WHOLE = "--unified=10000000";
+type DiffLine = { sign: string; text: string; before: number; after: number };
+
+/**
+ * The same for a diff, whose lines carry a sign in front. Both versions of each file are hidden as a whole,
+ * then cut to what changed. What git adds after the line numbers is left out: it is a line from elsewhere.
+ * A diff from GitHub shows only parts of files, so there a line that ends as keys do is hidden by itself.
+ */
+export function cleanDiff(text: string, parts = false): string {
+  return text.split(/^(?=diff --git )/m).map((file) => {
+    const lines = file.split("\n");
+    const first = lines.findIndex((l) => l.startsWith("@@ "));
+    if (first < 0) return clean(file);
+    const out = [clean(lines.slice(0, first).join("\n"))];
+    let hunk: DiffLine[] = [];
+    let before = 0;
+    let after = 0;
+    const close = () => {
+      out.push(...cutHunk(hunk, parts));
+      hunk = [];
+    };
+    for (const line of lines.slice(first)) {
+      const at = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (at) {
+        close();
+        [before, after] = [Number(at[1]), Number(at[2])];
+      } else if (/^[ +-]/.test(line)) {
+        const sign = line[0]!;
+        hunk.push({ sign, text: line.slice(1), before, after });
+        if (sign !== "+") before++;
+        if (sign !== "-") after++;
+      }
+    }
+    close();
+    return out.join("\n") + "\n";
+  }).join("");
+}
+
+function cutHunk(lines: DiffLine[], parts: boolean): string[] {
+  const shown = lines.map((l) => (parts && /^[A-Za-z0-9+/]{2,}={1,2}$/.test(bare(l.text)) ? HIDDEN : l.text));
+  for (const other of ["+", "-"]) {
+    const mine = lines.flatMap((l, i) => (l.sign === other ? [] : [i]));
+    // Hidden in either version is hidden.
+    for (const [k, m] of mask(mine.map((i) => lines[i]!.text)).entries()) if (m !== lines[mine[k]!]!.text) shown[mine[k]!] = m;
+  }
+  const near = new Set<number>();
+  for (const [i, l] of lines.entries()) if (l.sign !== " ") for (let k = i - AROUND; k <= i + AROUND; k++) near.add(k);
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!near.has(i)) continue;
+    let end = i;
+    while (end < lines.length && near.has(end)) end++;
+    const piece = lines.slice(i, end);
+    const count = (other: string) => piece.filter((l) => l.sign !== other).length;
+    out.push(`@@ -${piece[0]!.before},${count("+")} +${piece[0]!.after},${count("-")} @@`, ...piece.map((l, k) => l.sign + shown[i + k]!));
+    i = end;
+  }
+  return out;
 }
 
 const asked = (args: string[]) => ["--literal-pathspecs", "-c", "log.showSignature=false", "-c", "core.quotePath=false", ...args];
@@ -143,18 +202,18 @@ export async function search(repo: Repo, text: string, folder: string, regex: bo
     if (shown === undefined) continue;
     // A match on what was hidden would let someone guess it letter by letter, so it is not told apart from none.
     if (shown !== body.replace(/\r$/, "") && (regex || !shown.toLowerCase().includes(text.toLowerCase()))) continue;
-    hits.push(`${path}:${n}: ${shown.slice(0, 300)}`);
+    hits.push(`${versioned(repo, path, commit)}:${n}: ${shown.slice(0, 300)}`);
   }
   const notes = more ? ["… there are more matches. Narrow it with in:folder."] : [];
   return { did: `Searched for “${text}”${under ? ` in ${under}` : ""}`, text: [hits.length ? hits.join("\n") : "Nothing matches.", ...notes].join("\n") };
 }
 
 /** The file a short name such as `app.ts` stands for: the one that was read, or the only one so named. */
-export async function named(repo: Repo, file: string, read: string[]): Promise<string> {
+export async function named(repo: Repo, file: string, read: string[], ref?: string): Promise<string> {
   const path = inRepo(file);
-  const all = (await files(repo, repo.commit, "")).filter((f) => f === path || f.endsWith("/" + path));
+  const all = (await files(repo, await commitOf(repo, ref), "")).filter((f) => f === path || f.endsWith("/" + path));
   if (all.includes(path)) return path;
-  const seen = all.filter((f) => read.some((r) => (r + " ").includes(`Read ${f} `)));
+  const seen = all.filter((f) => read.some((r) => (r + " ").includes(`Read ${f}${ref ? "@" + ref : ""} `)));
   const [one, ...others] = seen.length ? seen : all;
   return one && !others.length ? one : path;
 }
@@ -162,10 +221,18 @@ export async function named(repo: Repo, file: string, read: string[]): Promise<s
 export type SourceRead = { path: string; commit: string; from: number; to: number };
 export type Page = SourceRead & { total: number; lines: string[] };
 
-/** Only structured reads made by this turn can select a different commit. A short name
+/** Use the explicit commit on a versioned citation, otherwise use the recorded read. A short name
  * or overlapping line read at two revisions is not enough to choose one of them. */
 export async function citedPage(repo: Repo, file: string, line: number, reads: SourceRead[] | undefined, legacy: string[]) {
-  const path = inRepo(file);
+  const wanted = versionIn(file);
+  const path = inRepo(wanted.path);
+  if (wanted.ref) {
+    const commit = await commitOf(repo, wanted.ref);
+    if (!commit.startsWith(wanted.ref)) return no("The cited commit is ambiguous.");
+    const snapshot = { ...repo, commit };
+    const target = await named(snapshot, path, legacy, wanted.ref);
+    return page(snapshot, target, Math.max(1, line - 60), line + 240);
+  }
   const matching = reads?.filter((r) => r.path === path || r.path.endsWith("/" + path)) ?? [];
   const exact = matching.filter((r) => r.path === path);
   const candidates = exact.length ? exact : matching;
@@ -176,6 +243,14 @@ export async function citedPage(repo: Repo, file: string, line: number, reads: S
   const source = one ? { ...repo, commit: one.commit } : repo;
   const target = one?.path ?? await named(repo, path, reads ? [] : legacy);
   return page(source, target, Math.max(1, line - 60), line + 240);
+}
+
+/** A path as answers name it. One read at another version says which, so that opening it shows the same lines. */
+const versioned = (repo: Repo, path: string, commit: string) => (commit === repo.commit ? path : `${path}@${commit.slice(0, 12)}`);
+/** The path and the version in such a name. */
+export function versionIn(name: string): { path: string; ref?: string } {
+  const m = /^(.+)@([0-9a-f]{12})$/.exec(name);
+  return m ? { path: m[1]!, ref: m[2]! } : { path: name };
 }
 
 /** A file's lines with secrets hidden, or nothing when it is too large to be read here. */
@@ -205,11 +280,11 @@ export async function page(repo: Repo, file: string, from = 1, to?: number, ref?
 export async function read(repo: Repo, file: string, from?: number, to?: number, ref?: string): Promise<Found & { source: SourceRead }> {
   const p = await page(repo, file, from, to, ref);
   const whole = p.from === 1 && p.to === p.total;
-  const revision = ref ? ` at ${p.commit.slice(0, 12)}` : "";
+  const name = versioned(repo, p.path, p.commit);
   return {
     source: { path: p.path, commit: p.commit, from: p.from, to: p.to },
-    did: `Read ${p.path}${whole ? "" : ` lines ${p.from} to ${p.to}`}${revision}`,
-    text: `${p.path}${revision}, lines ${p.from} to ${p.to} of ${p.total}:\n` + p.lines.map((l, i) => `${p.from + i}\t${l}`).join("\n"),
+    did: `Read ${name}${whole ? "" : ` lines ${p.from} to ${p.to}`}`,
+    text: `${name}, lines ${p.from} to ${p.to} of ${p.total}:\n` + p.lines.map((l, i) => `${p.from + i}\t${l}`).join("\n"),
   };
 }
 
@@ -229,8 +304,9 @@ async function changed(repo: Repo, args: string[], only: string): Promise<string
   const left = names.length - open.length;
   if (!names.length) return "No changes.";
   // A very wide change is listed. Its files can be read one at a time.
-  const body = !open.length ? "" : open.length > 300 ? open.join("\n")
-    : cleanDiff(await run(repo, [...args, "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--stat=120", "--patch", "--", ...open]));
+  const list = `Too much changed to show at once. Pick one with in:path.\n${open.join("\n")}`;
+  const body = !open.length ? "" : open.length > 300 ? list
+    : await run(repo, [...args, "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames", "--stat=120", "--patch", WHOLE, "--", ...open]).then((d) => cleanDiff(d), () => list);
   return body + (left ? `\n${left} files that usually hold passwords or keys were left out.` : "");
 }
 
@@ -329,7 +405,7 @@ export async function prdiff(repo: Repo, n: string): Promise<Found> {
     left++;
     return false;
   });
-  return { did: `Read the changes in pull request ${number(n)}`, text: cleanDiff(kept.join("")) + (left ? `\n${left} files that usually hold passwords or keys were left out.` : "") };
+  return { did: `Read the changes in pull request ${number(n)}`, text: cleanDiff(kept.join(""), true) + (left ? `\n${left} files that usually hold passwords or keys were left out.` : "") };
 }
 /** The checks of a pull request, with the end of the log of up to two that failed. */
 export async function checks(repo: Repo, n: string): Promise<Found> {

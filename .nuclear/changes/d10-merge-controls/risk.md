@@ -3,14 +3,16 @@
 ## Selected mode
 
 - **Mode:** Standard
-- Decision owner: repository owner. Codex prepared the record. Independent review remains open.
+- Decision owner: repository owner. Codex prepared this record. Independent review remains open.
 
-| ID | Risk | Control | Stop condition |
-|---|---|---|---|
-| R-01 | A renamed, filtered or missing check stalls merges. Workflow token pushes such as readme-shots can leave a new head without CI. | Check the latest head and test merge. Exclude path filters and require the Actions app. | Missing, duplicate or unexpected results. No bypass or rerun here. |
-| R-02 | Squashing a stack changes ancestry. Strict updates off permits a stale base. | Review each diff after retargeting to main and check fresh results. Squash only applies to all bases. | Unexpected commits or conflicts. |
-| R-03 | A full ruleset replacement could lose concurrent edits. | Compare fresh inputs and read back each operation. | Drift or partial application. Follow rollback in ship.md. |
-| R-04 | GitHub accepts skipped or neutral checks and app identity alone cannot distinguish workflows. | Confirm unconditional jobs and inspect actual CI results before merge. | Any result short of green CI. |
+| ID | Risk | Control and stop condition |
+|---|---|---|
+| R-01 | Renamed, conditional, path-filtered or duplicate jobs can stall or misrepresent CI. The app can run other workflows. | Compare workflow bytes, triggers, job names, source runs, app and legacy statuses. Stop on drift, ambiguity, skipped, neutral or missing results. |
+| R-02 | Workflow token pushes such as readme-shots can leave a bot head without CI. | Check the latest head and test merge. Hold for [maintainer recovery](../../../docs/collaboration.md#branch-protection). No dispatch, reopen or bypass authorized here. |
+| R-03 | Squashing changes stack ancestry. Strict updates off permits results against an older base. | Inspect the base diff, conflicts and fresh results after every retarget or base change. Stop on stale evidence or unexpected commits. |
+| R-04 | The ruleset still permits three methods. Later widening repository flags could silently undo squash only. A new restriction could remove squash altogether. | Monitor both layers and all bases. Stop if squash is unavailable or another method becomes effective after application. |
+| R-05 | Concurrent changes, partial acceptance, stale reads or timeouts can leave mixed controls. | Coordinate writers, compare full state before and after each operation and use [recovery](ship.md#rollback-and-monitoring). Never retry blindly. |
+| R-06 | A default branch change moves the selector. A draft is blocked independently of CI. | Hold on selector drift. Require check-specific evidence on main before claiming enforcement. |
 
 ## Required links
 
@@ -18,7 +20,7 @@
 
 ## Exit criteria
 
-Independent review of this revision and the settings, green CI, resolved threads and verified live results as specified in [ship](ship.md).
+Apply the separate review, implementation and release gates in [ship](ship.md).
 
 ## Source-lineage note
 

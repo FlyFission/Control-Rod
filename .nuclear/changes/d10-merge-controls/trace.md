@@ -2,8 +2,9 @@
 
 | ID | Requirement | Tests | Disposition |
 |---|---|---|---|
-| T-01 | D1 requires CI on main. | Compare workflow, jobs, checks, app and legacy statuses. Check failure and missing result cases. | E-01, live enforcement pending. |
-| T-02 | D1 allows squash only and preserves other controls. | Compare writable settings and reverse both deltas locally. | E-02, live readback pending. |
+| T-01 | D1 green CI on main, D3 context selection. | Compare workflow, jobs, app, statuses and failure sample. | E-01 observed. Live blocking unverified. |
+| T-02 | D1 squash only, D2 method scope and D3 preservation of controls. | Compare repository flags, stored and effective rules, parent listing, classic protection and Actions configuration. | E-02 observed. Live eligibility unverified. |
+| T-03 | Guard both operations and recover only attributable changes. | Simulate lost squash, partial state, ambiguous outcomes, conflicts and reversal. | E-03 offline only. No live recovery tested. |
 
 ## Required links
 
@@ -11,7 +12,7 @@
 
 ## Exit criteria
 
-Independent review of this revision and the settings, green CI, resolved threads and verified live results as specified in [ship](ship.md).
+Apply the separate review, implementation and release gates in [ship](ship.md).
 
 ## Source-lineage note
 

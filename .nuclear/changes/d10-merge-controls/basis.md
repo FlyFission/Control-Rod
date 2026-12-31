@@ -6,11 +6,17 @@
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |
 |---|---|---|---|---|---|
-| D1 | D-10 | "Turn on both" | 2026-12-31, D-10 decision at 2026-12-31T01:33:12.119Z as relayed in the task | Require green CI on main and allow only squash merges repository wide. | Protected file signature, strict updates, review policy changes, bypasses, merge or release. |
+| D1 | D-10, enforce both merge rules | "Turn on both" | 2026-12-31, Conductor Chief Engineer chat, D-10 at 2026-12-31T01:33:12.119Z UTC | The selected option specified "Green CI required on main, and squash merges only." | Implementation details, permission to apply, protected file signature, merge or release. |
+| D2 | Use the existing default branch ruleset for CI and repository flags for merge methods. | none: authoring agent's choice, open to the owner | 2026-12-31, Codex preparation of this record | All bases, including stacks, lose merge commits and rebase. CI follows the default branch while it is main. | No additional ruleset or method restriction inside the rule. |
+| D3 | Bind the twelve unfiltered ci jobs to the observed Actions app. Keep strict updates off and preserve the existing review policy. | none: authoring agent's choice, open to the owner | 2026-12-31, Codex preparation of this record | See [plan](plan.md) for the proposed contexts and [baseline](evidence/baseline.json) for existing controls. | No change to workflows, bypass rights or approval counts. |
+
+The owner verified the D-10 card in the named chat and supplied its wording for this record. The question was "Should GitHub enforce Control Rod's merge rules?" The other choices were "Only require green CI" and "Leave it as it is". D1 records the selection. Codex did not independently witness the decision.
 
 ## Scope
 
-AGENTS.md rule 1 applies because merge eligibility changes. This draft adds only the record. The proposed configuration follows the check list in [Branch protection](../../../docs/collaboration.md#branch-protection) and [ci.yml](../../../.github/workflows/ci.yml) at `4f3cb0d953510555c339bac0a7b38158eeb1429d`. The [API split](../ci-api-job/basis.md) left required checks undecided. Reassess if the default branch, checks, app or rules change.
+[AGENTS.md](../../../AGENTS.md) rule 1 applies because merge eligibility changes. This change adds only the record. The [API split](../ci-api-job/basis.md) left required checks undecided.
+
+The proposal adopts the twelve checks and squash recommendation in [Branch protection](../../../docs/collaboration.md#branch-protection). It preserves required pull requests, thread resolution and an empty bypass list. It leaves the recommendations for an approving review, Code Owner review and up-to-date branches unimplemented. The [existing draft](https://github.com/FlyFission/Control-Rod/pull/642) discloses AI authorship. Its assigned branch remains in use. No closing issue was linked at the read-only check. Issue linkage and independent review remain open.
 
 ## Required links
 
@@ -18,7 +24,7 @@ AGENTS.md rule 1 applies because merge eligibility changes. This draft adds only
 
 ## Exit criteria
 
-Independent review of this revision and the settings, green CI, resolved threads and verified live results as specified in [ship](ship.md).
+Apply the separate review, implementation and release gates in [ship](ship.md).
 
 ## Source-lineage note
 

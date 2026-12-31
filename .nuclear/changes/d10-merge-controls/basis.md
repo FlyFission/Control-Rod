@@ -10,7 +10,7 @@
 | D2 | Use the existing default branch ruleset for CI and repository flags for merge methods. | none: authoring agent's choice, open to the owner | 2026-12-31, Codex preparation of this record | All bases, including stacks, lose merge commits and rebase. CI follows the default branch while it is main. | No additional ruleset or method restriction inside the rule. |
 | D3 | Bind the twelve unfiltered ci jobs to the observed Actions app. Keep strict updates off and preserve the existing review policy. | none: authoring agent's choice, open to the owner | 2026-12-31, Codex preparation of this record | See [plan](plan.md) for the proposed contexts and [baseline](evidence/baseline.json) for existing controls. | No change to workflows, bypass rights or approval counts. |
 
-The owner verified the D-10 card in the named chat and supplied its wording for this record. The question was "Should GitHub enforce Control Rod's merge rules?" The other choices were "Only require green CI" and "Leave it as it is". D1 records the selection. Codex did not independently witness the decision.
+Ben selected "Turn on both" for D-10. The Chief Engineer coordinator running Codex read the stored answer through Conductor and supplied the decision text to the Codex agent writing this record. The author had no direct access to the stored decision. There was no later human confirmation. The question was "Should GitHub enforce Control Rod's merge rules?" The other choices were "Only require green CI" and "Leave it as it is".
 
 ## Scope
 

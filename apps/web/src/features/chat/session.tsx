@@ -119,23 +119,25 @@ function useChatRun() {
       try {
         await stream(r.turn.turnId, r.turn.seq, controller.signal, event => {
           if (!current()) return;
-          // Only a validated event confirms progress. Headers and heartbeats do not.
-          if (r.awaitingEvent) {
-            r.awaitingEvent = false;
-            r.status = waiting;
-          }
           const t = r.turn;
           t.seq = event.seq;
+          // Links, sources and challenges can arrive after the work that produced them.
+          let progress = event.kind === "stage" || event.kind === "look" || event.kind === "delta";
           if (event.kind === "reply") {
             const rest = (t.replies ?? []).filter(x => x.seat !== event.seat);
             const known = t.replies?.find(x => x.seat === event.seat);
             const failed = event.state === "failed";
             const next = { ...(known ?? { seat: event.seat, name: event.text, text: "" }), state: event.state, ...(failed ? { reason: event.text } : {}) };
             t.replies = known ? t.replies!.map(x => x === known ? next : x) : [...rest, next];
-            if (!t.replies.some(reply => reply.state === "running")) {
+            progress = t.replies.some(reply => reply.state === "running");
+            if (!progress) {
               r.awaitingEvent = true;
               r.status = "Waiting for the result";
             }
+          }
+          if (progress && r.awaitingEvent) {
+            r.awaitingEvent = false;
+            r.status = waiting;
           }
           if (event.kind === "challenge") t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, challenge: event.text } : x);
           if (event.kind === "link" && !t.links?.some(l => l.url === event.link.url)) t.links = [...(t.links ?? []), event.link];
@@ -268,16 +270,18 @@ function useChatRun() {
           return;
         }
       }
+      let recovered = false;
       const { turnId } = await chat.start(r.thread, { ...question, requestKey }).catch(error => {
         if (!current() || error instanceof ApiError && error.status < 500) throw error;
-        // A lost acknowledgement must never trigger a second generation.
+        // Recover the turn without resubmitting. Its ID alone says nothing about current activity.
+        recovered = true;
         return chat.attempt(r.thread, requestKey);
       });
       if (!current()) return;
       r.turn.turnId = turnId;
       if (r.stopping) void cancel(r);
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
-      void observe(r, "start");
+      void observe(r, recovered ? "resume" : "start");
     } catch (error) {
       if (!current()) return;
       r.turn.state = "failed";

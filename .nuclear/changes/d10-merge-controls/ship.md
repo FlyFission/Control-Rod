@@ -2,7 +2,7 @@
 
 ## Release decision
 
-**Hold.** No settings applied. D-10 records direction only. No protected paths changed and no maintainer signature is recorded. Independent review must cover this revision, both deltas, repository-wide impact and recovery. Separate authority is required before applying anything. Issue linkage, green CI on the actual candidate, required review and resolved threads remain merge gates. Earlier CI cannot accept a local follow-up. No merge or release is authorized.
+**Hold.** No settings applied. D-10 records direction only. No protected paths changed and no maintainer signature is recorded. Independent review must cover this revision, both deltas, repository-wide impact and recovery. Separate authority is required before applying anything. Issue linkage, green CI on the actual candidate, required review and resolved threads remain merge gates. Earlier CI cannot accept a local follow-up. Apply the [retargeting check](verification.md#retargeted-stacks) before merging a stack. No merge or release is authorized.
 
 ## Verification after application
 
@@ -12,10 +12,20 @@ Require the effective rule and check-specific GitHub evidence for a current main
 
 ## Rollback and monitoring
 
-1. On failure, conflict, timeout or unexpected response, freeze further writes. Retain the before image, request, response or error, and fresh full reads. Establish whether the request settled. Compare stable control values with the saved before and intended after states. Never infer success from a response or failure from a timeout.
-2. Unchanged and confirmed settled means no undo for that operation. For an exact, attributable after state, save and verify it before considering recovery. If only the first operation succeeded, undo only that operation. A partial flag change, mixed rules, conflicting writer, uncertain attribution, delayed propagation or unavailable readback requires administrator reconciliation. Do not retry, advance or restore a stale snapshot. Review any narrower repair against the observed state first.
-3. For authorized reversal, apply [every precondition](plan.md#before-every-operation-including-undo) before each inverse. Start at the latest verified readback. From C, PATCH only the two changed flags with their exact saved pre-PATCH values. Verify and save the restored B, including unchanged check rules and creation behavior. From B, compare fresh state again with the verified B and the original forward checkpoint. PUT the saved pre-PUT writable fields only if the sole rules delta is the added check rule. Verify A. Compare control values exactly. Refresh and reassess changed pull requests, branch tips and timestamps. Once reconciled, activity alone does not block authorized reversal, even if a check is pending or failing. Require unchanged workflow content and identity, permissions, protections and squash eligibility on every current base. Stop on competing edits, unexplained control changes or uncertain attribution. Handle failed or ambiguous inverses by the same freeze and reconciliation procedure.
-4. Repeat all reads after recovery and inspect open work without triggering checks. Monitor changes in repository flags, rules, workflow identity, branch targets and missing results. Escalate any discrepancy before relying on the configuration.
+**Freeze on uncertainty.** On failure, timeout, conflict or unexpected results, stop all writes. Save the request, response or error and full before and after reads. Establish settlement and attribution. A settled unchanged state needs no undo. For partial, mixed, delayed or ambiguous results, require administrator reconciliation. Never retry blindly or continue on incomplete evidence. This applies to recovery attempts too.
+
+**Normal undo.** Apply the [forward guards](plan.md#before-each-forward-step-or-normal-undo) before each authorized inverse. Match the expected controls and verified readback after reassessing activity. From C, PATCH only the two flags to their saved pre-PATCH values. Verify and save B. From B, including when only the first step succeeded, confirm the original B checkpoint, remove only the attributed check rule from fresh writable fields and verify A. Save full readbacks after each step. After any recovery, recheck open work without triggering CI and monitor flags, rules, workflow identity, targets and missing checks.
+
+## Incident recovery
+
+A known change can make normal undo unsafe. This proposal grants no authority to act. No bypass or improvised repair.
+
+1. Administrators must reconcile the changed state with the operation history and verified readbacks. Establish exactly which D-10 changes remain, their effects and all unrelated live controls. Require complete visibility, adequate access and exclusive coordination with no concurrent writers. Assess method availability, restrictions and check effects on every branch before and after the proposed repair.
+2. Have an independent reviewer check the observed state, attribution, exact minimal delta, expected result and risks. Then obtain separate owner approval for that precise repair against that state. Immediately before writing, repeat and save the [full reads](verification.md#repeat-the-comparison). Match the approved incident state and the affected fields to their verified D-10 values. Stop on any new control change, conflict, uncertain attribution or insufficient evidence. Reconcile and review again before any changed repair.
+3. Proceed only if the current API can express the approved operation and preserve every unrelated live control and branch restriction. Save the request, response and fresh full readbacks. Verify settlement, attribution, the exact delta and effective results across branches, then stop. Apply the freeze rule on any discrepancy. Another operation needs its own review and approval.
+
+- **Lost merge method.** If a new merge-only restriction leaves a branch without any method at C, PATCH only the two D-10 flags to their exact saved pre-PATCH values. Verify restored viability under that restriction and the approved impact of widening methods elsewhere. Squash need not be available everywhere. Leave CI and the restriction intact.
+- **Unusable checks.** A verified workflow rename or permission change can justify removing the added requirement even if workflow equivalence has been lost. Identify exactly one unchanged D-10 rule by repository, ruleset ID, source and full parameters against the verified addition. PUT the current writable fields minus only that rule. Never replay a saved ruleset or change repository flags. Verify removal in stored and effective rules and preservation of every other live parameter. Hold merges without fresh CI.
 
 ## Required links
 

@@ -2,7 +2,9 @@
 
 This is a proposal. Follow the [hold and recovery rules](ship.md). Paths below are relative to `/repos/FlyFission/Control-Rod`. The [GitHub REST schema](https://github.com/github/rest-api-description/blob/f6e4f83cce295bae027f1e53bb6d36c97c945f5e/descriptions/api.github.com/api.github.com.json) describes request fields. It does not establish access, atomic updates, server defaults or acceptance of a particular payload.
 
-## Before every operation, including undo
+## Before each forward step or normal undo
+
+If a known change prevents normal undo, stop here. Only [separately authorized incident recovery](ship.md#incident-recovery) can address that changed state.
 
 1. Require independent review of the exact record and proposed deltas, separate authority for the operation and coordination with other administrators to exclude competing edits. If exclusive coordination or a complete view of applicable controls is unavailable, stop. GET followed by PUT or PATCH can race.
 2. Repeat the [full comparison](verification.md#repeat-the-comparison) immediately before each write. Save a private before image. Match the reviewed controls at A for the first write. For subsequent writes match both the expected controls and the last verified readback. Separate [activity from controls](verification.md#repeat-the-comparison) throughout. Require `main` as default, `allow_squash_merge: true` and squash allowed by every applicable rule on every branch, including branches without open work. Check inherited, effective and classic restrictions. Stop on incomplete visibility, concurrent edits, control drift or uncertain squash eligibility.

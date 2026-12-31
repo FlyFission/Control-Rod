@@ -3,8 +3,8 @@
 | ID | Requirement | Tests | Disposition |
 |---|---|---|---|
 | T-01 | D1 green CI on main, D3 context selection. | Compare workflow, jobs, app, statuses and failure sample. | E-01 observed. Live blocking unverified. |
-| T-02 | D1 squash only, D2 method scope and D3 preservation of controls. | Compare repository flags, stored and effective rules, parent listing, classic protection and Actions configuration. | E-02 observed. Live eligibility unverified. |
-| T-03 | Guard both operations and recover only attributable changes. | Simulate lost squash, partial state, ambiguous outcomes, conflicts and reversal. | E-03 offline only. No live recovery tested. |
+| T-02 | D1 squash only, D2 method scope and D3 preservation of controls. | Compare repository flags, stored and effective rules, parent listing, classic protection and Actions configuration. | E-02 and E-04 cover configuration, every observed branch and request fields. Live enforcement unverified. |
+| T-03 | Guard both operations and recover only attributable changes. | Simulate lost squash, partial state, ambiguous outcomes, conflicts and reversal during ordinary activity. | E-03 offline only. No live recovery tested. |
 
 ## Required links
 

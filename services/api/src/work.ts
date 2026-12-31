@@ -1,15 +1,16 @@
+import { latestAuthorRun, latestVerification, subjectOf } from "./subject-read.js";
+import { currentPackage } from "./package-read.js";
 import { MAX_RUN_EVENTS } from "./run-limits.js";
 import type { Json, PackageRow, WorkConfig } from "./work-types.js";
 import { draftEtag, fixScope, modelMismatch, outsideScope, commitTrailers, prBody, publishBranchOf, ranAs, splitFindings, writerSentence } from "./work-contracts.js";
-import { authorOutputIntegrity } from "./preparation/artifacts.js";
 import type { VerificationRecord } from "./preparation/types.js";
-import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
+import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { preparedExecutionGuard, preparedJobInputs, quarantineCompletion } from "./preparation/lifecycle.js";
-import { preparationForSubject, preparedReleaseGuard, persistReleaseManifest } from "./preparation/release.js";
+import { preparedReleaseGuard, persistReleaseManifest } from "./preparation/release.js";
 import { enrollPreparationTx, advancePreparationRevision } from "./preparation/store.js";
 import { type Db, type Tx, readTx } from "./db/index.js";
 import { command } from "./commands/executor.js";
@@ -72,8 +73,6 @@ import {
   currentDeliverable,
   consumeClaimedOverride,
   hasLiveRecheck,
-  governingDecisive,
-  governingVerification,
   hasStickyFail,
   hasUnconsumedOverride,
   insertRecheckOverride,
@@ -113,6 +112,9 @@ import {
 } from "./work/capture-helpers.js";
 
 export {
+  currentPackage,
+  latestAuthorRun,
+  subjectOf,
   CAPTURE_LIMITS,
   type CaptureRequest,
   type TestRun,
@@ -466,14 +468,6 @@ async function holdRun(c: Tx, cfg: WorkConfig, row: { id: string; role: string; 
 
 /* ---------- packages ---------- */
 
-export async function currentPackage(q: Db | Tx, id: string, lock = false): Promise<PackageRow | null> {
-  const r = await q.query<PackageRow>(
-    `select * from packages where id = $1 order by revision desc limit 1${lock ? " for update" : ""}`,
-    [id],
-  );
-  return r.rows[0] ?? null;
-}
-
 /** The latest revision of every package the organization owns; another organization's work is not listed. */
 export async function listPackages(db: Db, orgId: string): Promise<Json[]> {
   const r = await db.query<{ body: Json; status: string }>(
@@ -485,15 +479,6 @@ export async function listPackages(db: Db, orgId: string): Promise<Json[]> {
   return r.rows.map((x) => ({ ...x.body, status: x.status }));
 }
 
-export async function latestAuthorRun(q: Db | Tx, id: string, rev: number) {
-  const r = await q.query<{ id: string; round: number; status: string; body: Json }>(
-    `select id, round, status, body from runs where package_id = $1 and package_revision = $2 and role = 'author'
-     order by round desc, created_at desc limit 1`,
-    [id, rev],
-  );
-  return r.rows[0] ?? null;
-}
-
 async function outputsOf(q: Db | Tx, runId: string) {
   const r = await q.query<{ name: string; sha256: string; bytes: Buffer }>(
     "select name, sha256, bytes from outputs where run_id = $1 order by name",
@@ -501,22 +486,6 @@ async function outputsOf(q: Db | Tx, runId: string) {
   );
   return r.rows;
 }
-
-/** Output names and digests only: what a decision subject covers, without loading the files. */
-async function outputDigestsOf(q: Db | Tx, runId: string) {
-  const r = await q.query<{ name: string; sha256: string }>("select name, sha256 from outputs where run_id = $1 order by name", [runId]);
-  return r.rows;
-}
-
-async function latestVerification(q: Db | Tx, id: string, rev: number, round?: number) {
-  const r = await q.query<{ body: Json; round: number; created_at: Date }>(
-    `select body, round, created_at from verifications where package_id = $1 and package_revision = $2
-     ${round !== undefined ? "and round = $3" : ""} order by round desc, created_at desc limit 1`,
-    round !== undefined ? [id, rev, round] : [id, rev],
-  );
-  return r.rows[0] ?? null;
-}
-
 
 export { CHANGE_PATCH, changePatches, patchFiles } from "./change-files.js";
 
@@ -578,46 +547,6 @@ export async function instructionFilesOf(q: Db | Tx, runId: string | undefined):
     [runId],
   )).rows;
   return [...new Set(checkInstructionPaths(touchedFiles(rows)).holdings.map((h) => h.normalizedPath))];
-}
-
-export async function subjectOf(q: Db | Tx, pkg: PackageRow) {
-  const author = await latestAuthorRun(q, pkg.id, pkg.revision);
-  const outs = author && author.status === "succeeded" ? await outputDigestsOf(q, author.id) : [];
-  // The deliverable on record is the latest author run that finished. A newer author that is still
-  // queued does not hide a fail or a pass already recorded for that digest, and a later inconclusive
-  // attempt does not replace either one.
-  const basis = author?.status === "succeeded"
-    ? author
-    : (await q.query<{ id: string }>(
-        `select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and status = 'succeeded'
-          order by round desc, created_at desc limit 1`,
-        [pkg.id, pkg.revision],
-      )).rows[0];
-  const basisOuts = basis && basis.id !== author?.id ? await outputDigestsOf(q, basis.id) : outs;
-  // The verification handed to decide. A pass counts only for this revision, so a return with new
-  // acceptance criteria and the same files does not reuse the old pass. A fail stays. A later
-  // inconclusive attempt does not replace either one, including a fail that exists only as a
-  // verification written before attempts were recorded.
-  const deliverable = basis ? digest(basisOuts.map((o) => ({ name: o.name, sha256: o.sha256 }))) : null;
-  const decisive = deliverable ? await governingDecisive(q, pkg.id, pkg.revision, deliverable) : null;
-  // A pass or fail recorded on another revision is not this revision's pre-check. Criterion results
-  // belong to the verification that produced them, so an earlier record must not be substituted.
-  const governed = decisive?.revision === pkg.revision && deliverable
-    ? await governingVerification(q, pkg.id, pkg.revision, deliverable)
-    : null;
-  const latest = !decisive && author ? await latestVerification(q, pkg.id, pkg.revision, author.round) : null;
-  const ver = governed ? { body: governed } : latest;
-  const preparation = await preparationForSubject(q,pkg);
-  const integrity=preparation && author?.status==="succeeded"?await authorOutputIntegrity(q,author.id):null;
-  const subject = {
-    ...(preparation ? {preparation:preparation.subject} : {}),
-    package: { ...pkg.body, status: pkg.status },
-    outputs: integrity?integrity.observed:outs.map((o) => ({ name: o.name, sha256: o.sha256 })),
-    pre_check: ver?.body ?? null,
-  };
-  const criterionResults=preparation?await currentCriterionResults(q,pkg,ver?.body??null):null;
-  if(criterionResults) Object.assign(subject,{criterion_results_digest:{algorithm:"sha256",value:criterionResults.digest},criterion_evidence_digest:{algorithm:"sha256",value:digest(criterionResults.evidence_subject)}});
-  return { subject, preparation, integrity, criterionResults, digest: digest(subject), author, outputs: outs, verification: ver?.body ?? null };
 }
 
 export async function packageView(db: Db, id: string, cfg?: WorkConfig) {

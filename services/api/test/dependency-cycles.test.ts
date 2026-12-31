@@ -27,26 +27,6 @@ const ALLOWED_CYCLES: string[] = [
   "src/practice.ts > src/workspace-projects.ts",
   // preparation/basis.ts uses acceptedPackageOutputs from preparation/inputs.ts; preparation/inputs.ts uses captureInput, readBasisFile, readRepositoryBasis, resolveBasis from preparation/basis.ts.
   "src/preparation/basis.ts > src/preparation/inputs.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses resolveBasis from preparation/basis.ts.
-  "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses preparationForSubject from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
-  "src/preparation/basis.ts > src/work.ts > src/preparation/lifecycle.ts > src/preparation/release.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses preparationForSubject, preparedReleaseGuard, persistReleaseManifest from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
-  "src/preparation/basis.ts > src/work.ts > src/preparation/release.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs from preparation/results.ts; preparation/results.ts uses preparedExecutionGuard from preparation/lifecycle.ts; preparation/lifecycle.ts uses resolveBasis from preparation/basis.ts.
-  "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/lifecycle.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs from preparation/results.ts; preparation/results.ts uses preparationForSubject from preparation/release.ts; preparation/release.ts uses resolveBasis from preparation/basis.ts.
-  "src/preparation/basis.ts > src/work.ts > src/preparation/results.ts > src/preparation/release.ts",
-  // preparation/basis.ts uses currentPackage from work.ts; work.ts uses enrollPreparationTx, advancePreparationRevision from preparation/store.ts; preparation/store.ts uses captureInput, resolveBasis from preparation/basis.ts.
-  "src/preparation/basis.ts > src/work.ts > src/preparation/store.ts",
-  // preparation/inputs.ts uses currentPackage, subjectOf from work.ts; work.ts uses preparedExecutionGuard, preparedJobInputs, quarantineCompletion from preparation/lifecycle.ts; preparation/lifecycle.ts uses validateInputCoverage from preparation/inputs.ts.
-  "src/preparation/inputs.ts > src/work.ts > src/preparation/lifecycle.ts",
-  // preparation/inputs.ts uses currentPackage, subjectOf from work.ts; work.ts uses preparationForSubject, preparedReleaseGuard, persistReleaseManifest from preparation/release.ts; preparation/release.ts uses validateInputCoverage from preparation/inputs.ts.
-  "src/preparation/inputs.ts > src/work.ts > src/preparation/release.ts",
-  // preparation/inputs.ts uses currentPackage, subjectOf from work.ts; work.ts uses enrollPreparationTx, advancePreparationRevision from preparation/store.ts; preparation/store.ts uses refreshInputPins from preparation/inputs.ts.
-  "src/preparation/inputs.ts > src/work.ts > src/preparation/store.ts",
-  // preparation/store.ts uses currentPackage from work.ts; work.ts uses enrollPreparationTx, advancePreparationRevision from preparation/store.ts.
-  "src/preparation/store.ts > src/work.ts",
   // signing-policy.ts uses resolveWorkspaceMode from workspace-projects.ts; workspace-projects.ts uses effectiveSigning, parseSteps, policySummary, signPolicy from signing-policy.ts.
   "src/signing-policy.ts > src/workspace-projects.ts",
 ];

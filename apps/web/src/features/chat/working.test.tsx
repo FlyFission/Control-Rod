@@ -1,0 +1,82 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
+import { http, HttpResponse } from "msw/http";
+import { afterEach, describe, expect, it } from "vitest";
+import { Chat } from "../../pages/Chat.js";
+import { server } from "../../test/server.js";
+import type { Turn } from "./client.js";
+import { ChatSession } from "./session.js";
+import { atWork } from "./working.js";
+
+afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
+
+async function mount() {
+  const marker = Object.assign(document.createElement("meta"), { name: "controlrod-chat", content: "enabled" });
+  document.head.append(marker);
+  server.use(
+    http.get("*/chat/capabilities", () => HttpResponse.json({ enabled: true, model: "ChatGPT", cost: "subscription",
+      seats: [{ id: "chatgpt", name: "ChatGPT", by: "OpenAI", place: "cloud", ready: true, web: true }] })),
+    http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", turns: [], proposals: [] })),
+  );
+  const root = createRootRoute({ component: () => <ChatSession><Outlet /></ChatSession> });
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ["/chat/t"] }),
+    routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "/chat/$threadId", component: Chat })]),
+  });
+  await router.load();
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>);
+}
+
+const live = (over: object = {}, turn: Partial<Turn> = {}) =>
+  ({ status: "Writing", stopping: false, turn: { turnId: "a", state: "running", ...turn } as Turn, ...over });
+
+describe("whether an assistant is at work", () => {
+  it("is so while a sent question is being answered", () => {
+    expect(atWork(live())).toBe(true);
+    expect(atWork(live({ status: "Waiting for ChatGPT" }, { state: "pending" }))).toBe(true);
+  });
+  it.each([
+    ["nothing follows the answer", undefined],
+    ["the question is still being sent", live({ status: "Sending" }, { turnId: "", state: "pending" })],
+    ["it is being stopped", live({ stopping: true })],
+    ["the connection is lost", live({ disconnected: true })],
+    ["the connection is being retried", live({ status: "Reconnecting" })],
+    ["a table row is being looked up", live({}, { lookup: true })],
+    ...(["completed", "cancelled", "failed", "interrupted"] as const).map((state) => [`the answer is ${state}`, live({}, { state })] as const),
+  ] as const)("is not when %s", (_, run) => {
+    expect(atWork(run)).toBe(false);
+  });
+});
+
+describe("the atom in a conversation", () => {
+  it("shows the working atom while an answer is under way, beside words said once, and takes it away at the end", async () => {
+    let finish = () => {};
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    const frame = (event: object) => new TextEncoder().encode("data: " + JSON.stringify({ turnId: "a", ...event }) + "\n\n");
+    server.use(
+      http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })),
+      http.get("*/chat/turns/a/events", () => new HttpResponse(new ReadableStream({
+        async start(c) {
+          c.enqueue(frame({ kind: "delta", seq: 1, text: "The pump" }));
+          await done;
+          c.enqueue(frame({ kind: "finished", seq: 2, state: "completed", text: "" }));
+          c.close();
+        },
+      }), { headers: { "content-type": "text/event-stream" } })),
+    );
+    await mount();
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    expect(document.querySelector(".atom")).toBeNull();
+    fireEvent.change(input, { target: { value: "A question" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const said = await screen.findByText("Writing");
+    expect(said.getAttribute("role")).toBe("status");
+    expect(said.textContent).toBe("Writing");
+    expect(said.querySelector(".atom")!.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelectorAll(".atom")).toHaveLength(1);
+    finish();
+    await waitFor(() => expect(document.querySelector(".atom")).toBeNull());
+    expect(screen.getByText("The pump")).toBeDefined();
+  });
+});

@@ -7,6 +7,7 @@ import { needsIndependentCheck } from "../../lib/board.js";
 import type { Kind } from "../../lib/kind.js";
 import type { NextLine } from "../../lib/next.js";
 import { AgentBadge } from "../../components/AgentBadge.js";
+import { WorkingAtom } from "../../components/WorkingAtom.js";
 import { elapsedText } from "../../lib/format.js";
 import { showsRunSpinner } from "./boardOrder.js";
 import { type CardFacts, truncateMiddle } from "./cardFacts.js";
@@ -99,7 +100,7 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
   const tone = TONE[next.tone];
   const titleId = `bd-card-${pkg.id}`;
   const check = needsIndependentCheck(pkg);
-  const spin = showsRunSpinner({ runRunning, lastKnown }, stream);
+  const spin = showsRunSpinner({ runRunning, lastKnown, next }, stream);
   // Opening a card narrows the board beside the side panel; a card in a right-hand column would end
   // up scrolled out of sight, leaving a blank board beside its own panel (#442). Keep it in view,
   // moving the board only as far as needed.
@@ -160,8 +161,8 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
         ) : stream === "live" ? (
           <>
             {spin ? (
-              // A run executing now is live, not waiting: a lit dot, no "Waiting" word.
-              <span className="bd-sym bd-live" aria-hidden="true">{"\u25cf "}</span>
+              // A run executing now is live, not waiting: the working atom, no "Waiting" word.
+              <WorkingAtom size={20} label="Agent running" />
             ) : (
               <span className="bd-sym">
                 <span aria-hidden="true">{tone.symbol} </span>
@@ -185,11 +186,6 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
       {stream === "live" && !lastKnown && next.detail && <p className="bd-next-detail small muted">{next.detail}</p>}
       {spin && runningRunId && <PlanStepLine packageId={pkg.id} runId={runningRunId} />}
       {waitingOn && waitingOn.length > 0 && <WaitingOnLine list={waitingOn} {...(onOpenCard ? { onOpenCard } : {})} />}
-      {spin && (
-        <span className="bd-progress" role="img" aria-label="Agent running">
-          <span aria-hidden="true" />
-        </span>
-      )}
       {actions}
       {onRetry && stream !== "unknown" && (
         <button type="button" className="btn small bd-retry" onClick={onRetry}>

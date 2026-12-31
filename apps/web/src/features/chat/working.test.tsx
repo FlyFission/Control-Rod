@@ -50,10 +50,54 @@ describe("whether an assistant is at work", () => {
 });
 
 describe("the atom in a conversation", () => {
+  const frame = (event: object) => new TextEncoder().encode("data: " + JSON.stringify({ turnId: "a", ...event }) + "\n\n");
+
+  it("waits for an answer event before showing work again after Reconnect", async () => {
+    let calls = 0;
+    let release = () => {};
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(controller) { events = controller; } });
+    server.use(
+      http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })),
+      http.get("*/chat/turns/a/events", async () => {
+        if (++calls <= 3) return new HttpResponse(null, { status: 503 });
+        await hold;
+        return new HttpResponse(body, { headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    await mount();
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "A question" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const reconnect = await screen.findByRole("button", { name: "Reconnect" }, { timeout: 3500 });
+    expect(calls).toBe(3);
+    expect(document.querySelector(".atom")).toBeNull();
+    fireEvent.click(reconnect);
+    try {
+      await waitFor(() => expect(calls).toBe(4));
+      expect(document.querySelectorAll(".atom")).toHaveLength(0);
+      expect(screen.getByText("Reconnecting")).toBeTruthy();
+      release();
+      events.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
+      await waitFor(() => expect(body.locked).toBe(true));
+      expect(document.querySelectorAll(".atom")).toHaveLength(0);
+      events.enqueue(frame({ kind: "reply", seq: 1, seat: "chatgpt", state: "running", text: "ChatGPT" }));
+      expect((await screen.findByText("Waiting for ChatGPT")).querySelector(".atom")).toBeTruthy();
+      events.enqueue(frame({ kind: "delta", seq: 2, text: "Recovered" }));
+      expect((await screen.findByText("Writing")).querySelector(".atom")).toBeTruthy();
+    } finally {
+      release();
+      events.enqueue(frame({ kind: "finished", seq: 3, state: "completed", text: "" }));
+      events.close();
+    }
+    await waitFor(() => expect(document.querySelector(".atom")).toBeNull());
+    expect(calls).toBe(4);
+  });
+
   it("shows the working atom while an answer is under way, beside words said once, and takes it away at the end", async () => {
     let finish = () => {};
     const done = new Promise<void>(resolve => { finish = resolve; });
-    const frame = (event: object) => new TextEncoder().encode("data: " + JSON.stringify({ turnId: "a", ...event }) + "\n\n");
     server.use(
       http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })),
       http.get("*/chat/turns/a/events", () => new HttpResponse(new ReadableStream({

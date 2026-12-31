@@ -114,7 +114,9 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
     // Compact is one line: a status mark and the name. The next line stays for screen readers and
     // as the hover text; everything else is one click away in the drawer.
     const live = stream === "live" && !lastKnown;
-    const said = stream === "unknown" ? `Status unknown since ${sinceText(unknownSince)}` : lastKnown ? `Last known: ${next.text}` : `${tone.word ? `${tone.word}: ` : ""}${next.text}`;
+    const statusId = `bd-status-${pkg.id}`;
+    const word = spin ? "Agent running" : tone.word;
+    const said = stream === "unknown" ? `Status unknown since ${sinceText(unknownSince)}` : lastKnown ? `Last known: ${next.text}` : `${word ? `${word}: ` : ""}${next.text}`;
     return (
       <article
         ref={self}
@@ -129,10 +131,10 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
         <span className={spin ? "bd-sym bd-live" : "bd-sym"} aria-hidden="true">
           {spin ? "\u25cf" : live ? tone.symbol : "\u25cb"}
         </span>
-        <button type="button" id={titleId} className="bd-title" onClick={onOpen}>
+        <button type="button" id={titleId} aria-describedby={statusId} className="bd-title" onClick={onOpen}>
           {pkg.title}
         </button>
-        <p className="bd-next sr-only">{said}</p>
+        <p id={statusId} className="bd-next sr-only">{said}</p>
       </article>
     );
   }

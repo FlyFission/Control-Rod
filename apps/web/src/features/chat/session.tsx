@@ -95,7 +95,7 @@ function useChatRun() {
     }
   }
 
-  async function observe(r: Run) {
+  async function observe(r: Run, reconnecting = false) {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -109,12 +109,15 @@ function useChatRun() {
     };
     delete r.disconnected;
     delete r.error;
-    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
+    const waiting = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
+    r.status = reconnecting ? "Reconnecting" : waiting;
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
         await stream(r.turn.turnId, r.turn.seq, controller.signal, event => {
           if (!current()) return;
+          // Only a validated event confirms progress. Headers and heartbeats do not.
+          if (r.status === "Reconnecting") r.status = waiting;
           const t = r.turn;
           t.seq = event.seq;
           if (event.kind === "reply") {
@@ -189,7 +192,7 @@ function useChatRun() {
     let hiddenAt: number | undefined;
     const again = (always: boolean) => {
       const r = active.current;
-      if (r?.turn.turnId && running(r.turn) && (always || r.disconnected)) void observeRef.current(r);
+      if (r?.turn.turnId && running(r.turn) && (always || r.disconnected)) void observeRef.current(r, true);
     };
     const onVisible = () => {
       if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
@@ -280,7 +283,7 @@ function useChatRun() {
 
   return {
     view, submit, resume, stop, reconcile,
-    reconnect() { if (active.current?.disconnected) void observe(active.current); },
+    reconnect() { if (active.current?.disconnected) void observe(active.current, true); },
     clear() {
       if (active.current && running(active.current.turn)) return;
       active.current = undefined;

@@ -72,6 +72,23 @@ describe("the atom on a board card", () => {
   };
   const atom = { name: "Agent running" };
 
+  it.each([
+    ["Agent running: Writing tests", {}],
+    ["Waiting: Writing tests", { runRunning: false }],
+    ["Last known: Writing tests", { lastKnown: true }],
+    ["Status unknown since an unknown time", { stream: "unknown" }],
+    ["Needs you: Review", { next: { tone: "needs", text: "Review" } }],
+    ["Blocked: No reviewer", { next: { tone: "block", text: "No reviewer" } }],
+  ] as [string, Partial<CardProps>][])("keeps the compact mark and describes the run as %s", async (label, over) => {
+    await card({ compact: true, ...over });
+    const row = screen.getByRole("article");
+    expect(within(row).getByRole("button", { name: "A card", description: label })).toBeTruthy();
+    expect(row.querySelector(".atom")).toBeNull();
+    expect(row.querySelector(".bd-live") !== null).toBe(label.startsWith("Agent running"));
+    expect(row.title).toBe(label);
+    expect(row.querySelector(".bd-next.sr-only")?.textContent).toBe(label);
+  });
+
   it("shows once on a card whose run is running, beside its words", async () => {
     const it = await card({});
     expect(it.getAllByRole("img", atom)).toHaveLength(1);

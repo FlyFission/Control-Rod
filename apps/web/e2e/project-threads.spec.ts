@@ -184,3 +184,59 @@ test("a delayed side chat stays in the background while the original scroll posi
   await expect(feed.locator("article").nth(4)).toBeFocused();
   expect(writes).toEqual(["/chat/threads", "/chat/threads/child/turns"]);
 });
+
+test("before sending, the side chat explains context, links and drafts above the phone keyboard", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.addInitScript(() => {
+    const view = Object.assign(new EventTarget(), { height: 844, width: 320, offsetTop: 0, offsetLeft: 0, scale: 1 });
+    Object.defineProperty(window, "visualViewport", { value: view, configurable: true });
+  });
+  await mockApi(page);
+  const writes: string[] = [];
+  await page.route(/\/chat(?:\/.*)?$/, async route => {
+    const req = route.request();
+    if (req.resourceType() === "document") {
+      const response = await route.fetch();
+      return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
+    }
+    const path = new URL(req.url()).pathname;
+    if (req.method() !== "GET") writes.push(path);
+    if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "Local", challenge: false }));
+    if (path === "/chat/threads") return route.fulfill(json({ threads: [{ id: "parent", title: "Inspection plan" }] }));
+    if (path === "/chat/threads/parent") return route.fulfill(json({ id: "parent", proposals: [], turns: [{
+      turnId: "original", parentTurnId: null, question: "Inspection plan", answer: "Check the records.",
+      model: "Local", state: "completed", citations: [], seq: 2, depth: "auto",
+    }] }));
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto("/chat/parent");
+  const input = page.getByRole("textbox", { name: "Message" });
+  await expect(input).not.toHaveAttribute("aria-describedby");
+  await page.getByRole("button", { name: "Start side chat" }).press("Enter");
+  await expect(input).toBeFocused();
+  const note = page.locator("#side-chat-context");
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(input).toHaveAccessibleDescription(/won’t see the original messages or files.*browser saves a link back after you send.*Drafts stay when you switch chats.*Reloading clears them/);
+  await input.fill("Separate question");
+  await page.evaluate(() => {
+    Object.assign(window.visualViewport!, { height: 480, offsetTop: 60 });
+    window.visualViewport!.dispatchEvent(new Event("resize"));
+  });
+  await expect(page.locator(".shell")).toHaveAttribute("data-keyboard", "");
+  await expect(page.getByRole("button", { name: "Send ↑" })).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath("keyboard.png"), animations: "disabled", clip: { x: 0, y: 60, width: 320, height: 480 } });
+  await expect(note).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Show request" })).toBeInViewport({ ratio: 1 });
+  const compose = (await page.locator(".chat-compose").boundingBox())!;
+  expect(compose.y + compose.height).toBeLessThanOrEqual(540);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.getByRole("button", { name: /← Inspection plan/ }).click();
+  await expect(input).toHaveValue("");
+  await page.getByRole("button", { name: "Start side chat" }).click();
+  await expect(input).toHaveValue("Separate question");
+  await page.reload();
+  await expect(note).toBeVisible();
+  await expect(input).toHaveValue("");
+  expect(writes).toEqual([]);
+});

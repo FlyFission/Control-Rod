@@ -123,6 +123,7 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
     }
   }, [draftKey, scope, memory, head?.turnId, unavailable]);
   const draft = memory.drafts.get(draftKey) ?? blank();
+  const newSideChat = !!origin && !thread && !displayed.length;
   const sending = !!run.view && running(run.view.turn) && !run.view.turn.turnId;
   const waiting = !!thread && snapshot.isPending && !active;
   const seats = seatsOf(caps);
@@ -400,8 +401,11 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
         if (gap <= 8) setJump(false);
         else if (up || gap > 64) setJump(true);
       }}>
-      {waiting ? <p role="status">Opening conversation…</p> : !displayed.length && origin ?
-        <div className="chat-empty"><h2>New side chat</h2><p>The assistant starts without the original conversation. This browser remembers the link back.</p></div> :
+      {waiting ? <p role="status">Opening conversation…</p> : newSideChat ?
+        <div className="chat-empty thread-intro">
+          <h2>New side chat</h2>
+          <p id="side-chat-context">The assistant won’t see the original messages or files. This browser saves a link back after you send. Drafts stay when you switch chats. Reloading clears them.</p>
+        </div> :
         !displayed.length ?
         <div className="chat-empty"><ContinueWork open={openThread}><h2>What would you like to know?</h2>
           {seats.some(s => s.ready) ? <div className="chat-starters">
@@ -495,7 +499,8 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
       }} />
       <form className={over ? "chat-compose chat-over" : "chat-compose"} onSubmit={e => { e.preventDefault(); send(); }}>
         <Chips attached={draft} open={() => show("Attached text")} remove={next => update({ ...draft, ...next })} />
-        <textarea aria-label="Message" placeholder={filesOnly ? "Ask about this, or press Send for what matters in it" : mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
+        <textarea aria-label="Message" aria-describedby={newSideChat ? "side-chat-context" : undefined}
+          placeholder={filesOnly ? "Ask about this, or press Send for what matters in it" : mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
           onPaste={e => {
             const files = [...e.clipboardData.files];
             const text = e.clipboardData.getData("text/plain");

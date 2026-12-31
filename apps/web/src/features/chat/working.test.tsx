@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { http, HttpResponse } from "msw/http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { adoptSession } from "../../lib/session.js";
 import { Chat } from "../../pages/Chat.js";
 import { server } from "../../test/server.js";
 import { attach } from "./attach.js";
@@ -99,6 +100,8 @@ describe("the atom in a conversation", () => {
     { seat: "one", name: "First", state: "answered", text: "Yes" },
     { seat: "two", name: "Second", state: "answered", text: "No" },
   ] };
+  const bothRunning: Turn = { ...council, model: "First, Second",
+    replies: council.replies!.map(r => ({ ...r, state: "running", text: "" })) };
   const link = { kind: "link", text: "Report", link: { title: "Report", url: "https://example.org/report" } };
   const source = { kind: "source", text: "Manual", citation: {
     id: "passage", sourceId: "manual", title: "Manual", quote: "Read this", locator: "Introduction",
@@ -114,7 +117,7 @@ describe("the atom in a conversation", () => {
         cursors.push(new URL(request.url).searchParams.get("after")!);
       },
     }), { headers: { "content-type": "text/event-stream" } })));
-    return { cursors, send: (event: object) => events.enqueue(frame(event)) };
+    return { cursors, heartbeat: () => events.enqueue(new TextEncoder().encode(": waiting\n\n")), send: (event: object) => events.enqueue(frame(event)) };
   }
 
   function expectIdle(status: string) {
@@ -133,12 +136,16 @@ describe("the atom in a conversation", () => {
     await screen.findByText(content);
     expectIdle("Reconnecting");
 
+    const updated = event.kind === "source" ? { ...turn, citations: [source.citation] }
+      : { ...turn, replies: turn.replies?.map(r => r.seat === "one" ? { ...r, challenge: content } : r) };
+    server.use(http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", turns: [{ ...updated, seq: 2 }] })));
     fireEvent(window, new Event("online"));
     await waitFor(() => expect(cursors).toEqual(["1", "2"]));
     send({ kind: "delta", seq: 2, text: "Replay" });
     send({ ...link, seq: 3 });
     await screen.findByText("Report");
     expect(screen.queryByText(/Replay/)).toBeNull();
+    expect(screen.getByText(content)).toBeTruthy();
     expectIdle("Reconnecting");
     send({ kind: "delta", seq: 4, text: "New answer" });
     await screen.findByText(/New answer/);
@@ -167,8 +174,8 @@ describe("the atom in a conversation", () => {
     await mount([{ ...council, replies: council.replies!.map(r => ({ ...r, state: "running" })) }]);
     await waitFor(() => expect(cursors).toEqual(["1"]));
     send({ kind: "reply", seq: 2, seat: "one", state: "answered", text: "First" });
-    await screen.findByText("Waiting for ChatGPT");
-    expect(document.querySelector(".atom")).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('[aria-label="First"]')?.getAttribute("data-state")).toBe("answered"));
+    expectIdle("Reconnecting");
     send({ kind: "reply", seq: 3, seat: "two", state: "answered", text: "Second" });
     await screen.findByText("Waiting for the result");
     expectIdle("Waiting for the result");
@@ -182,30 +189,30 @@ describe("the atom in a conversation", () => {
     expect(document.querySelector(".atom")).toBeNull();
   });
 
-  it.each(["fresh", "recovered"])("checks activity after a %s acknowledgement", async acknowledgement => {
-    const recovered = acknowledgement === "recovered";
-    let posts = 0;
-    let attempts = 0;
-    server.use(
-      http.post("*/chat/threads/t/turns", () => {
-        posts++;
-        return recovered ? new HttpResponse(null, { status: 503 }) : HttpResponse.json({ turnId: "a" });
-      }),
-      http.get("*/chat/threads/t/attempts/:key", () => {
-        attempts++;
-        return HttpResponse.json({ turnId: "a" });
-      }),
-    );
-    const { cursors, send } = observeEvents();
+  async function submitQuestion() {
     await mount();
     const input = await screen.findByRole("textbox", { name: "Message" });
     fireEvent.change(input, { target: { value: "A question" } });
     fireEvent.keyDown(input, { key: "Enter" });
+  }
+
+  function lostAcknowledgement(read: () => Response | Promise<Response>) {
+    const posted = vi.fn(() => new HttpResponse(null, { status: 503 }));
+    const snapshot = vi.fn(read);
+    server.use(
+      http.post("*/chat/threads/t/turns", posted),
+      http.get("*/chat/threads/t/attempts/:key", () => HttpResponse.json({ turnId: "a" })),
+      http.get("*/chat/turns/a", snapshot),
+    );
+    return { posted, snapshot, ...observeEvents() };
+  }
+
+  it("starts immediately on a fresh acknowledgement and stays active through sources", async () => {
+    server.use(http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })));
+    const { cursors, send } = observeEvents();
+    await submitQuestion();
     await waitFor(() => expect(cursors).toEqual(["0"]));
-    expect(posts).toBe(1);
-    expect(attempts).toBe(recovered ? 1 : 0);
-    if (recovered) expectIdle("Reconnecting");
-    else expect(screen.getByText("Waiting for ChatGPT").querySelector(".atom")).toBeTruthy();
+    expect(screen.getByText("Waiting for ChatGPT").querySelector(".atom")).toBeTruthy();
     send({ kind: "stage", seq: 1, text: "Checking selected passages" });
     expect((await screen.findByText("Checking selected passages")).querySelector(".atom")).toBeTruthy();
     send({ ...source, seq: 2 });
@@ -214,6 +221,117 @@ describe("the atom in a conversation", () => {
     send({ kind: "finished", seq: 3, state: "cancelled", text: "" });
     await screen.findByText("Stopped");
     expect(document.querySelector(".atom")).toBeNull();
+  });
+
+  it("recovers saved content once without treating a replayed stage or delta as activity", async () => {
+    const { posted, cursors, heartbeat, send } = lostAcknowledgement(() => HttpResponse.json({ ...saved, seq: 2 }));
+    await submitQuestion();
+    await waitFor(() => expect(cursors).toHaveLength(1));
+    expect.soft(cursors).toEqual(["2"]);
+    heartbeat();
+    send({ kind: "stage", seq: 1, text: "Checking passages" });
+    send({ kind: "delta", seq: 2, text: saved.answer });
+    send({ ...source, seq: 3 });
+    await screen.findByText("[1] Manual · Introduction");
+    expect(screen.getByText(saved.answer)).toBeTruthy();
+    expectIdle("Reconnecting");
+    send({ kind: "delta", seq: 4, text: " and new" });
+    await screen.findByText("Already saved and new");
+    expect(screen.getByText("Writing").querySelector(".atom")).toBeTruthy();
+    send({ kind: "finished", seq: 5, state: "completed", text: "" });
+    await waitFor(() => expect(document.querySelector(".chat-state")).toBeNull());
+    expect(posted).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["completed", "cancelled", "interrupted", "failed"])("accepts a %s snapshot without opening a stream or resubmitting", async state => {
+    const { posted, cursors } = lostAcknowledgement(() => HttpResponse.json({ ...saved, state, reason: "No response" }));
+    await submitQuestion();
+    await screen.findByText(saved.answer);
+    const label = state === "failed" ? "No response" : state === "cancelled" ? "Stopped" : "Interrupted";
+    if (state === "completed") expect(document.querySelector(".chat-state")).toBeNull();
+    else expectIdle(label + " · Partial answer");
+    expect(cursors).toEqual([]);
+    expect(posted).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains a confirmed turn through a failed snapshot and retries only the read", async () => {
+    let failed = false;
+    const { posted, cursors } = lostAcknowledgement(() => {
+      if (failed) return HttpResponse.json(saved);
+      failed = true;
+      return new HttpResponse(null, { status: 503 });
+    });
+    await submitQuestion();
+    await screen.findByText(saved.answer, {}, { timeout: 2000 });
+    await waitFor(() => expect(cursors).toEqual(["1"]));
+    expectIdle("Reconnecting");
+    expect(posted).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Send not confirmed")).toBeNull();
+  });
+
+  it("stops observing a denied recovery without replaying the turn", async () => {
+    const { posted, snapshot, cursors } = lostAcknowledgement(() => new HttpResponse(null, { status: 403 }));
+    await submitQuestion();
+    await waitFor(() => expect(snapshot).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByText("A question")).toBeNull());
+    expect(cursors).toEqual([]);
+    expect(posted).toHaveBeenCalledOnce();
+  });
+
+  it.each(["stop", "identity change"])("ignores a late recovery after %s", async end => {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const { snapshot, posted, cursors } = lostAcknowledgement(async () => {
+      await held;
+      return HttpResponse.json(saved);
+    });
+    server.use(http.post("*/chat/turns/a/cancel", () => HttpResponse.json({ state: "cancelled" })));
+    await submitQuestion();
+    try {
+      await waitFor(() => expect(snapshot).toHaveBeenCalledOnce());
+      if (end === "stop") {
+        fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+        await screen.findByText("Stopped");
+      } else await adoptSession(new QueryClient(), { signed_in: false, registered: true });
+    } finally {
+      await act(async () => { release(); await held; });
+    }
+    expect(cursors).toEqual([]);
+    expect(screen.queryByText(saved.answer)).toBeNull();
+    expect(posted).toHaveBeenCalledOnce();
+  });
+
+  it("takes a new cursor on foreground and drops earlier seat activity", async () => {
+    const { cursors, send } = observeEvents();
+    await mount([bothRunning]);
+    await waitFor(() => expect(cursors).toEqual(["1"]));
+    send({ kind: "stage", seat: "two", seq: 2, text: "Checking a page" });
+    await screen.findByText("Checking a page");
+    expect(document.querySelector(".atom")).toBeTruthy();
+    const newer = { ...bothRunning, seq: 4, answer: "Saved while hidden" };
+    server.use(http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", turns: [newer] })));
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const now = vi.spyOn(Date, "now");
+    try {
+      const start = Date.now();
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+      now.mockReturnValue(start + 6000);
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+    } finally {
+      visibility.mockRestore();
+      now.mockRestore();
+    }
+    await waitFor(() => expect(cursors).toEqual(["1", "4"]));
+    send({ kind: "stage", seq: 3, text: "Old progress" });
+    send({ kind: "delta", seq: 4, text: newer.answer });
+    send({ kind: "reply", seq: 5, seat: "one", state: "failed", text: "First failed" });
+    await screen.findByText("First failed");
+    expect(screen.getByText(newer.answer)).toBeTruthy();
+    expectIdle("Reconnecting");
+    send({ kind: "stage", seq: 6, seat: "two", text: "Checking again" });
+    expect((await screen.findByText("Waiting for Second")).querySelector(".atom")).toBeTruthy();
   });
 
   it.each(["reload", "switch"])("waits for new evidence on %s to a saved running turn, including retries", async entry => {
@@ -246,6 +364,8 @@ describe("the atom in a conversation", () => {
       release();
       await waitFor(() => expect(events).toBeDefined());
       expect(document.querySelector(".atom")).toBeNull();
+      const newer = { ...saved, seq: 2, answer: "Saved during retry" };
+      server.use(http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", turns: [newer] })));
       // Release only the retry backoff. The stream and its quiet timer use real time.
       const schedule = globalThis.setTimeout;
       let retry: (() => void) | undefined;
@@ -262,33 +382,45 @@ describe("the atom in a conversation", () => {
       retry!();
       await waitFor(() => expect(calls).toBe(2), { timeout: 2000 });
       expect(document.querySelector(".atom")).toBeNull();
-      events.enqueue(frame({ kind: "delta", seq: 2, text: " and new" }));
+      events.enqueue(frame({ kind: "delta", seq: 2, text: newer.answer }));
+      events.enqueue(frame({ ...link, seq: 3 }));
+      await screen.findByText("Report");
+      expect(screen.getByText(newer.answer)).toBeTruthy();
+      expectIdle("Reconnecting");
+      events.enqueue(frame({ kind: "delta", seq: 4, text: " and new" }));
       expect((await screen.findByText("Writing")).querySelector(".atom")).toBeTruthy();
-      events.enqueue(frame({ kind: "finished", seq: 3, state: "completed", text: "" }));
+      events.enqueue(frame({ kind: "finished", seq: 5, state: "completed", text: "" }));
       await waitFor(() => expect(document.querySelector(".atom")).toBeNull());
     } finally {
       release();
     }
   });
 
-  it("keeps the atom for another active seat but stops when the last one fails", async () => {
-    let events!: ReadableStreamDefaultController<Uint8Array>;
-    server.use(http.get("*/chat/turns/a/events", () => new HttpResponse(new ReadableStream<Uint8Array>({
-      start(c) { events = c; },
-    }), { headers: { "content-type": "text/event-stream" } })));
-    await mount([{ ...saved, depth: "council", replies: [
-      { seat: "one", name: "First", state: "running", text: "" },
-      { seat: "two", name: "Second", state: "running", text: "" },
-    ] }]);
-    await waitFor(() => expect(events).toBeDefined());
-    events.enqueue(frame({ kind: "reply", seq: 2, seat: "one", state: "failed", text: "First failed" }));
-    await screen.findByText("First failed");
-    expect(document.querySelector(".atom")).toBeTruthy();
-    events.enqueue(frame({ kind: "reply", seq: 3, seat: "two", state: "failed", text: "Second failed" }));
+  it.each(["failed", "answered"])("does not infer work from a saved sibling when a seat is %s", async state => {
+    const { cursors, send } = observeEvents();
+    await mount([bothRunning]);
+    await waitFor(() => expect(cursors).toEqual(["1"]));
+    send({ kind: "reply", seq: 2, seat: "one", state, text: "First" });
+    await waitFor(() => expect(document.querySelector('[aria-label="First"]')?.getAttribute("data-state")).toBe(state));
+    expectIdle("Reconnecting");
+    send({ kind: "reply", seq: 3, seat: "two", state: "failed", text: "Second failed" });
     await screen.findByText("Second failed");
-    expect(document.querySelector(".atom")).toBeNull();
-    events.enqueue(frame({ kind: "finished", seq: 4, state: "failed", text: "No answers" }));
+    expectIdle("Waiting for the result");
+    send({ kind: "finished", seq: 4, state: "failed", text: "No answers" });
     expect((await screen.findByText("No answers · Partial answer")).querySelector(".atom")).toBeNull();
+  });
+
+  it.each(["one", "two"])("keeps only confirmed seats active when seat %s finishes", async seat => {
+    const { cursors, send } = observeEvents();
+    await mount([bothRunning]);
+    await waitFor(() => expect(cursors).toEqual(["1"]));
+    send({ kind: "delta", seq: 2, seat: "one", text: "Live text" });
+    await screen.findByText("Live text");
+    expect(document.querySelector(".atom")).toBeTruthy();
+    send({ kind: "reply", seq: 3, seat, state: "failed", text: "Seat failed" });
+    await screen.findByText("Seat failed");
+    if (seat === "one") expectIdle("Reconnecting");
+    else expect(screen.getByText("Waiting for First").querySelector(".atom")).toBeTruthy();
   });
 
   it("shows a new synthesis stage after council replies have ended", async () => {
@@ -307,6 +439,7 @@ describe("the atom in a conversation", () => {
     const body = new ReadableStream<Uint8Array>({ start(controller) { events = controller; } });
     server.use(
       http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })),
+      http.get("*/chat/turns/a", () => HttpResponse.json(calls === 3 ? saved : { ...saved, answer: "", seq: 0 })),
       http.get("*/chat/turns/a/events", async () => {
         if (++calls <= 3) return new HttpResponse(null, { status: 503 });
         await hold;
@@ -329,13 +462,18 @@ describe("the atom in a conversation", () => {
       events.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
       await waitFor(() => expect(body.locked).toBe(true));
       expect(document.querySelectorAll(".atom")).toHaveLength(0);
-      events.enqueue(frame({ kind: "reply", seq: 1, seat: "chatgpt", state: "running", text: "ChatGPT" }));
+      events.enqueue(frame({ kind: "delta", seq: 1, text: saved.answer }));
+      events.enqueue(frame({ ...link, seq: 2 }));
+      await screen.findByText("Report");
+      expect(screen.getByText(saved.answer)).toBeTruthy();
+      expectIdle("Reconnecting");
+      events.enqueue(frame({ kind: "reply", seq: 3, seat: "chatgpt", state: "running", text: "ChatGPT" }));
       expect((await screen.findByText("Waiting for ChatGPT")).querySelector(".atom")).toBeTruthy();
-      events.enqueue(frame({ kind: "delta", seq: 2, text: "Recovered" }));
+      events.enqueue(frame({ kind: "delta", seq: 4, text: "Recovered" }));
       expect((await screen.findByText("Writing")).querySelector(".atom")).toBeTruthy();
     } finally {
       release();
-      events.enqueue(frame({ kind: "finished", seq: 3, state: "completed", text: "" }));
+      events.enqueue(frame({ kind: "finished", seq: 5, state: "completed", text: "" }));
       events.close();
     }
     await waitFor(() => expect(document.querySelector(".atom")).toBeNull());

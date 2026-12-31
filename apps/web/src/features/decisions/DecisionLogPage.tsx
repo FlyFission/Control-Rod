@@ -381,7 +381,7 @@ const checkWords = (c: CheckBasis): string => {
   if (c.state === "not-read") return "No check is in the history read so far. Look further back to be sure.";
   const outcome = c.outcome === "pass" ? "passed" : c.outcome === "fail" ? "failed" : c.outcome;
   const label = c.retrySeq
-    ? (c.newerWork || c.mismatch || c.uncertainOutput ? "An earlier check" : "The decisive check")
+    ? (c.newerWork || c.mismatches || c.uncertainOutput ? "An earlier check" : "The decisive check")
     : "The last check before it";
   const parts = [`${label} ${c.outcome === "pass" || c.outcome === "fail" ? outcome : `came back ${outcome}`}`];
   if (c.findings !== undefined) parts.push(` with ${c.findings === 0 ? "no findings" : plural(c.findings, "finding")}`);
@@ -391,12 +391,14 @@ const checkWords = (c: CheckBasis): string => {
 
 function CheckEvidence({ check }: { check: CheckBasis }) {
   const found = check.state === "found" ? check : undefined;
-  const mismatch = check.state === "unknown-version" ? undefined : check.mismatch;
+  const mismatches = check.state === "unknown-version" ? undefined : check.mismatches;
   const prior = found?.prior;
   const output = found?.uncertainOutput;
   function timing(seq: number) {
     if (!found) return "before the decision";
-    if (seq < found.seq) return prior ? "before the retry" : "before the check";
+    if (seq < (prior?.seq ?? found.seq)) return prior || found.retrySeq ? "before the earlier check" : "before the check";
+    if (prior || found.retrySeq) return seq < (found.retrySeq ?? found.seq)
+      ? "after the earlier check and before the retry" : "after the retry and before the decision";
     return "after the check and before the decision";
   }
   return (
@@ -404,12 +406,16 @@ function CheckEvidence({ check }: { check: CheckBasis }) {
       {prior && <p>An earlier check {prior.outcome === "pass" ? "passed" : "failed"} (entry {prior.seq}).</p>}
       <p>{checkWords(check)}</p>
       {found?.runtime && <p>{found.runtime}</p>}
-      {mismatch && (
-        <p>
-          A stored file did not match its recorded digest {timing(mismatch.seq)} (entry {mismatch.seq}).
-          {mismatch.uncertain ? " Its version is unknown." : found && " The record does not say whether the check covered that file."}
+      {mismatches?.map(m => (
+        <p key={m.seq}>
+          {m.count === 1
+            ? `A stored file did not match its recorded digest ${timing(m.seq)} (entry ${m.seq}).`
+            : `${m.count} digest mismatches were recorded ${timing(m.seq)} (latest entry ${m.seq}).`}
+          {m.uncertain && " The version is unknown."}
+          {m.latestOutput && ` This was ${m.seq < m.latestOutput ? "before" : "after"} the latest output shown for this version (entry ${m.latestOutput}).`}
         </p>
-      )}
+      ))}
+      {mismatches && found && <p>The record does not say which files the check covered or whether any mismatch was resolved.</p>}
       {output && <p>Output was recorded {timing(output.seq)} (entry {output.seq}). Its version is unknown.</p>}
     </>
   );
@@ -512,33 +518,40 @@ function PolicyRef({ entry }: { entry: LogEntry }) {
 
 /** The reason and the signature are on the decision's own record, which the card carries. */
 function GateRecord({ entry: e, cardId, decisionId }: { entry: LogEntry; cardId: string; decisionId: string }) {
-  const q = useQuery({ queryKey: ["package", cardId], queryFn: () => api.packageView(cardId) });
-  if (q.isLoading) return <Row term="Reason"><p className="muted">Reading the decision</p></Row>;
+  const q = useQuery({ queryKey: ["package", cardId], queryFn: () => api.packageView(cardId), retry: false });
+  // A retry without cached data returns to pending. Keep the focused button mounted.
+  const [retrying, setRetrying] = useState(false);
   const d = Array.isArray(q.data?.decisions) ? q.data.decisions.find(x => x?.id === decisionId) : undefined;
-  if (!d)
-    return (
-      <Row term="Reason">
-        <p>{q.isError ? "The decision's own record could not be read, so its reason and signature are not shown." : `The card holds no decision ${decisionId}, so its reason and signature are not shown.`}</p>
-      </Row>
-    );
+  const failed = q.isError || retrying;
+  const warning = d ? "Showing cached decision details. The refresh failed."
+    : q.data ? "The cached card lacks this decision. The refresh failed, so its reason and signature are not shown."
+    : "The decision's own record could not be read, so its reason and signature are not shown.";
   return (
     <>
-      {q.isRefetchError && (
+      {failed && (
         <Row term="Status">
-          <p role="status" className="error">Showing cached decision details. The refresh failed.</p>
-          <button type="button" className="btn small" aria-disabled={q.isFetching}
+          <p role="status" className="error">{warning}{retrying && " Retrying decision details."}</p>
+          <button type="button" className="btn small" aria-disabled={retrying || q.isFetching}
             aria-label={`Retry decision details for ${cardId}, ${decisionId}`}
             onClick={async event => {
-              if (q.isFetching) return;
+              if (retrying || q.isFetching) return;
               const button = event.currentTarget;
+              setRetrying(true);
               const result = await q.refetch({ cancelRefetch: false });
+              setRetrying(false);
               if (result.isSuccess && document.activeElement === button) document.getElementById(domId(e.key))?.focus();
             }}>
             Retry decision details
           </button>
         </Row>
       )}
-      <DecisionDetails entry={e} cardId={cardId} decision={d} />
+      {d ? <DecisionDetails entry={e} cardId={cardId} decision={d} /> : !failed && (
+        <Row term="Reason">
+          {q.isPending ? <p className="muted">Reading the decision</p>
+            : !Array.isArray(q.data?.decisions) ? <p>The decision records are unavailable.</p>
+            : <p>The card holds no decision {decisionId}, so its reason and signature are not shown.</p>}
+        </Row>
+      )}
     </>
   );
 }

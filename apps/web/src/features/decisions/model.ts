@@ -58,7 +58,9 @@ export interface LogCard {
   revision?: number;
 }
 
-interface OutputNotice {
+interface MismatchGroup {
+  count: number;
+  latestOutput?: number;
   seq: number;
   uncertain: boolean;
 }
@@ -74,15 +76,15 @@ export type CheckBasis =
       findings?: number;
       newerWork: boolean;
       runtime?: string;
-      mismatch?: OutputNotice;
-      uncertainOutput?: OutputNotice;
+      mismatches?: MismatchGroup[];
+      uncertainOutput?: { seq: number };
       prior?: { seq: number; outcome: "pass" | "fail" };
     }
   /** All of the history was read and holds none. */
-  | { state: "none"; mismatch?: OutputNotice }
+  | { state: "none"; mismatches?: MismatchGroup[] }
   | { state: "unknown-version" }
   /** None in the history read so far, and there is more. */
-  | { state: "not-read"; mismatch?: OutputNotice };
+  | { state: "not-read"; mismatches?: MismatchGroup[] };
 
 /** Whether the work changed after the decision, as far as the records show. */
 export interface Since {
@@ -466,7 +468,56 @@ function linkSetAside(entries: LogEntry[]): void {
   }
 }
 
-function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean): CheckBasis {
+// Index the sorted chain once. A decision needs counts and the last observation
+// in each interval, even when one file has been read many times.
+function outputHistory(chain: readonly CrEvent[]) {
+  const records = new Map<string, { outputs: number[]; mismatches: number[] }>();
+  const key = (card: string, revision?: number) => JSON.stringify([card, revision]);
+  for (const x of chain) {
+    if (x.type !== "output.mismatch" && x.type !== "package.output") continue;
+    const id = key(x.subject, revisionOf(dataOf(x)["revision"]));
+    const record = records.get(id) ?? { outputs: [], mismatches: [] };
+    if (x.type === "package.output") record.outputs.push(x.seq);
+    else record.mismatches.push(x.seq);
+    records.set(id, record);
+  }
+
+  function countBefore(seqs: number[], limit: number) {
+    let low = 0;
+    let high = seqs.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (seqs[mid]! < limit) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  }
+
+  return (card: string, revision: number, at: number, check?: number, retry?: number) => {
+    const known = records.get(key(card, revision));
+    const unknown = records.get(key(card));
+    if (!known?.mismatches.length && !unknown?.mismatches.length) return {};
+    const outputs = known?.outputs ?? [];
+    const latestOutput = outputs[countBefore(outputs, at) - 1];
+    const limits = [check, retry, latestOutput, at].filter((x): x is number => x !== undefined).sort((a, b) => a - b);
+    const mismatches: MismatchGroup[] = [];
+    for (const record of [known, unknown]) {
+      if (!record) continue;
+      let start = 0;
+      for (const limit of limits) {
+        const end = countBefore(record.mismatches, limit);
+        if (end > start) mismatches.push({
+          seq: record.mismatches[end - 1]!, count: end - start, uncertain: record === unknown,
+          ...(latestOutput ? { latestOutput } : {}),
+        });
+        start = end;
+      }
+    }
+    return mismatches.length ? { mismatches: mismatches.sort((a, b) => a.seq - b.seq) } : {};
+  };
+}
+
+function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean, observations: ReturnType<typeof outputHistory>): CheckBasis {
   const at = lastSeq(e);
   const revision = e.card?.revision;
   if (revision === undefined) return { state: "unknown-version" };
@@ -474,8 +525,7 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
   // Keep the observation separate from a new output and from the historical verdict.
   let latest: CrEvent | undefined;
   let check: CrEvent | undefined;
-  let mismatch: OutputNotice | undefined;
-  let uncertainOutput: OutputNotice | undefined;
+  let uncertainOutput: { seq: number } | undefined;
   let prior: { seq: number; outcome: "pass" | "fail" } | undefined;
   let newerWork = false;
   let interrupted = false;
@@ -489,14 +539,15 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
       continue;
     }
     if (x.type === "output.mismatch") {
-      mismatch ??= { seq: x.seq, uncertain: rev === undefined };
       interrupted = true;
     } else if (x.type === "package.output") {
-      if (rev === undefined) uncertainOutput ??= { seq: x.seq, uncertain: true };
-      else if (!latest) newerWork = true;
-      interrupted = true;
+      if (rev === undefined) {
+        uncertainOutput ??= { seq: x.seq };
+        interrupted = true;
+      } else if (latest) break;
+      else newerWork = true;
     } else if (WORK_MOVED.has(x.type)) {
-      interrupted = true;
+      if (latest) break;
     } else if (x.type === "package.pre-checked") {
       if (rev === undefined) {
         if (latest) break;
@@ -514,13 +565,15 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
         if (outcome === "inconclusive") continue;
         if (outcome === "pass" || outcome === "fail") {
           if (!interrupted) check = x;
-          else if (mismatch || uncertainOutput) prior = { seq: x.seq, outcome };
+          else prior = { seq: x.seq, outcome };
         }
         break;
       }
     }
   }
-  if (!check || !latest) return { state: complete ? "none" : "not-read", ...(mismatch ? { mismatch } : {}) };
+  const history = observations(e.card!.id, revision, at, prior?.seq ?? check?.seq,
+    prior || check !== latest ? latest?.seq : undefined);
+  if (!check || !latest) return { state: complete ? "none" : "not-read", ...history };
   const d = dataOf(check);
   const round = int(d["round"]);
   const findings = int(d["findings"]);
@@ -543,7 +596,7 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
     ...(findings !== undefined ? { findings } : {}),
     ...(runtime ? { runtime } : {}),
     newerWork,
-    ...(mismatch ? { mismatch } : {}),
+    ...history,
     ...(uncertainOutput ? { uncertainOutput } : {}),
     ...(prior ? { prior } : {}),
   };
@@ -703,6 +756,7 @@ function addReason(entry: LogEntry, detail: string): void {
 export function decisionLog({ events, complete, eventsCurrent = true, inboxCurrent = true, packagesCurrent = true, waiting, packages }: LogInput): DecisionLog {
   const valid = events.filter((e) => Number.isSafeInteger(e?.seq) && e.seq > 0 && typeof e.type === "string");
   const chain = [...new Map(valid.map((e) => [e.seq, e])).values()].sort((a, b) => a.seq - b.seq);
+  const observations = outputHistory(chain);
   const byCard = new Map<string, CrEvent[]>();
   const asked = new Map<string, CrEvent>();
   const answered = new Map<string, CrEvent>();
@@ -754,7 +808,7 @@ export function decisionLog({ events, complete, eventsCurrent = true, inboxCurre
     const onCard = byCard.get(e.card.id) ?? [];
     const title = titles.get(e.card.id);
     if (title) e.card.title = title;
-    if (RESTS_ON_CHECK.has(e.kind)) e.check = checkBefore(e, onCard, complete);
+    if (RESTS_ON_CHECK.has(e.kind)) e.check = checkBefore(e, onCard, complete, observations);
     e.since = sinceThen(e, onCard, packages, eventsCurrent, packagesCurrent);
   }
   entries.sort((a, b) => lastSeq(b) - lastSeq(a));

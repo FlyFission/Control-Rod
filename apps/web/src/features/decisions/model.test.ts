@@ -459,27 +459,89 @@ describe("output evidence at a decision", () => {
   const accept = event(6, "decision.accept", id, ME, { revision: 0 });
   const basis = (events: LogInput["events"], complete = true) => at(read({ events: [...events, accept], complete }), 6).check;
 
+  it.each(["pass", "fail"])("preserves the observation before a %s even in partial history", outcome => {
+    const events = [output, { ...mismatch, seq: 2 }, check(3, outcome), { ...accept, seq: 4 }];
+    for (const complete of [true, false]) {
+      expect(at(read({ events, complete, eventsCurrent: complete }), 4).check).toMatchObject({
+        seq: 3, outcome, mismatches: [{ seq: 2, uncertain: false }],
+      });
+    }
+  });
+
+  it("never revives a check across output or work even with a later mismatch", () => {
+    for (const type of ["package.output", "package.edited", "preparation.revised"]) {
+      const moved = event(3, type, id, AGENT, { revision: 0, round: 1 });
+      for (const seq of [4, 5]) {
+        const result = basis([pass, moved, { ...mismatch, seq }, check(seq === 4 ? 5 : 4, "inconclusive")]);
+        expect(result).toMatchObject({ seq: seq === 4 ? 5 : 4, outcome: "inconclusive" });
+        expect(result).not.toHaveProperty("prior");
+        expect(result).not.toHaveProperty("retrySeq");
+      }
+    }
+  });
+
+  it("separates repeated observations by check, retry, latest output and version certainty", () => {
+    const notice = (seq: number) => ({ ...mismatch, seq });
+    const events = [
+      output, notice(2), notice(3), { ...output, seq: 4 }, notice(5), check(6, "pass"),
+      notice(7), event(8, "output.mismatch", id, POLICY, { revision: "0" }),
+      event(9, "output.mismatch", id, POLICY), check(10, "inconclusive"), notice(11),
+      { ...accept, seq: 12 }, notice(13), { ...output, seq: 14 },
+    ];
+    const entry = at(read({ events: events.reverse(), complete: false, eventsCurrent: false }), 12);
+    expect(entry.check).toMatchObject({
+      seq: 10, prior: { seq: 6 }, mismatches: [
+        { seq: 3, count: 2, latestOutput: 4, uncertain: false },
+        { seq: 5, count: 1, latestOutput: 4, uncertain: false },
+        { seq: 7, count: 1, uncertain: false },
+        { seq: 9, count: 2, uncertain: true },
+        { seq: 11, count: 1, uncertain: false },
+      ],
+    });
+    expect(entry.since?.text).toContain("entry 13");
+  });
+
+  it("keeps only the relevant version and uncertain notices when no check was read", () => {
+    const events = [0, 1, 2, -1].map((revision, i) => event(i + 1, "output.mismatch", id, POLICY, { revision }));
+    const decision = event(5, "decision.accept", id, ME, { revision: 1 });
+    for (const complete of [true, false]) {
+      expect(at(read({ events: [...events, decision], complete }), 5).check).toMatchObject({
+        state: complete ? "none" : "not-read", mismatches: [{ seq: 2, uncertain: false }, { seq: 4, uncertain: true }],
+      });
+    }
+    expect(at(read({ events: [...events, { ...decision, data: {} }] }), 5).check).toEqual({ state: "unknown-version" });
+  });
+
+  it("dates a mismatch independently of a fresh round or an uninterrupted retry", () => {
+    expect(basis([pass, mismatch, check(4, "fail", 2), check(5, "inconclusive", 2)])).toMatchObject({
+      seq: 4, retrySeq: 5, outcome: "fail", mismatches: [{ seq: 3 }],
+    });
+    expect(basis([output, mismatch, retry, check(5, "pass")])).toMatchObject({
+      seq: 5, outcome: "pass", mismatches: [{ seq: 3 }],
+    });
+  });
+
   it("keeps the recorded pass and identifies a mismatch before acceptance", () => {
     const events = [output, pass, mismatch, accept];
     const entry = at(read({ events }), 6);
-    expect(entry.check).toMatchObject({ outcome: "pass", seq: 2, newerWork: false, mismatch: { seq: 3, uncertain: false } });
+    expect(entry.check).toMatchObject({ outcome: "pass", seq: 2, newerWork: false, mismatches: [{ seq: 3, uncertain: false }] });
     expect(entry.since?.state).toBe("same");
   });
 
   it("does not carry a pass across a mismatch into an inconclusive retry", () => {
     expect(basis([output, pass, mismatch, retry])).toMatchObject({
-      outcome: "inconclusive", seq: 4, mismatch: { seq: 3 }, prior: { seq: 2, outcome: "pass" },
+      outcome: "inconclusive", seq: 4, mismatches: [{ seq: 3 }], prior: { seq: 2, outcome: "pass" },
     });
-    expect(basis([mismatch, retry], false)).toMatchObject({ outcome: "inconclusive", mismatch: { seq: 3 } });
-    expect(basis([pass, retry, { ...mismatch, seq: 5 }])).toMatchObject({ seq: 2, retrySeq: 4, mismatch: { seq: 5 } });
+    expect(basis([mismatch, retry], false)).toMatchObject({ outcome: "inconclusive", mismatches: [{ seq: 3 }] });
+    expect(basis([pass, retry, { ...mismatch, seq: 5 }])).toMatchObject({ seq: 2, retrySeq: 4, mismatches: [{ seq: 5 }] });
   });
 
   it.each([undefined, -1, "0", 0.5, 2147483648])("treats revision %s as uncertain for both output events", revision => {
     for (const type of ["package.output", "output.mismatch"]) {
       const boundary = event(3, type, id, AGENT, { revision });
-      const key = type === "package.output" ? "uncertainOutput" : "mismatch";
-      expect(basis([pass, boundary])).toMatchObject({ seq: 2, newerWork: false, [key]: { seq: 3, uncertain: true } });
-      expect(basis([pass, boundary, retry])).toMatchObject({ seq: 4, outcome: "inconclusive", [key]: { seq: 3, uncertain: true } });
+      const notice = type === "package.output" ? { uncertainOutput: { seq: 3 } } : { mismatches: [{ seq: 3, uncertain: true }] };
+      expect(basis([pass, boundary])).toMatchObject({ seq: 2, newerWork: false, ...notice });
+      expect(basis([pass, boundary, retry])).toMatchObject({ seq: 4, outcome: "inconclusive", ...notice });
     }
   });
 
@@ -489,10 +551,10 @@ describe("output evidence at a decision", () => {
         expect(basis([pass, other, retry])).toEqual(basis([pass, retry]));
       }
     }
-    expect(basis([pass, mismatch, check(4, "fail")])).toEqual(basis([check(4, "fail")]));
+    expect(basis([pass, mismatch, check(4, "fail")])).toMatchObject({ seq: 4, outcome: "fail", mismatches: [{ seq: 3 }] });
     expect(basis([pass, mismatch, check(4, "inconclusive", 2)])).toMatchObject({ seq: 4, outcome: "inconclusive" });
     expect(basis([pass, { ...mismatch, seq: 7 }])).toEqual(basis([pass]));
-    expect(basis([mismatch], false)).toMatchObject({ state: "not-read", mismatch: { seq: 3 } });
+    expect(basis([mismatch], false)).toMatchObject({ state: "not-read", mismatches: [{ seq: 3 }] });
   });
 
   it("tracks the version a return opened, only after the return", () => {

@@ -230,7 +230,7 @@ for (const width of [390, 1440]) test(`signing default and cached decision detai
   await page.keyboard.press("Enter");
   const reason = page.getByText(/The route clears/);
   await expect(reason).toBeVisible();
-  const warning = page.getByText(/stored file.*digest before the retry.*entry 5/);
+  const warning = page.getByText(/stored file.*digest after the earlier check and before the retry.*entry 5/);
   await expect(page.getByText(/earlier check passed.*entry 4/i)).toBeVisible();
   await expect(page.getByText(/inconclusive.*entry 6/i)).toBeVisible();
   await warning.evaluate(el => el.scrollIntoView({ block: "center" }));
@@ -260,3 +260,76 @@ for (const width of [390, 1440]) test(`signing default and cached decision detai
   await expect(reason).toBeVisible();
   await inspect("refreshed");
 });
+
+for (const width of [390, 1440]) for (const cached of [false, true])
+  test(`decision detail recovery with ${cached ? "a cached omission" : "no cache"} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await mockApi(page);
+    await page.clock.install();
+    const evidence = [7, 6, 20, 5].map((seq, i) => {
+      const source = CHAIN.find(e => e.seq === seq)!;
+      return event(4 - i, source.type, source.subject, source.actor, source.data);
+    });
+    const card = decisionTestView("WP-0102");
+    await page.route(/\/events\?/, r => r.fulfill(json(r.request().url().includes("after=") ? [] : evidence)));
+    await page.route(/\/inbox(\?|$)/, r => r.fulfill(json({ items: [], waiting_on_others: [] })));
+    await page.route(/\/packages$/, r => r.fulfill(json(CARDS)));
+    let reads = 0;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route(/\/packages\/WP-0102$/, async r => {
+      expect(r.request().method()).toBe("GET");
+      reads++;
+      if (cached && reads === 1) return r.fulfill(json({ ...card, decisions: [] }));
+      if (reads <= (cached ? 3 : 2)) return r.fulfill({ status: 503 });
+      await pending;
+      return r.fulfill(json(card));
+    });
+    await page.goto("/decisions");
+    const decision = page.getByRole("button", { name: "Accepted version 1" });
+    await decision.focus();
+    await page.keyboard.press("Enter");
+    const retry = page.getByRole("button", { name: /Retry decision details for WP-0102, DEC-0002/ });
+    const reason = page.getByText(/The route clears/);
+    if (cached) {
+      await expect(page.getByText(/holds no decision/)).toBeVisible();
+      await expect(retry).toHaveCount(0);
+      await page.clock.fastForward(6000);
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    }
+    await expect(page.getByText(cached ? /cached card.*refresh failed/i : /own record could not be read/)).toBeVisible();
+    await expect(reason).toHaveCount(0);
+    await expect(page.getByText(/digest before the check .*entry 2/)).toBeVisible();
+    await expect(page.getByText(/passed.*entry 3/)).toBeVisible();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(retry).toBeFocused();
+    const inspect = async (state: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+        [...document.querySelectorAll(".dl *")].every(el => el.getBoundingClientRect().right <= innerWidth + 1))).toBe(true);
+      const scan = await new AxeBuilder({ page }).include(".dl").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+      expect(scan.violations.map(v => v.id)).toEqual([]);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${cached ? "omitted" : "initial"}-${state}-${width}.png` });
+    };
+    await page.keyboard.press("Enter");
+    await expect.poll(() => reads).toBe(cached ? 3 : 2);
+    await expect(retry).toBeEnabled();
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeInViewport({ ratio: 1 });
+    await inspect("failed");
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await expect(retry).toBeFocused();
+    if (cached) await page.keyboard.press("Shift+Tab");
+    const cardLink = page.locator(".dl-card a");
+    if (cached) await expect(cardLink).toBeFocused();
+    release();
+    await expect(reason).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await expect(page.getByText("Signed with a passkey.")).toBeVisible();
+    expect(reads).toBe(cached ? 4 : 3);
+    if (cached) await expect(cardLink).toBeFocused();
+    else await expect(decision).toBeFocused();
+    await inspect("recovered");
+  });

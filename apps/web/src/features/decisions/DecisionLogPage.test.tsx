@@ -479,3 +479,65 @@ it.each(["project.signing-policy-set", "settings.default-signing-policy-set"])("
   const scope = detail.getByText(/eligible routine work.*public or internal.*Nuclear-grade.*safety.*high-consequence/i);
   expect(scope.textContent?.includes("without a project policy")).toBe(type.startsWith("settings."));
 });
+
+it.each([false, true])("retries only the failed decision read (cached absence %s)", async cached => {
+  serve(CHAIN.filter(e => e.seq === 7), { inbox: NOTHING });
+  const card = decisionTestView("WP-0102");
+  let calls = 0;
+  server.use(http.get("*/packages/WP-0102", () => {
+    calls++;
+    if (cached && calls === 1) return HttpResponse.json({ ...card, decisions: [] });
+    return down();
+  }));
+  const { qc } = await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  if (cached) {
+    await detail.findByText(/holds no decision/);
+    expect(detail.queryByRole("button", { name: /Retry decision/ })).toBeNull();
+    await qc.invalidateQueries({ queryKey: ["package", "WP-0102"] });
+  }
+  const retry = await detail.findByRole("button", { name: /Retry decision details for WP-0102/ });
+  expect(detail.getByText(cached ? /cached card.*refresh failed/i : /could not be read/)).toBeTruthy();
+  expect(detail.queryByText(/The route clears|Signed with a passkey|holds no decision/)).toBeNull();
+  retry.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(calls).toBe(cached ? 3 : 2));
+  await waitFor(() => expect(retry.getAttribute("aria-disabled")).toBe("false"));
+  expect(document.activeElement).toBe(retry);
+  server.use(http.get("*/packages/WP-0102", () => HttpResponse.json(card)));
+  await userEvent.keyboard("{Enter}");
+  await detail.findByText(/The route clears/);
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /Accepted version/ }));
+});
+
+it("dates repeated reads without claiming a repair or a checked file", async () => {
+  const accepted = CHAIN.find(e => e.seq === 7)!;
+  const mismatch = CHAIN.find(e => e.seq === 20)!;
+  const check = CHAIN.find(e => e.seq === 6)!;
+  serve([
+    { ...mismatch, seq: 1 }, { ...mismatch, seq: 2 }, { ...CHAIN.find(e => e.seq === 5)!, seq: 3 },
+    { ...check, seq: 4 }, { ...check, seq: 5, data: { ...check.data, outcome: "inconclusive" } },
+    { ...mismatch, data: {}, seq: 6 }, accepted,
+  ], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  expect(detail.getByText(/2 digest mismatches.*before the earlier check.*latest entry 2.*before.*output.*entry 3/)).toBeTruthy();
+  expect(detail.getByText(/after the retry.*entry 6.*version is unknown/)).toBeTruthy();
+  expect(detail.getByText(/does not say which files.*whether any mismatch was resolved/)).toBeTruthy();
+  expect(detail.queryByText(/decisive check/i)).toBeNull();
+});
+
+it("withholds conflicting details after a successful retry", async () => {
+  serve(CHAIN.filter(e => e.seq === 7), { inbox: NOTHING });
+  server.use(http.get("*/packages/WP-0102", down));
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  const retry = await detail.findByRole("button", { name: /Retry decision details/ });
+  const card = decisionTestView("WP-0102");
+  server.use(http.get("*/packages/WP-0102", () => HttpResponse.json({
+    ...card, decisions: card.decisions.map(d => ({ ...d, package_id: "other" })),
+  })));
+  await userEvent.click(retry);
+  await detail.findByText(/disagree/);
+  expect(detail.queryByText(/The route clears|Signed with a passkey|Retry decision details/)).toBeNull();
+});

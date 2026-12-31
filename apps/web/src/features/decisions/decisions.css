@@ -201,6 +201,9 @@
   color: var(--text-2);
   max-width: var(--measure);
 }
+.dl-detail .dl-retry {
+  margin-top: 8px;
+}
 .dl-detail dd > :first-child {
   margin-top: 0;
 }

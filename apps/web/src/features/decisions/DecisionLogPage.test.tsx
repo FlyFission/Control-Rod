@@ -89,7 +89,7 @@ describe("Decisions", () => {
     await userEvent.click(accepted);
     expect(await screen.findByText(/The route clears the steam line/)).toBeTruthy();
     expect(screen.getByText("Signed with a passkey.")).toBeTruthy();
-    expect(screen.getByText(/The last check before it passed with no findings, in round 1 \(entry 6\)/)).toBeTruthy();
+    expect(screen.getByText(/Latest pre-check verdict · passed with no findings, in round 1 \(entry 6\)/)).toBeTruthy();
     expect(screen.getByText(/A stored file stopped matching/)).toBeTruthy();
     const back = await open(/Sent back version 1/);
     expect(await back.findByText("Pressed. No passkey signature is on the record.")).toBeTruthy();
@@ -389,13 +389,13 @@ it("can read a legacy policy event without a version, digest or challenge nonce"
   expect(detail.queryByText(/Signed with a passkey/)).toBeNull();
 });
 
-it("shows the governing verdict and the later inconclusive retry separately", async () => {
+it("shows the earlier verdict and the later inconclusive result separately", async () => {
   const check = CHAIN.find(e => e.seq === 6)!;
   const decision = CHAIN.find(e => e.seq === 7)!;
   serve([check, { ...check, seq: 7, data: { ...check.data, outcome: "inconclusive" } }, { ...decision, seq: 8 }], { inbox: NOTHING });
   await renderPage(<DecisionLogPage />);
   const detail = await open(/Accepted version/);
-  expect(detail.getByText(/decisive check passed.*entry 6.*inconclusive.*entry 7/)).toBeTruthy();
+  expect(detail.getByText(/earlier check passed.*entry 6.*inconclusive.*entry 7/)).toBeTruthy();
 });
 
 it("shows the algorithm on a recorded requirement digest and the producer's SHA-256 on a bare event", async () => {
@@ -540,4 +540,72 @@ it("withholds conflicting details after a successful retry", async () => {
   await userEvent.click(retry);
   await detail.findByText(/disagree/);
   expect(detail.queryByText(/The route clears|Signed with a passkey|Retry decision details/)).toBeNull();
+});
+
+it.each([false, true])("shows a timeout with or without a recorded pass (pass %s)", async passed => {
+  const id = "WP-0101";
+  serve([
+    event(1, "package.output", id, AGENT, { revision: 0, round: 1 }),
+    ...(passed ? [event(2, "package.pre-checked", id, AGENT, { revision: 0, round: 1, outcome: "pass" })] : []),
+    event(3, "package.checker-attempt", id, AGENT, { revision: 0, round: 1, outcome: "timeout", counts_as: "inconclusive" }),
+    event(4, passed ? "decision.accept" : "decision.return", id, AGENT, { revision: 0 }),
+  ], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(passed ? /Accepted version/ : /Sent back version/);
+  expect(detail.getByText(/timeout.*inconclusive.*entry 3/i)).toBeTruthy();
+  expect(detail.getByText(passed ? /passed.*entry 2/i : /no pre-check verdict/i)).toBeTruthy();
+  expect(detail.queryByText(/no check is|last check|retry/i)).toBeNull();
+});
+
+it("does not offer the stale acceptance after the chain settles it", async () => {
+  serve([...CHAIN, event(26, "decision.accept", "WP-0104", AGENT, { revision: 0 })]);
+  await renderPage(<DecisionLogPage />);
+  await screen.findByRole("heading", { name: /Waiting on you/ });
+  expect(screen.queryByText("Accept this work?")).toBeNull();
+});
+
+it.each(["pass", "fail", "inconclusive"])("does not turn a paired %s record into another run", async outcome => {
+  const id = "WP-0101";
+  const data = { revision: 0, round: 1, outcome };
+  serve([event(1, "package.pre-checked", id, AGENT, data),
+    event(2, "package.checker-attempt", id, AGENT, { ...data, counts_as: outcome }),
+    event(3, "decision.return", id, AGENT, { revision: 0 })], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Sent back version/);
+  expect(detail.getByText(/verdict.*entry 1/i)).toBeTruthy();
+  expect(detail.getByText(/same round and result.*entry 2/)).toBeTruthy();
+  expect(detail.queryByText(/later check|retry|another run|second attempt/i)).toBeNull();
+});
+
+it("distinguishes uncertain and backfilled attempt records from a verdict", async () => {
+  const id = "WP-0101";
+  const type = "package.checker-attempt";
+  serve([event(1, type, id, AGENT, { revision: 0, round: 1, outcome: "quota", counts_as: "inconclusive" }),
+    event(2, "package.pre-checked", id, AGENT, { revision: 0, round: 2, outcome: "fail" }),
+    event(3, type, id, AGENT, { revision: 0, round: 1, outcome: "error", counts_as: "inconclusive", digest_unknown: true }),
+    event(4, type, id, AGENT, { outcome: "cancelled", counts_as: "pass" }),
+    event(5, type, id, AGENT, { revision: 0, outcome: {} }),
+    event(6, "decision.return", id, AGENT, { revision: 0 })], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Sent back version/);
+  expect(detail.getByText(/quota.*recorded before.*entry 1/)).toBeTruthy();
+  expect(detail.getByText(/failed.*round 2.*entry 2/)).toBeTruthy();
+  expect(detail.getByText(/round 1.*error.*recorded after.*entry 3.*digest unknown/)).toBeTruthy();
+  expect(detail.getByText(/round unknown.*cancelled.*classification unclear.*version unknown/)).toBeTruthy();
+  expect(detail.getByText(/outcome unknown.*classification unknown/)).toBeTruthy();
+  expect(detail.queryByText(/passed|counted as pass|retry/i)).toBeNull();
+});
+
+it("keeps the latest attempt visible and expands repeated earlier records in order", async () => {
+  const id = "WP-0101";
+  const attempts = Array.from({ length: 20 }, (_, index) => event(index + 1, "package.checker-attempt", id, AGENT, {
+    revision: 0, round: 1, outcome: "quota", counts_as: "inconclusive", run_id: `R-${index}`,
+  }));
+  serve([...attempts, event(21, "decision.return", id, AGENT, { revision: 0 })], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Sent back version/);
+  expect(detail.getByText(/quota.*entry 20/)).toBeTruthy();
+  expect(detail.queryByText(/entry 19\)/)).toBeNull();
+  await userEvent.click(detail.getByRole("button", { name: /earlier check records/ }));
+  expect(detail.getByText(/entry 1\).*entry 19\)/)).toBeTruthy();
 });

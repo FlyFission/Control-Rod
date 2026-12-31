@@ -377,17 +377,50 @@ function Options({ options, chosenBy }: { options: LogOption[]; chosenBy: string
 
 const checkWords = (c: CheckBasis): string => {
   if (c.state === "unknown-version") return "No version was recorded to match a check against.";
-  if (c.state === "none") return "No check is recorded on this version before it.";
-  if (c.state === "not-read") return "No check is in the history read so far. Look further back to be sure.";
+  if (c.state === "none") return "No pre-check verdict was recorded for this version before the decision.";
+  if (c.state === "not-read") return "No pre-check verdict for this version appears in the history read so far.";
   const outcome = c.outcome === "pass" ? "passed" : c.outcome === "fail" ? "failed" : c.outcome;
-  const label = c.retrySeq
-    ? (c.newerWork || c.mismatches || c.uncertainOutput ? "An earlier check" : "The decisive check")
-    : "The last check before it";
-  const parts = [`${label} ${c.outcome === "pass" || c.outcome === "fail" ? outcome : `came back ${outcome}`}`];
+  const label = c.retrySeq ? "An earlier check" : "Latest pre-check verdict ·";
+  const parts = [`${label} ${outcome}`];
   if (c.findings !== undefined) parts.push(` with ${c.findings === 0 ? "no findings" : plural(c.findings, "finding")}`);
   if (c.round !== undefined) parts.push(`, in round ${c.round}`);
-  return `${parts.join("")} (entry ${c.seq}).${c.retrySeq ? ` A later check was inconclusive (entry ${c.retrySeq}).` : ""}${c.newerWork ? " New output came after that check and before this decision, so the check did not cover it." : ""}`;
+  return `${parts.join("")} (entry ${c.seq}).${c.retrySeq ? ` A later verdict was inconclusive (entry ${c.retrySeq}).` : ""}${c.newerWork ? " New output was recorded after that verdict and before the decision." : ""}`;
 };
+
+function CheckRecords({ check }: { check: CheckBasis }) {
+  const records = check.records;
+  if (!records) return null;
+  const verdict = check.state === "found" ? check : undefined;
+  const latest = verdict?.retrySeq ?? verdict?.seq;
+  const result = verdict?.retrySeq ? "inconclusive" : verdict?.outcome;
+  const single = records.length === 1 ? records[0] : undefined;
+  const paired = single?.kind === "attempt" && !single.uncertain && single.round && single.round === verdict?.round &&
+    single.outcome === result && single.countsAs === result && latest && single.seq > latest;
+  const lines = records.map(r => {
+    const round = r.round ? `round ${r.round}` : "round unknown";
+    const version = r.uncertain ? ", version unknown" : "";
+    const digest = r.digestUnknown ? ", output digest unknown" : "";
+    const ref = `(entry ${r.seq}${version}${digest})`;
+    if (r.kind === "refusal") return `Check refused ${ref}.`;
+    if (r.kind === "verdict") return `${r.uncertain ? "Pre-check" : "Earlier"} verdict, ${round} · ${r.outcome ?? "unknown"} ${ref}.`;
+    if (paired) return `The attempt record shows the same round and result ${ref}.`;
+    const expected = r.outcome === "pass" || r.outcome === "fail" ? r.outcome : "inconclusive";
+    const classification = !r.countsAs ? ", classification unknown"
+      : !r.outcome || r.countsAs !== expected ? ", classification unclear"
+      : r.outcome !== r.countsAs ? `, counted as ${r.countsAs}` : "";
+    const when = latest ? `, recorded ${r.seq < latest ? "before" : "after"} the latest verdict` : "";
+    return `Checker attempt, ${round} · ${r.outcome ?? "outcome unknown"}${classification}${when} ${ref}.`;
+  });
+  return (
+    <>
+      {lines.length > 1 && <p><ClippedText text={lines.slice(0, -1).join(" ")} limit={TEXT_CHARS} what="of the earlier check records" /></p>}
+      <p>{lines.at(-1)}</p>
+      {!paired && (verdict || records.length > 1) && records.some(r => r.kind === "attempt") && (
+        <p>Attempts can be recorded later. Entry order may differ from run order.</p>
+      )}
+    </>
+  );
+}
 
 function CheckEvidence({ check }: { check: CheckBasis }) {
   const found = check.state === "found" ? check : undefined;
@@ -406,6 +439,7 @@ function CheckEvidence({ check }: { check: CheckBasis }) {
       {prior && <p>An earlier check {prior.outcome === "pass" ? "passed" : "failed"} (entry {prior.seq}).</p>}
       <p>{checkWords(check)}</p>
       {found?.runtime && <p>{found.runtime}</p>}
+      <CheckRecords check={check} />
       {mismatches?.map(m => (
         <p key={m.seq}>
           {m.count === 1
@@ -531,7 +565,7 @@ function GateRecord({ entry: e, cardId, decisionId }: { entry: LogEntry; cardId:
       {failed && (
         <Row term="Status">
           <p role="status" className="error">{warning}{retrying && " Retrying decision details."}</p>
-          <button type="button" className="btn small" aria-disabled={retrying || q.isFetching}
+          <button type="button" className="btn small dl-retry" aria-disabled={retrying || q.isFetching}
             aria-label={`Retry decision details for ${cardId}, ${decisionId}`}
             onClick={async event => {
               if (retrying || q.isFetching) return;

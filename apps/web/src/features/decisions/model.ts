@@ -65,8 +65,18 @@ interface MismatchGroup {
   uncertain: boolean;
 }
 
-/** The check recorded before a decision on the same version. */
-export type CheckBasis =
+interface CheckRecord {
+  kind: "attempt" | "refusal" | "verdict";
+  seq: number;
+  uncertain: boolean;
+  round?: number;
+  outcome?: string;
+  countsAs?: string;
+  digestUnknown?: boolean;
+}
+
+/** Verdict selection is separate from the other records on the chain. */
+export type CheckBasis = { records?: CheckRecord[] } & (
   | {
       state: "found";
       seq: number;
@@ -80,11 +90,11 @@ export type CheckBasis =
       uncertainOutput?: { seq: number };
       prior?: { seq: number; outcome: "pass" | "fail" };
     }
-  /** All of the history was read and holds none. */
+  /** No matching pre-check verdict in the complete history. */
   | { state: "none"; mismatches?: MismatchGroup[] }
   | { state: "unknown-version" }
-  /** None in the history read so far, and there is more. */
-  | { state: "not-read"; mismatches?: MismatchGroup[] };
+  /** No matching verdict in the history read so far. */
+  | { state: "not-read"; mismatches?: MismatchGroup[] });
 
 /** Whether the work changed after the decision, as far as the records show. */
 export interface Since {
@@ -517,6 +527,36 @@ function outputHistory(chain: readonly CrEvent[]) {
   };
 }
 
+const VERDICTS = new Set(["pass", "fail", "inconclusive"]);
+const ATTEMPT_OUTCOMES = new Set([...VERDICTS, "timeout", "quota", "cancelled", "error"]);
+
+// Attempt records can be backfilled. A pre-check event has no run ID, so neither
+// adjacency nor equal outcomes establish that a second run took place.
+function otherCheckRecords(onCard: readonly CrEvent[], revision: number, at: number, shown: Set<number>) {
+  const records: CheckRecord[] = [];
+  for (const x of onCard) {
+    if (x.seq >= at) break;
+    if (shown.has(x.seq)) continue;
+    const kind = x.type === "package.checker-attempt" ? "attempt" : x.type === "package.check-refused" ? "refusal"
+      : x.type === "package.pre-checked" ? "verdict" : undefined;
+    if (!kind) continue;
+    const data = dataOf(x);
+    const rev = revisionOf(data["revision"]);
+    if (rev !== undefined && rev !== revision) continue;
+    const round = int(data["round"]);
+    const outcome = str(data["outcome"]);
+    const countsAs = str(data["counts_as"]);
+    records.push({
+      seq: x.seq, kind, uncertain: rev === undefined,
+      ...(round ? { round } : {}),
+      ...(outcome && (kind === "attempt" ? ATTEMPT_OUTCOMES : VERDICTS).has(outcome) ? { outcome } : {}),
+      ...(countsAs && VERDICTS.has(countsAs) ? { countsAs } : {}),
+      ...(data["digest_unknown"] === true ? { digestUnknown: true } : {}),
+    });
+  }
+  return records;
+}
+
 function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean, observations: ReturnType<typeof outputHistory>): CheckBasis {
   const at = lastSeq(e);
   const revision = e.card?.revision;
@@ -546,7 +586,7 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean,
         interrupted = true;
       } else if (latest) break;
       else newerWork = true;
-    } else if (WORK_MOVED.has(x.type)) {
+    } else if (WORK_MOVED.has(x.type) || x.type === "package.revising") {
       if (latest) break;
     } else if (x.type === "package.pre-checked") {
       if (rev === undefined) {
@@ -571,11 +611,16 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean,
       }
     }
   }
-  const history = observations(e.card!.id, revision, at, prior?.seq ?? check?.seq,
-    prior || check !== latest ? latest?.seq : undefined);
+  const shown = new Set([prior?.seq, check?.seq, latest?.seq].filter((seq): seq is number => seq !== undefined));
+  const records = otherCheckRecords(onCard, revision, at, shown);
+  const history = {
+    ...observations(e.card!.id, revision, at, prior?.seq ?? check?.seq, prior || check !== latest ? latest?.seq : undefined),
+    ...(records.length ? { records } : {}),
+  };
   if (!check || !latest) return { state: complete ? "none" : "not-read", ...history };
   const d = dataOf(check);
-  const round = int(d["round"]);
+  const round = int(d["round"]) || undefined;
+  const outcome = str(d["outcome"]);
   const findings = int(d["findings"]);
   const ref = d["shared_runtime_policy"] as Data | undefined;
   const policy = str(ref?.["id"]);
@@ -591,7 +636,7 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean,
     state: "found",
     seq: check.seq,
     ...(check !== latest ? { retrySeq: latest.seq } : {}),
-    outcome: str(d["outcome"]) ?? "outcome not recorded",
+    outcome: outcome && VERDICTS.has(outcome) ? outcome : "unknown",
     ...(round !== undefined ? { round } : {}),
     ...(findings !== undefined ? { findings } : {}),
     ...(runtime ? { runtime } : {}),
@@ -753,6 +798,41 @@ function addReason(entry: LogEntry, detail: string): void {
   entry.why = reasons;
 }
 
+// The Inbox can lag the chain. Match the gate, version and any shared subject
+// evidence. A new request or changed work can put the same step back in play.
+function settledGate(item: AttentionItem, events: readonly CrEvent[]): boolean {
+  const revision = revisionOf(item.package_revision);
+  if (!str(item.package_id) || revision === undefined) return false;
+  const release = item.kind === "release";
+  if (!release && item.kind !== "accept" && item.kind !== "dispute" && item.kind !== "unfinished") return false;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const x = events[i]!;
+    const data = dataOf(x);
+    // Preparation has its own revision counter.
+    if (x.type.startsWith("preparation.") && WORK_MOVED.has(x.type)) return false;
+    const rev = revisionOf(data["revision"]);
+    if (rev !== undefined && rev !== revision) continue;
+    if (x.type === "package.drafted" || x.type === "package.edited" ||
+        (x.type === "decision.auto-skipped" && data["kind"] === (release ? "release" : "accept"))) return false;
+    // Output and review follow release. Only a new draft or release request reopens that step.
+    if (release && x.type !== "decision.release") continue;
+    if (x.type === "package.output" || x.type === "package.revising" || x.type === "package.tests" ||
+        x.type === "package.claimed" || x.type === "package.pre-checked" || x.type === "package.recheck-override") return false;
+    if (!Object.hasOwn(GATES, x.type)) continue;
+    if (rev === undefined) return false;
+    if (!release && x.type === "decision.release") return false;
+    if (x.type === "decision.accept" && item.kind !== "accept") return false;
+    const digest = recordedDigest(item.subject_digest);
+    if (item.subject_digest !== undefined && !digest) return false;
+    if (data["subject_digest"] !== undefined) {
+      const signed = recordedDigest({ algorithm: "sha256", value: data["subject_digest"] });
+      if (!signed || (digest && (digest.algorithm !== signed.algorithm || digest.value !== signed.value))) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 export function decisionLog({ events, complete, eventsCurrent = true, inboxCurrent = true, packagesCurrent = true, waiting, packages }: LogInput): DecisionLog {
   const valid = events.filter((e) => Number.isSafeInteger(e?.seq) && e.seq > 0 && typeof e.type === "string");
   const chain = [...new Map(valid.map((e) => [e.seq, e])).values()].sort((a, b) => a.seq - b.seq);
@@ -787,6 +867,7 @@ export function decisionLog({ events, complete, eventsCurrent = true, inboxCurre
       // The chain is the record: an answer on it settles the question even if this Inbox read is older.
       if (key && answered.has(key)) continue;
       if (key) waitingRuns.add(key);
+      if (!q && item.package_id && settledGate(item, byCard.get(item.package_id) ?? [])) continue;
       const e = waitingEntry(item, key ? asked.get(key) : undefined, theirs);
       if (eventsCurrent && inboxCurrent && packagesCurrent && packages) skipped.attachOpen(e);
       open.push(e);

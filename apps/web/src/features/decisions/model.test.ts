@@ -591,3 +591,122 @@ it("does not rewrite a recorded skip on unrelated workspace or authority events"
     expect(read({ events: [...CHAIN, change] }).open[0]!.why).toEqual(read().open[0]!.why);
   }
 });
+
+describe("checker records before a decision", () => {
+  const id = "WP-0101";
+  const output = event(1, "package.output", id, POLICY, { revision: 0, round: 1 });
+  const verdict = event(2, "package.pre-checked", id, AGENT, { revision: 0, round: 1, outcome: "pass" });
+  const attempt = (seq: number, outcome: string, over: Record<string, unknown> = {}) =>
+    event(seq, "package.checker-attempt", id, POLICY, {
+      revision: 0, round: 1, attempt: `CA-${seq}`, run_id: `R-${seq}`, outcome,
+      counts_as: outcome === "pass" || outcome === "fail" ? outcome : "inconclusive", ...over,
+    });
+  const decision = event(10, "decision.return", id, ME, { revision: 0 });
+
+  it("keeps a timeout without a verdict", () => {
+    const events = [output, attempt(2, "timeout"), decision];
+    expect(at(read({ events }), 10).check).toMatchObject({
+      state: "none", records: [{ seq: 2, outcome: "timeout", round: 1, countsAs: "inconclusive" }],
+    });
+  });
+
+  it("retains a timeout recorded after a pass without turning it into a retry", () => {
+    const events = [output, verdict, attempt(3, "timeout"), { ...decision, type: "decision.accept" }];
+    const check = at(read({ events }), 10).check;
+    expect(check).toMatchObject({ seq: 2, outcome: "pass", records: [{ seq: 3, outcome: "timeout" }] });
+    expect(check).not.toHaveProperty("retrySeq");
+  });
+  it("keeps repeated records in chain order without assigning them to another version or card", () => {
+    const events = [attempt(1, "quota"), attempt(2, "quota"), attempt(3, "cancelled", { round: 2 }),
+      attempt(4, "error", { digest_unknown: true }), attempt(5, "timeout", { revision: 1 }),
+      { ...attempt(6, "timeout"), subject: "other" }, attempt(7, "error", { revision: "0", round: null }),
+      event(8, "package.check-refused", id, POLICY, { revision: 0, code: "sticky-fail" }),
+      { ...verdict, seq: 9 }, decision, attempt(11, "timeout")];
+    const check = at(read({ events: events.reverse(), complete: false, eventsCurrent: false }), 10).check;
+    expect(check).toMatchObject({ seq: 9, records: [
+      { seq: 1, outcome: "quota" }, { seq: 2, outcome: "quota" }, { seq: 3, outcome: "cancelled", round: 2 },
+      { seq: 4, outcome: "error", digestUnknown: true }, { seq: 7, uncertain: true }, { seq: 8, kind: "refusal" },
+    ] });
+  });
+
+  it.each(["pass", "fail", "inconclusive"])("keeps an isolated %s attempt separate from a verdict", outcome => {
+    const record = attempt(3, outcome);
+    expect(at(read({ events: [record, decision], complete: false }), 10).check).toMatchObject({
+      state: "not-read", records: [{ kind: "attempt", outcome }],
+    });
+    const events = [{ ...verdict, data: { ...verdict.data, outcome } }, record, decision];
+    expect(at(read({ events }), 10).check).toMatchObject({ seq: 2, outcome, records: [{ seq: 3 }] });
+  });
+
+  it("does not carry a result through a work change or a mismatch with attempt records present", () => {
+    for (const type of ["package.output", "package.revising", "package.edited", "output.mismatch"]) {
+      const events = [output, verdict, attempt(3, "pass"), event(4, type, id, POLICY, { revision: 0 }),
+        attempt(5, "error"), { ...verdict, seq: 6, data: { ...verdict.data, outcome: "inconclusive" } },
+        attempt(7, "inconclusive"), decision];
+      const check = at(read({ events }), 10).check;
+      expect(check).toMatchObject({ seq: 6, outcome: "inconclusive" });
+      expect(check).not.toHaveProperty("retrySeq");
+      if (type === "output.mismatch") expect(check).toMatchObject({ mismatches: [{ seq: 4 }] });
+    }
+  });
+
+});
+
+describe("settled Inbox gates", () => {
+  const id = ACCEPT_ITEM.package_id!;
+  const settled = event(26, "decision.accept", id, ME, { revision: 0, decision: "D-26" });
+  it.each(["mine", "others"])("removes a stale acceptance for %s", group => {
+    const waiting = { mine: [], others: [], [group]: [ACCEPT_ITEM] };
+    expect(read({ events: [...CHAIN, settled], waiting, inboxCurrent: false }).open).toEqual([]);
+  });
+  it.each([
+    ["release", "release"], ["accept", "accept-with-findings"], ["accept", "return"],
+    ["accept", "reject"], ["dispute", "return"], ["unfinished", "reject"],
+  ] as const)("settles %s with %s even in partial reads", (kind, act) => {
+    const waiting = { mine: [{ ...ACCEPT_ITEM, kind }], others: [] };
+    const events = [{ ...settled, type: "decision." + act }];
+    expect(read({ events, waiting, complete: false, eventsCurrent: false }).open).toEqual([]);
+  });
+
+  it("keeps a release settled through normal output and review, but allows another draft", () => {
+    const release = { ...ACCEPT_ITEM, kind: "release" as const, decisions: ["release" as const] };
+    const waiting = { mine: [release], others: [] };
+    const events = CHAIN.filter(e => e.subject === id);
+    expect(read({ events, waiting }).open).toEqual([]);
+    expect(read({ events: [...events, settled], waiting }).open).toEqual([]);
+    for (const type of ["decision.auto-skipped", "package.edited", "package.drafted"]) {
+      const reopened = event(27, type, id, POLICY, { kind: "release", revision: 0 });
+      expect(read({ events: [...events, reopened], waiting }).open[0]?.item).toEqual(release);
+    }
+  });
+
+  it("keeps different steps, uncertain identities and other tasks regardless of timestamps", () => {
+    const mine = [
+      ...(["release", "dispute", "confirm", "permission", "lost", "scram", "unfinished"] as const)
+        .map(kind => ({ ...ACCEPT_ITEM, kind })),
+      ...[1, undefined, -1, "0"].map(package_revision => ({ ...ACCEPT_ITEM, package_revision } as typeof ACCEPT_ITEM)),
+      { ...ACCEPT_ITEM, package_id: "another" }, QUESTION_ITEM,
+    ];
+    const waiting = { mine, others: [] };
+    expect(read({ events: [settled], waiting }).open.map(e => e.item)).toEqual(mine);
+    for (const revision of [undefined, -1, 1, "0"]) {
+      const events = [{ ...settled, data: { revision } }];
+      expect(read({ events }).open[0]?.item).toEqual(ACCEPT_ITEM);
+    }
+  });
+
+  it("keeps a reopened gate, a conflicting subject or a new revision", () => {
+    for (const type of ["package.output", "package.pre-checked", "package.revising", "package.edited", "decision.auto-skipped"]) {
+      const events = [settled, event(27, type, id, POLICY, { revision: 0, kind: "accept" })];
+      expect(read({ events }).open[0]?.item).toEqual(ACCEPT_ITEM);
+      expect(read({ events: [...events, { ...settled, seq: 28 }] }).open.map(e => e.item)).toEqual([QUESTION_ITEM]);
+    }
+    const item = { ...ACCEPT_ITEM, subject_digest: { algorithm: "sha256" as const, value: "b".repeat(64) } };
+    const events = [{ ...settled, data: { revision: 0, subject_digest: "a".repeat(64) } }];
+    expect(read({ events, waiting: { mine: [item], others: [] } }).open).toHaveLength(1);
+    const back = { ...settled, type: "decision.return" };
+    const draft = { ...ACCEPT_ITEM, kind: "release" as const, package_revision: 1 };
+    expect(read({ events: [back], waiting: { mine: [draft], others: [] } }).open[0]?.item).toEqual(draft);
+  });
+
+});

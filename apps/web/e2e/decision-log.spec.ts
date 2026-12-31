@@ -9,6 +9,17 @@ const SHOTS = process.env.DECISION_SHOTS;
 
 test.use({ actionTimeout: 10_000 });
 
+async function expectRetryGap(retry: Locator) {
+  await expect(retry).toBeFocused();
+  const gap = await retry.evaluate(el => {
+    const style = getComputedStyle(el);
+    const outline = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    return el.matches(":focus-visible") && outline > 0
+      ? el.getBoundingClientRect().top - outline - el.previousElementSibling!.getBoundingClientRect().bottom : 0;
+  });
+  expect(gap).toBeGreaterThan(0);
+}
+
 async function open(page: Page) {
   await mockApi(page);
   await page.route(/\/events\?/, (r) => {
@@ -248,6 +259,7 @@ for (const width of [390, 1440]) test(`signing default and cached decision detai
   const retry = page.getByRole("button", { name: /Retry decision details for WP-0102/ });
   await expect(retry).toBeFocused();
   await exposed(retry);
+  await expectRetryGap(retry);
   await expect(retry).toBeInViewport({ ratio: 1 });
   await expect(reason).toBeVisible();
   await inspect("cached");
@@ -316,6 +328,7 @@ for (const width of [390, 1440]) for (const cached of [false, true])
     await expect(retry).toBeEnabled();
     await expect(retry).toBeFocused();
     await expect(retry).toBeInViewport({ ratio: 1 });
+    await expectRetryGap(retry);
     await inspect("failed");
     await page.keyboard.press("Enter");
     await expect(retry).toBeDisabled();
@@ -333,3 +346,43 @@ for (const width of [390, 1440]) for (const cached of [false, true])
     else await expect(decision).toBeFocused();
     await inspect("recovered");
   });
+
+for (const width of [390, 1440]) test(`attempt records and a stale Inbox at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await mockApi(page);
+  const system = { kind: "system", id: "control-plane" };
+  const timeout = (seq: number, id: string) => event(seq, "package.checker-attempt", id, system, {
+    revision: 0, round: 1, outcome: "timeout", counts_as: "inconclusive", attempt: `CA-${seq}`, run_id: `R-${seq}`,
+  });
+  const events = [
+    event(1, "package.output", "WP-0101", system, { revision: 0, round: 1 }),
+    timeout(2, "WP-0101"), CHAIN.find(e => e.seq === 18)!,
+    ...CHAIN.filter(e => e.seq === 22 || e.seq === 23), timeout(24, "WP-0104"),
+    event(26, "decision.accept", "WP-0104", { kind: "human", id: "ben" }, { revision: 0, status: "accepted" }),
+  ];
+  await page.route(/\/events\?/, r => r.fulfill(json(r.request().url().includes("after=") ? [] : events.slice().reverse())));
+  await page.route(/\/inbox(\?|$)/, r => r.fulfill(json(INBOX)));
+  await page.route(/\/packages$/, r => r.fulfill(json(CARDS)));
+  await page.route(/\/packages\/WP-0101$/, r => r.fulfill(json(decisionTestView("WP-0101"))));
+  await page.goto("/decisions");
+  await expect(page.getByRole("heading", { name: "Waiting on you (1)" })).toBeVisible();
+  await expect(page.getByText("Accept this work?")).toHaveCount(0);
+  for (const [title, seq] of [["Sent back", 2], ["Accepted", 24]] as const) {
+    const button = page.getByRole("button", { name: `${title} version 1` });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    const article = page.getByRole("article", { name: `${title} version 1` });
+    const record = article.getByText(new RegExp(`timeout.*inconclusive.*entry ${seq}`));
+    await expect(record).toBeVisible();
+    await expect(article).toContainText(seq === 2 ? /No pre-check verdict/ : /passed.*entry 23.*recorded after/);
+    await expect(article).not.toContainText(/No check is|last check|retry/i);
+    await record.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await expect(record).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      [...document.querySelectorAll(".dl *")].every(el => el.getBoundingClientRect().right <= innerWidth + 1))).toBe(true);
+    const scan = await new AxeBuilder({ page }).include(".dl").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(scan.violations.map(v => v.id)).toEqual([]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/attempt-${seq}-${width}.png` });
+    await button.press("Enter");
+  }
+});

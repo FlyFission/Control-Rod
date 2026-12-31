@@ -28,3 +28,9 @@ python3 -B pilot.py grade "$d/trial" --expect "$digest"
 Set `digest` to the saved value. Change only A's label to `moss` and repeat with the old digest. Expect B stale and C still passing. Review the new A, grade without the pin for fresh evidence, then verify with the new digest. Record one owner decision, duplicate attempts, interventions, elapsed time and final node states per trial.
 
 Exit 0 means all checks pass, 1 means incomplete and 2 indicates a usage or operation error such as a missing trial root. Grade only idle synthetic directories. The digest covers both catalog files. It does not attest to approval or provenance. This fixture measures file outcomes. Scheduling, recovery, approval and draft history require separate observation.
+
+## Check the rehearsal against the file grader
+
+Run `python3 -B rehearsal.py` for a deterministic JSON handoff from two fresh temporary repositories. The command removes its own fixtures on exit. It simulates losing contact with A, reattaching the same writer, losing C's draft response and finding that draft again after a plan edit. Changing A invalidates B. A fresh approval and a new test of B are required. The single final decision remains pending.
+
+The events describe an offline reference sequence. Writer slots and draft receipts are in memory. This does not exercise real workers, crash recovery, identity, remote publication or owner approval. Keep it separate from live benchmark results. The unit tests also inject duplicate and missing receipts, stale versions and changed files at handoff.

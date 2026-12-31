@@ -105,6 +105,7 @@ for (const phone of [false, true]) test.describe(phone ? "Phone history" : "Narr
     }
     await expect(title).toHaveCount(0);
     await expect(list.locator(".chat-row")).toHaveCount(3);
+    await expect(list.locator(".chat-row").last()).toBeFocused();
     expect(fixture.writes).toEqual(["DELETE /chat/threads/c3"]);
     await expect(page).toHaveURL(/\/chat\/c0$/);
   });
@@ -227,22 +228,27 @@ test("a delayed delete acknowledgement does not replace the next chat", async ({
   await page.getByText("Delete for good").click();
   await page.locator(".chat-row").filter({ hasText: "Survey" }).click();
   await expect(page.getByRole("article", { name: "Survey" })).toBeVisible();
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("Another draft");
   release.resolve();
   await expect(page.locator(".chat-rail .chat-row")).toHaveCount(3);
+  await expect(input).toBeFocused();
   await expect(page).toHaveURL(/\/chat\/c1$/);
   expect(f.writes).toEqual(["DELETE /chat/threads/c3"]);
 });
 
-test("opening a legacy chat keeps it unassigned and Stop before creation starts no turn", async ({ page }) => {
+for (const failed of [false, true]) test("Stop before creation keeps a legacy parent unassigned when creation " + (failed ? "fails" : "succeeds"), async ({ page }) => {
   const f = await historyFixture(page, true);
   f.threads = [f.threads[0]!];
   const release = Promise.withResolvers<void>();
+  let created = 0;
   await page.route("**/chat/threads", async route => {
     if (route.request().method() !== "POST") return route.fallback();
+    created++;
     await release.promise;
-    return route.fulfill(json({ id: "empty" }));
+    return route.fulfill(failed ? { status: 503 } : json({ id: "empty" }));
   });
-  await page.route("**/chat/threads/empty", route => route.fulfill(json({ id: "empty", turns: [], proposals: [] })));
+
   await page.goto("/chat/c0");
   await expect(page.getByRole("region", { name: "Unassigned chats" })).toContainText("Main planning");
   await page.getByRole("button", { name: "Start side chat" }).click();
@@ -251,11 +257,225 @@ test("opening a legacy chat keeps it unassigned and Stop before creation starts 
   await input.press("Enter");
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByRole("button", { name: "Stopping…" })).toBeDisabled();
+  const show = page.getByRole("button", { name: "Show request" });
+  await show.focus();
   release.resolve();
-  await expect(page).toHaveURL(/\/chat\/empty$/);
-  await expect(page.getByText("Stopped", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stopping…" })).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath("stopped.png") });
-  await expect(page.locator(".chat-rail .chat-row")).toHaveCount(1);
-  await expect(page.locator(".chat-rail")).not.toContainText("Never start");
+  const keys = () => page.evaluate(() => [localStorage, sessionStorage].flatMap(store =>
+    Object.keys(store).filter(key => /^cr\.thread\.v1:.*"(c0|empty)"\]$/.test(key))));
+  expect(await keys()).toEqual([]);
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(show).toBeFocused();
+  await expect(input).toHaveValue("Never start a turn");
+  await expect(page.locator("#side-chat-context")).toBeVisible();
+  await show.press("Enter");
+  await page.getByRole("button", { name: "Resume side draft" }).click();
+  await expect(input).toHaveValue("Never start a turn");
+  await page.reload();
+  await expect(input).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Unassigned chats" })).toContainText("Main planning");
+  expect(await keys()).toEqual([]);
+  expect(created).toBe(1);
+  expect(f.reads.every(id => id === "c0")).toBe(true);
   expect(f.writes).toEqual([]);
+});
+
+for (const phone of [false, true]) test("delete failure beside row two and filtered recovery on " + (phone ? "phone" : "desktop"), async ({ page }) => {
+  if (phone) await page.setViewportSize({ width: 390, height: 844 });
+  const f = await historyFixture(page);
+  f.threads.push(...Array.from({ length: 96 }, (_, i) => ({ id: "other" + i, title: "Other " + i })));
+  await page.route("**/chat/threads/c1", route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto("/chat/c0");
+  if (phone) await page.getByRole("button", { name: "History" }).click();
+  const list = page.locator(phone ? ".chat-panel" : ".chat-rail");
+  const trigger = list.getByRole("button", { name: "Delete Survey" });
+  const confirm = list.getByRole("button", { name: "Delete for good" });
+  await trigger.press("Enter");
+  await confirm.press("Enter");
+  const alert = list.getByRole("alert");
+  await expect(alert).toBeAttached();
+  await page.screenshot({ path: test.info().outputPath(phone ? "phone-error.png" : "desktop-error.png"), animations: "disabled" });
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(list.getByRole("group", { name: "Delete Survey" })).toContainText("Couldn’t confirm deletion");
+  await expect(confirm).toBeInViewport({ ratio: 1 });
+  await expect(confirm).toBeFocused();
+  const scan = await new AxeBuilder({ page }).include(phone ? ".chat-panel" : ".chat-rail").analyze();
+  expect(scan.violations.filter(v => v.impact === "critical" || v.impact === "serious")).toEqual([]);
+  await confirm.press("Escape");
+  await expect(alert).toHaveCount(0);
+  const search = list.getByRole("searchbox");
+  await search.fill("Survey");
+  await trigger.press("Enter");
+  await confirm.press("Enter");
+  await expect(list).toContainText("No matching");
+  await expect(search).toBeFocused();
+  expect(f.writes).toEqual(["DELETE /chat/threads/c1"]);
+});
+
+test("missing request consumes just its marker, including on reload", async ({ page }) => {
+  await historyFixture(page);
+  await page.addInitScript(() => {
+    if (location.pathname === "/chat/c2" && !history.state?.custom) history.replaceState({
+      ...history.state, custom: "preserve", __TSR_index: 5, key: "test", __TSR_key: "test",
+      showRequest: { user: "ben", scope: '["software",""]', thread: "c2", turn: "missing" },
+    }, "");
+  });
+  await page.goto("/chat/c2");
+  const notice = page.getByText("Original request unavailable in this view.");
+  await expect(notice).toBeVisible();
+  const state = await page.evaluate(() => history.state);
+  expect(state.showRequest).toBeUndefined();
+  expect(state).toMatchObject({ custom: "preserve", __TSR_index: 5, __TSR_key: "test" });
+  await page.reload();
+  await expect(page.getByRole("article", { name: "Milestones" })).toBeVisible();
+  await expect(notice).toHaveCount(0);
+});
+
+test("background history refresh preserves origin focus until access is denied", async ({ page }) => {
+  const f = await historyFixture(page);
+  await page.clock.install();
+  await page.goto("/chat/c3");
+  const origin = page.getByRole("navigation", { name: "Side chat" });
+  const show = origin.getByRole("button", { name: "Show request" });
+  await show.focus();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/chat/threads", async route => {
+    await release.promise;
+    await route.fallback();
+  });
+  async function refresh() {
+    await page.clock.fastForward(6000);
+    const requested = page.waitForRequest("**/chat/threads");
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await requested;
+  }
+  await refresh();
+  await page.clock.fastForward(100);
+  await expect(show).toBeFocused();
+  const response = page.waitForResponse("**/chat/threads");
+  release.resolve();
+  await response;
+  await page.clock.fastForward(100);
+  await expect(show).toBeFocused();
+  f.status = 503;
+  await refresh();
+  const retry = origin.getByRole("button", { name: "Retry" });
+  await expect(retry).toBeVisible();
+  const denied = Promise.withResolvers<void>();
+  await page.route("**/chat/threads", async route => {
+    await denied.promise;
+    await route.fulfill({ status: 403 });
+  });
+  await retry.press("Enter");
+  await expect(retry).toBeDisabled();
+  await expect(origin).not.toContainText("Milestones");
+  denied.resolve();
+  await expect(origin).toContainText("Original chat unavailable");
+  await expect(origin).not.toContainText("Milestones");
+  await expect(origin.getByRole("button")).toHaveCount(0);
+});
+
+test("stopping a delayed creation respects newer edits and navigation", async ({ page }) => {
+  const f = await historyFixture(page, true);
+  const release = Promise.withResolvers<void>();
+  await page.route("**/chat/threads", async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await release.promise;
+    return route.fulfill(json({ id: "unused" }));
+  });
+  await page.goto("/chat/c0");
+  await page.getByRole("button", { name: "Start side chat" }).click();
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("First draft");
+  await input.press("Enter");
+  await input.fill("Changed while sending");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.locator(".chat-row").filter({ hasText: "Survey" }).click();
+  await input.fill("Independent draft");
+  release.resolve();
+  await expect(page.getByRole("button", { name: "Stopping…" })).toHaveCount(0);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Independent draft");
+  await expect(page).toHaveURL(/\/chat\/c1$/);
+  await page.goBack();
+  await expect(input).toHaveValue("Changed while sending");
+  expect(f.writes).toEqual([]);
+});
+
+test("deleting the only saved chat leaves focus in history search", async ({ page }) => {
+  const f = await historyFixture(page);
+  f.threads = [f.threads[0]!];
+  await page.goto("/chat");
+  const rail = page.locator(".chat-rail");
+  await rail.getByRole("button", { name: "Delete Main planning" }).press("Enter");
+  await rail.getByRole("button", { name: "Delete for good" }).press("Enter");
+  await expect(rail).toContainText("No recent chats");
+  await expect(rail.getByRole("searchbox")).toBeFocused();
+});
+
+test("identity change clears origin and ignores a late deletion failure", async ({ page }) => {
+  const f = await historyFixture(page);
+  await page.clock.install();
+  await page.goto("/chat/c3");
+  await expect(page.getByRole("button", { name: "Show request" })).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  await page.route("**/chat/threads/c1", async route => {
+    await release.promise;
+    await route.fulfill({ status: 503 });
+  });
+  await page.getByRole("button", { name: "Delete Survey" }).press("Enter");
+  const pending = page.waitForRequest(r => r.method() === "DELETE");
+  await page.getByRole("button", { name: "Delete for good" }).press("Enter");
+  await pending;
+  await page.route("**/auth/session", route => route.fulfill(json({ registered: true, signed_in: true, user: "second" })));
+  f.threads = [{ id: "c1", title: "Second account" }];
+  await page.clock.fastForward(6000);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.locator(".chat-row").filter({ hasText: "Second account" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Side chat" })).toHaveCount(0);
+  const response = page.waitForResponse("**/chat/threads/c1");
+  release.resolve();
+  await response;
+  await page.clock.fastForward(100);
+  await expect(page.locator(".chat-rail")).not.toContainText(/Survey|Milestones|confirm deletion/);
+  await expect(page.getByRole("button", { name: "Show request" })).toHaveCount(0);
+});
+
+for (const phone of [false, true]) test("deleting the open chat focuses the new composer on " + (phone ? "phone" : "desktop"), async ({ page }) => {
+  if (phone) await page.setViewportSize({ width: 390, height: 844 });
+  await historyFixture(page);
+  await page.goto("/chat/c0");
+  if (phone) await page.getByRole("button", { name: "History" }).click();
+  const list = page.locator(phone ? ".chat-panel" : ".chat-rail");
+  await list.getByRole("button", { name: "Delete Main planning" }).press("Enter");
+  await list.getByRole("button", { name: "Delete for good" }).press("Enter");
+  await expect(page).toHaveURL(/\/chat$/);
+  await expect(page.getByRole("textbox", { name: "Message" })).toBeFocused();
+});
+
+test("a submitted but refused first turn retains only navigation IDs and offers manual retry", async ({ page }) => {
+  const f = await historyFixture(page, true);
+  await page.route("**/chat/threads", route => route.request().method() === "POST"
+    ? route.fulfill(json({ id: "refused" })) : route.fallback());
+  await page.route("**/chat/threads/refused", route => route.fulfill(json({ id: "refused", turns: [], proposals: [] })));
+  let starts = 0;
+  await page.route("**/chat/threads/refused/turns", route => {
+    starts++;
+    return route.fulfill({ status: 409 });
+  });
+  await page.goto("/chat/c0");
+  await page.getByRole("button", { name: "Start side chat" }).click();
+  const input = page.getByRole("textbox", { name: "Message" });
+  await input.fill("A refused request");
+  await input.press("Enter");
+  await expect(page.getByText("Not sent", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await expect(input).toHaveValue("A refused request");
+  expect(starts).toBe(1);
+  expect(f.writes).toEqual([]);
+  const saved = await page.evaluate(() => ["c0", "refused"].map(id =>
+    JSON.parse(localStorage.getItem("cr.thread.v1:" + JSON.stringify(["ben", id]))!)));
+  const scope = '["software",""]';
+  expect(saved).toEqual([{ scope }, { scope, origin: { thread: "c0", turn: "t0" } }]);
 });

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
-import { useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { ApiError } from "../../api/client.js";
 import { chat, type Turn } from "./client.js";
 import { families, isOrigin, placement, useThreadSpace, type Origin } from "./threads.js";
@@ -43,8 +43,13 @@ export function OriginLink({ origin, open }: { origin: Origin; open: (id: string
   const parent = space && placement(space, origin.thread);
   const inScope = space && (!parent || parent.scope === space.scope);
   const denied = list.error instanceof ApiError && [401, 403].includes(list.error.status);
-  const source = inScope && list.isSuccess && !list.isFetching &&
+  // Keep a confirmed button mounted during refresh. Never promote cached
+  // data from a different scope or an errored query while retrying.
+  const [confirmed, setConfirmed] = useState<string>();
+  const key = inScope ? JSON.stringify([space.user, space.scope, origin.thread]) : undefined;
+  const source = key && list.isSuccess && (!list.isFetching || confirmed === key) &&
     list.data.threads.find(t => t.id === origin.thread);
+  useLayoutEffect(() => { setConfirmed(source ? key : undefined); }, [source, key]);
   return <nav className="thread-origin" aria-label="Side chat">
     {source && space ? <>
       <button className="link" type="button" onClick={() => open(source.id)}>← {source.title || "Original chat"}</button>
@@ -67,33 +72,32 @@ export function useRequestFocus({ thread, feed, displayed, turns, preview, ready
   setLeaf: (turn: string) => void; setNotice: (text: string) => void; setJump: (held: boolean) => void;
 }) {
   const { space } = useThreadSpace();
-  const request = useRouterState({ select: s => s.location.state.showRequest });
-  const located = useRef(false);
+  const visit = useRouterState({ select: s => s.location.state });
+  const request = visit.showRequest;
   useLayoutEffect(() => {
-    if (located.current || !space || !isOrigin(request) || request.user !== space.user ||
+    if (!space || !isOrigin(request) || request.user !== space.user ||
         request.scope !== space.scope || request.thread !== thread || !ready) return;
+    // Consume only this visit's focus request. Keep the router key, index,
+    // scroll restoration state and any unrelated navigation state intact.
+    const state = window.history.state;
+    const current = state?.showRequest;
+    if (state?.__TSR_key !== visit.__TSR_key || current?.thread !== thread || current.turn !== request.turn ||
+        current.scope !== space.scope || current.user !== space.user) return;
     const index = displayed.findIndex(t => t.turnId === request.turn);
     if (index < 0 && !preview && turns.some(t => t.turnId === request.turn)) {
       setLeaf(request.turn);
       return;
     }
-    located.current = true;
+    const next = { ...state };
+    delete next.showRequest;
+    window.history.replaceState(next, "");
     const article = feed.current?.querySelectorAll<HTMLElement>(".chat-turn")[index];
     if (!article) {
       setNotice("Original request unavailable in this view.");
       return;
     }
-    // Consume only this visit's focus request. Keep the router key, index,
-    // scroll restoration state and any unrelated navigation state intact.
-    const state = window.history.state;
-    const current = state?.showRequest;
-    if (current?.thread !== thread || current.turn !== request.turn ||
-        current.scope !== space.scope || current.user !== space.user) return;
     setJump(true);
     article.focus({ preventScroll: true });
     article.scrollIntoView({ block: "start" });
-    const next = { ...state };
-    delete next.showRequest;
-    window.history.replaceState(next, "");
-  }, [request, thread, space, ready, displayed, preview, turns, feed, setLeaf, setNotice, setJump]);
+  }, [visit, request, thread, space, ready, displayed, preview, turns, feed, setLeaf, setNotice, setJump]);
 }

@@ -219,7 +219,7 @@ function useChatRun() {
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string, about?: About, read = false, location?: Space & { origin: Origin | undefined; draftScope: string }) {
+  async function submit(thread: string, question: Question, model: string, about?: About, read = false, location?: Space & { origin: Origin | undefined; draftScope: string; restoreDraft: () => void }) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
@@ -239,6 +239,13 @@ function useChatRun() {
     };
     active.current = r;
     const current = () => stillCurrent(generation) && active.current === r;
+    // Creation alone submits nothing. Stop must leave this draft in its
+    // original scope, even when creation fails or its response is lost.
+    function restoreUnsent() {
+      location?.restoreDraft();
+      active.current = undefined;
+      setView(undefined);
+    }
     paint(r);
     try {
       const requestKey = crypto.randomUUID();
@@ -246,18 +253,13 @@ function useChatRun() {
         const start = router.state.location;
         const { id } = await chat.create();
         if (!current()) return;
+        if (r.stopping) return restoreUnsent();
         if (location && !rememberThread(location, id, location.origin)) r.unsavedLink = true;
         r.thread = id;
         // The conversation's own page opens next and must find this answer already on it.
         paint(r);
         if (start.pathname === "/chat" && router.state.location === start) {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
-        }
-        if (r.stopping) {
-          r.turn.state = "cancelled";
-          r.stopping = false;
-          paint(r);
-          return;
         }
       }
       const { turnId } = await chat.start(r.thread, { ...question, requestKey }).catch(error => {
@@ -272,6 +274,7 @@ function useChatRun() {
       void observe(r);
     } catch (error) {
       if (!current()) return;
+      if (!r.thread && r.stopping) return restoreUnsent();
       r.turn.state = "failed";
       r.stopping = false;
       if (!question.challengeOf) {

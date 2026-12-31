@@ -345,6 +345,7 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: 
       setNotice("Shorten the question to 8 KiB of text or attach it instead.");
       return;
     }
+    const cleared = blank();
     void run.submit(thread, {
       question: q, parentTurnId: edit ? edit.parentTurnId : head?.turnId || null,
       depth: mode === "chat" ? "auto" : mode,
@@ -355,8 +356,11 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: 
       ...(draft.pictures.length ? { pictures: draft.pictures } : {}),
       ...(about ? { about: about.id } : {}),
     }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported,
-      space ? { ...space, origin, draftScope: scope } : undefined);
-    update(blank());
+      space ? { ...space, origin, draftScope: scope, restoreDraft() {
+        // A newer edit, including an intentional clear, wins over recovery.
+        if (memory.drafts.get(draftKey) === cleared) memory.drafts.set(draftKey, draft);
+      } } : undefined);
+    update(cleared);
     memory.branches.delete(scope);
     follow.current = "question";
     setLeaf(undefined);

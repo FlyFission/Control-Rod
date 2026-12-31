@@ -1,0 +1,33 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "SnapshotFailed.json",
+    "type": "object",
+    "properties": {
+        "coverage": {
+            "type": "string",
+            "const": "failed"
+        },
+        "reason": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "unreachable"
+                },
+                {
+                    "type": "string",
+                    "const": "expired"
+                },
+                {
+                    "type": "string",
+                    "const": "unavailable"
+                }
+            ]
+        }
+    },
+    "required": [
+        "coverage",
+        "reason"
+    ],
+    "description": "A read failure cannot return cached rows or an empty list.",
+    "unevaluatedProperties": false
+}

@@ -1,0 +1,68 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "WorkspaceSnapshotPage.json",
+    "type": "object",
+    "properties": {
+        "project_ids": {
+            "type": "array",
+            "items": {
+                "$ref": "SnapshotProjectId.json"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+        },
+        "source": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "inbox"
+                },
+                {
+                    "type": "string",
+                    "const": "active"
+                },
+                {
+                    "type": "string",
+                    "const": "finished"
+                },
+                {
+                    "type": "string",
+                    "const": "pulls"
+                }
+            ]
+        },
+        "access_revision": {
+            "$ref": "SnapshotToken.json"
+        },
+        "read_at": {
+            "type": "string",
+            "format": "date-time"
+        },
+        "result": {
+            "anyOf": [
+                {
+                    "$ref": "SnapshotComplete.json"
+                },
+                {
+                    "$ref": "SnapshotMore.json"
+                },
+                {
+                    "$ref": "SnapshotPartial.json"
+                },
+                {
+                    "$ref": "SnapshotFailed.json"
+                }
+            ]
+        }
+    },
+    "required": [
+        "project_ids",
+        "source",
+        "access_revision",
+        "read_at",
+        "result"
+    ],
+    "description": "The server must match the original request and reject rows outside its project set.",
+    "unevaluatedProperties": false
+}

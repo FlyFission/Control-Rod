@@ -1,0 +1,16 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "SnapshotDenied.json",
+    "type": "object",
+    "properties": {
+        "denied": {
+            "type": "boolean",
+            "const": true
+        }
+    },
+    "required": [
+        "denied"
+    ],
+    "description": "No previous grant, revision, counts, titles or identifiers on denial.",
+    "unevaluatedProperties": false
+}

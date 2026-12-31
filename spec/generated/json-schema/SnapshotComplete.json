@@ -1,0 +1,24 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "SnapshotComplete.json",
+    "type": "object",
+    "properties": {
+        "coverage": {
+            "type": "string",
+            "const": "complete"
+        },
+        "rows": {
+            "type": "array",
+            "items": {
+                "$ref": "SnapshotRow.json"
+            },
+            "maxItems": 100
+        }
+    },
+    "required": [
+        "coverage",
+        "rows"
+    ],
+    "description": "An empty source is known only after a complete first page with zero rows.",
+    "unevaluatedProperties": false
+}

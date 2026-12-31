@@ -1,0 +1,45 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "WorkspaceSnapshotQuery.json",
+    "type": "object",
+    "properties": {
+        "project_ids": {
+            "type": "array",
+            "items": {
+                "$ref": "SnapshotProjectId.json"
+            },
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true
+        },
+        "source": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "inbox"
+                },
+                {
+                    "type": "string",
+                    "const": "active"
+                },
+                {
+                    "type": "string",
+                    "const": "finished"
+                },
+                {
+                    "type": "string",
+                    "const": "pulls"
+                }
+            ]
+        },
+        "continuation": {
+            "$ref": "SnapshotContinuation.json"
+        }
+    },
+    "required": [
+        "project_ids",
+        "source"
+    ],
+    "description": "Read each source separately. A slow pull list must never delay local decisions.",
+    "unevaluatedProperties": false
+}

@@ -1,0 +1,29 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "SnapshotMore.json",
+    "type": "object",
+    "properties": {
+        "coverage": {
+            "type": "string",
+            "const": "more"
+        },
+        "rows": {
+            "type": "array",
+            "items": {
+                "$ref": "SnapshotRow.json"
+            },
+            "minItems": 1,
+            "maxItems": 100
+        },
+        "next_cursor": {
+            "$ref": "SnapshotToken.json"
+        }
+    },
+    "required": [
+        "coverage",
+        "rows",
+        "next_cursor"
+    ],
+    "description": "More authorized rows exist in this same snapshot.",
+    "unevaluatedProperties": false
+}

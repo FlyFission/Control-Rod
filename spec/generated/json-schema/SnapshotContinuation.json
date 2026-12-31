@@ -1,0 +1,19 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "SnapshotContinuation.json",
+    "type": "object",
+    "properties": {
+        "access_revision": {
+            "$ref": "SnapshotToken.json"
+        },
+        "cursor": {
+            "$ref": "SnapshotToken.json"
+        }
+    },
+    "required": [
+        "access_revision",
+        "cursor"
+    ],
+    "description": "An opaque continuation bound to owner, organization, enrollment revision,\nsorted project set, source and stable read snapshot. Never accept a raw offset.",
+    "unevaluatedProperties": false
+}

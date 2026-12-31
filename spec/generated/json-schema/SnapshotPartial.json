@@ -1,0 +1,45 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "SnapshotPartial.json",
+    "type": "object",
+    "properties": {
+        "coverage": {
+            "type": "string",
+            "const": "partial"
+        },
+        "rows": {
+            "type": "array",
+            "items": {
+                "$ref": "SnapshotRow.json"
+            },
+            "maxItems": 100
+        },
+        "reason": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "missing-origin"
+                },
+                {
+                    "type": "string",
+                    "const": "unreachable"
+                },
+                {
+                    "type": "string",
+                    "const": "limited"
+                },
+                {
+                    "type": "string",
+                    "const": "stale"
+                }
+            ]
+        }
+    },
+    "required": [
+        "coverage",
+        "rows",
+        "reason"
+    ],
+    "description": "Re-read this source before claiming complete coverage. No raw upstream errors.",
+    "unevaluatedProperties": false
+}

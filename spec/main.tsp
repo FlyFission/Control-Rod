@@ -8,3 +8,4 @@ import "./preparation-grants.tsp";
 import "./tenancy.tsp";
 import "./workbench.tsp";
 import "./anchors.tsp";
+import "./workspace-snapshot.tsp";

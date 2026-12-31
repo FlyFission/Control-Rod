@@ -31,7 +31,7 @@ export function ProjectThreads({ rail, threads, query, live, render }: {
     </section>}
     {unassigned.length > 0 && <section className="thread-list" aria-label="Unassigned chats">
       {space && <Heading className="thread-heading">Unassigned chats</Heading>}
-      {unassigned.map(t => render(t))}
+      {unassigned.map(t => render(t, live === t.id ? <small><b>Answering</b></small> : undefined))}
     </section>}
   </>;
 }
@@ -39,9 +39,9 @@ export function ProjectThreads({ rail, threads, query, live, render }: {
 export function OriginLink({ origin, open }: { origin: Origin; open: (id: string) => void }) {
   const { space } = useThreadSpace();
   const navigate = useNavigate();
-  const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
   const parent = space && placement(space, origin.thread);
   const inScope = space && (!parent || parent.scope === space.scope);
+  const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, enabled: !!inScope, retry: false });
   const denied = list.error instanceof ApiError && [401, 403].includes(list.error.status);
   // Keep a confirmed button mounted during refresh. Never promote cached
   // data from a different scope or an errored query while retrying.

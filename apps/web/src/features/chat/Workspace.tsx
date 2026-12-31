@@ -5,34 +5,23 @@ import { CardLink, useCardPanel } from "../../components/CardPanel.js";
 import type { WorkPackage } from "../../api/types.js";
 import { STATUS_LABEL } from "../../lib/format.js";
 import { useLastCard } from "../../lib/lastCard.js";
-import { useMode } from "../../lib/mode.js";
 import { usePopover } from "../../lib/popover.js";
-import { packageMatchesScope, useActiveProject, WorkspaceProjectUser } from "../../lib/projects.js";
+import { packageMatchesScope, WorkspaceProjectUser } from "../../lib/projects.js";
 import { readString, writeString } from "../../lib/storage.js";
 import { chat } from "./client.js";
 import { placement, useThreadSpace } from "./threads.js";
 import "./workspace.css";
 
-// This is a private navigation shortcut, never a source or instruction for a model.
-// Only IDs live on this device. Resolve them against the signed-in user's current data.
-function useScope() {
-  const user = useContext(WorkspaceProjectUser);
-  const project = useActiveProject();
-  const mode = useMode();
-  const key = user && "cr.resume:" + JSON.stringify([user, mode, project?.id ?? ""]);
-  return { project, mode, key };
-}
-
 // A change of project while a thread stays on screen is not a visit in the new project.
 export function useResumeKey(thread: string) {
-  const { key } = useScope();
+  const { resume: key } = useThreadSpace();
   const [visit, setVisit] = useState({ thread, key });
   if (visit.thread !== thread) setVisit({ thread, key });
   return visit.thread === thread && visit.key === key ? key : undefined;
 }
 
 function useTasks(enabled: boolean) {
-  const { mode, project } = useScope();
+  const { mode, project } = useThreadSpace();
   const list = useQuery({ queryKey: ["packages"], queryFn: api.packages, enabled, retry: false });
   const tasks = list.isSuccess ? list.data.filter(p => packageMatchesScope(p, mode, project)) : [];
   return { list, tasks };
@@ -47,8 +36,7 @@ function TaskState({ task }: { task: WorkPackage }) {
 }
 
 export function ContinueWork({ children, open }: { children: ReactNode; open: (id: string) => void }) {
-  const { key } = useScope();
-  const { space } = useThreadSpace();
+  const { resume: key, space } = useThreadSpace();
   const remembered = key && readString(key);
   const saved = space && remembered ? placement(space, remembered) : undefined;
   const id = saved && saved.scope !== space?.scope ? undefined : remembered;
@@ -71,7 +59,7 @@ export function ContinueWork({ children, open }: { children: ReactNode; open: (i
 }
 
 export function TaskShortcut({ thread, resumeKey }: { thread: string; resumeKey: string | undefined }) {
-  const { key } = useScope();
+  const { resume: key } = useThreadSpace();
   const open = useCardPanel();
   useEffect(() => { if (resumeKey) writeString(resumeKey, thread); }, [resumeKey, thread]);
   if (!key || !open) return null;

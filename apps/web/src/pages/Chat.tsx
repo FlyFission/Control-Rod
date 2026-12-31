@@ -1,13 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { Link, useMatch, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { RetryAnswer } from "../features/chat/RetryAnswer.js";
 import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Workspace.js";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
 import { OriginLink, useRequestFocus } from "../features/chat/ProjectThreads.js";
 import { draftScope, isOrigin, placement, useThreadSpace, type Origin } from "../features/chat/threads.js";
-import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
+import { blank, running, sessionRefresh, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
 import { again as fetchAgain, attach, without, type Attached } from "../features/chat/attach.js";
 import { Chips, Files, FileView } from "../features/chat/Attachments.js";
@@ -34,26 +34,61 @@ const STARTERS: { mode: Mode; text: string }[] = [
   { mode: "council", text: "Should a two-person firm run its own email server?" },
   { mode: "deep", text: "What changed in ASME NQA-1 between the 2019 and 2022 editions?" },
 ];
+// Back and Forward restore a copy of history state. Remember the viewer by
+// entry, replacing the record when a new visit reuses that history slot.
+const visitOwners = new Map<number, { key: string | undefined; user: string }>();
+
+function questionLabel(question: string) {
+  const text = question.trim();
+  if (!text) return "Question";
+  if (text.length <= 120) return text;
+  for (const { index } of new Intl.Segmenter().segment(text)) {
+    if (index >= 120) return text.slice(0, index).trimEnd() + "…";
+  }
+  return text;
+}
+
 export function Chat() {
   const session = useChat();
-  const { threadId = "" } = useParams({ strict: false });
+  const { pathname, params } = useMatch({ strict: false });
+  const threadId = "threadId" in params ? params.threadId : "";
   const { space } = useThreadSpace();
-  const side = useRouterState({ select: s => s.location.state.sideChat });
+  // The destination can arrive before the old match releases its params.
+  // Never assign that thread to the incoming visit or mount its query.
+  const visit = useRouterState({
+    select: s => s.status === "pending" && s.location.pathname !== pathname ? undefined : s.location.state,
+  });
+  const side = visit?.sideChat;
+  const entry = visit && visitOwners.get(visit.__TSR_index);
+  const owner = entry && entry.key === visit?.__TSR_key ? entry.user : undefined;
+  useLayoutEffect(() => {
+    if (visit && threadId && space && !owner) {
+      visitOwners.set(visit.__TSR_index, { key: visit.__TSR_key, user: space.user });
+    }
+  }, [threadId, space, owner, visit]);
   const pending = !threadId && space && isOrigin(side) && side.user === space.user && side.scope === space.scope ? side : undefined;
   const saved = threadId && space ? placement(space, threadId) : undefined;
   const resumeKey = useResumeKey(threadId);
+  if (!visit) return null;
   if (session?.loading) return <p role="status">Checking Chat availability…</p>;
   if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
-  if (saved && saved.scope !== space?.scope) return <section><h1>Chat unavailable in this workspace</h1><Link to="/chat">New chat</Link></section>;
+  if (threadId && (!space || (owner && owner !== space.user) || (saved && saved.scope !== space.scope))) {
+    return <section><h1>Chat unavailable in this workspace</h1><Link to="/chat">New chat</Link></section>;
+  }
   const scope = draftScope(space, threadId, pending);
-  return <Conversation key={scope} tabOnly={!!saved?.tabOnly} origin={pending ?? saved?.origin} thread={threadId} scope={scope} resumeKey={resumeKey} />;
+  return <Conversation key={scope} pathname={pathname} tabOnly={!!saved?.tabOnly}
+    origin={pending ?? saved?.origin} thread={threadId} scope={scope} resumeKey={resumeKey} />;
 }
 
-function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: boolean; origin: Origin | undefined; thread: string; scope: string; resumeKey: string | undefined }) {
+function Conversation({ thread, scope, resumeKey, origin, tabOnly, pathname }: {
+  thread: string; scope: string; resumeKey: string | undefined; origin: Origin | undefined;
+  tabOnly: boolean; pathname: string;
+}) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
   const { space } = useThreadSpace();
   const qc = useQueryClient();
+  const router = useRouter();
   const [checking, setChecking] = useState(false);
   async function check() {
     setChecking(true);
@@ -84,7 +119,22 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: 
   const [notice, setNotice] = useState("");
   const [, repaintDraft] = useReducer((n: number) => n + 1, 0);
   const snapshot = useQuery({
-    queryKey: threadKey(thread), queryFn: () => chat.read(thread), enabled: !!thread, retry: false,
+    queryKey: threadKey(thread), enabled: !!thread, retry: false,
+    queryFn: async ({ signal }) => {
+      // Focus can refresh the session and this snapshot together. Session
+      // changes cancel the old viewer's queries before any thread read.
+      const refresh = sessionRefresh(qc);
+      if (refresh) await refresh;
+      signal.throwIfAborted();
+      // A new entry for the same thread can share this in-flight query.
+      const latest = router.latestLocation;
+      const owner = visitOwners.get(latest.state.__TSR_index);
+      if (latest.pathname !== pathname ||
+          (owner && owner.key === latest.state.__TSR_key && owner.user !== space?.user)) {
+        throw new DOMException("Chat changed", "AbortError");
+      }
+      return chat.read(thread);
+    },
     staleTime: 0, refetchOnWindowFocus: true,
   });
   const active = run.view && run.view.thread === thread &&
@@ -92,7 +142,8 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: 
   // Another conversation may still be answering. That holds nothing up here, except while its question is being sent.
   const elsewhere = run.view && !active && running(run.view.turn) ? run.view : undefined;
   const otherPlacement = space && elsewhere?.thread ? placement(space, elsewhere.thread) : undefined;
-  const otherVisible = !otherPlacement || otherPlacement.scope === space?.scope;
+  const otherVisible = atWork(elsewhere) && elsewhere?.projectScope === space?.scope &&
+    (!otherPlacement || otherPlacement.scope === space?.scope);
   const busy = active ? running(active.turn) : !!elsewhere && !elsewhere.turn.turnId;
   // A failed refresh keeps the saved conversation on screen, unless access to it was refused.
   const lost = snapshot.isError && (!snapshot.data ||
@@ -432,7 +483,7 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: 
           const kind = council ? "Council" : t.depth === "deep" ? "Deep research" : "";
           const openPlace = t.about?.commit && t.turnId ? (path: string, line: number) => { setPlace({ turn: t.turnId, path, line }); show("Code"); } : undefined;
           const sideDraft = hasDraft(memory.drafts.get(draftScope(space, "", { thread, turn: t.turnId })));
-          return <article className="chat-turn" aria-label={t.question} tabIndex={-1} key={t.turnId || "pending"}>
+          return <article className="chat-turn" aria-label={questionLabel(t.question)} tabIndex={-1} key={t.turnId || "pending"}>
             <header className="chat-author">You
               {siblings.length > 1 && <select aria-label="Answer version" value={t.turnId} disabled={busy} onChange={e => select(e.target.value)}>
                 {siblings.map((v, i) => <option key={v.turnId} value={v.turnId}>Version {i + 1} · {v.model}</option>)}

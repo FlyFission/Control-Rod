@@ -1,6 +1,6 @@
 import { useContext, useMemo } from "react";
-import { useMode } from "../../lib/mode.js";
-import { useActiveProject, WorkspaceProjectUser } from "../../lib/projects.js";
+import { loadMode, useMode } from "../../lib/mode.js";
+import { loadProjects, useActiveProject, WorkspaceProjectUser } from "../../lib/projects.js";
 import { readSession, readString, writeSession, writeString } from "../../lib/storage.js";
 
 export type Origin = { thread: string; turn: string };
@@ -21,7 +21,16 @@ export function useThreadSpace() {
   const mode = useMode();
   const scope = JSON.stringify([mode, project?.id ?? ""]);
   const space = useMemo(() => user ? { user, scope } : undefined, [user, scope]);
-  return { name: project?.name ?? "Workspace", space };
+  const resume = user && "cr.resume:" + JSON.stringify([user, mode, project?.id ?? ""]);
+  return { name: project?.name ?? "Workspace", space, project, mode, resume };
+}
+
+// A different tab can change the selection while create is in flight,
+// before React has received a notification from the project store.
+export function stillSelected(space: Space) {
+  const id = readString("cr.active-project:" + encodeURIComponent(space.user));
+  const project = id && loadProjects(space.user).some(p => p.id === id) ? id : "";
+  return space.scope === JSON.stringify([loadMode(), project]);
 }
 
 function key(space: Space, id: string) {
@@ -49,27 +58,48 @@ export function placement(space: Space, id: string): Placement | undefined {
 }
 
 export function draftScope(space: Space | undefined, thread: string, pending?: Origin) {
-  return JSON.stringify([space?.scope, thread, pending?.thread, pending?.turn]);
+  return JSON.stringify([space?.user, space?.scope, thread, pending?.thread, pending?.turn]);
 }
 
-function store(space: Space, id: string, origin?: Origin) {
+function store(space: Space, id: string, origin?: Origin, tabOnly = false) {
   const storage = key(space, id);
   const value = JSON.stringify({ scope: space.scope, origin });
-  writeString(storage, value);
+  if (!tabOnly) writeString(storage, value);
   if (readString(storage) !== value) writeSession(storage, value);
+  return placement(space, id);
+}
+
+function removePlacement(space: Space, id: string) {
+  const storage = key(space, id);
+  for (const name of ["localStorage", "sessionStorage"] as const) {
+    try { window[name].removeItem(storage); } catch { /* Storage may be blocked. */ }
+  }
+}
+
+export function forgetThread(space: Space, id: string, resume: string | undefined) {
+  removePlacement(space, id);
+  if (!resume) return;
+  try {
+    if (readString(resume) === id) localStorage.removeItem(resume);
+    localStorage.removeItem(resume + ":" + id);
+  } catch { /* Best effort. */ }
 }
 
 // Store only navigation IDs. Never assign a project just because a chat was viewed.
 export function rememberThread(space: Space, id: string, source?: Origin) {
   const origin = source && source.thread !== id ? { thread: source.thread, turn: source.turn } : undefined;
-  if (origin) {
-    const parent = placement(space, origin.thread);
-    if (parent && parent.scope !== space.scope) return false;
-    if (!parent) store(space, origin.thread);
-  }
-  store(space, id, origin);
-  const saved = placement(space, id);
-  return saved?.scope === space.scope && saved.origin?.thread === origin?.thread && saved.origin?.turn === origin?.turn;
+  const matches = (saved: Placement | undefined) => saved?.scope === space.scope &&
+    saved.origin?.thread === origin?.thread && saved.origin?.turn === origin?.turn;
+  const existing = placement(space, id);
+  if (existing && !matches(existing)) return false;
+  if (!origin) return matches(existing ?? store(space, id));
+  const parent = placement(space, origin.thread);
+  const saved = parent ?? store(space, origin.thread);
+  if (saved?.scope !== space.scope) return false;
+  // A tab-only parent cannot support a permanent link in another tab.
+  if (matches(existing ?? store(space, id, origin, saved.tabOnly))) return true;
+  if (!parent) removePlacement(space, origin.thread);
+  return false;
 }
 
 // History is already in activity order. Keep families together in order of

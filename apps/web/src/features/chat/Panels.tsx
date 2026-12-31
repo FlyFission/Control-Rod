@@ -8,9 +8,10 @@ import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { MAX_FILES, MAX_TEXT } from "./attach.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
 import { modelName, type Seat } from "./seats.js";
-import { useThreadSpace } from "./threads.js";
+import { atWork } from "./working.js";
+import { forgetThread, useThreadSpace } from "./threads.js";
 import { ProjectThreads } from "./ProjectThreads.js";
-import { running, threadKey, useChat } from "./session.js";
+import { threadKey, useChat } from "./session.js";
 
 export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   return <SidePanel label={title} onClose={close}>
@@ -49,19 +50,26 @@ function ScopedHistory({ open, current, rail = false }: HistoryProps) {
   const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
   const qc = useQueryClient();
   const router = useRouter();
-  const chatting = useChat()?.run.view;
+  const session = useChat();
+  const chatting = session?.run.view;
+  const { space, resume } = useThreadSpace();
+  const [filteredFailure, setFilteredFailure] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [removing, setRemoving] = useState<{ id: string; title: string; failed?: boolean }>();
-  useEffect(() => setRemoving(undefined), [current]);
+  useEffect(() => { setRemoving(undefined); setFilteredFailure(false); }, [current]);
   async function remove(id: string, button: HTMLButtonElement) {
     if (deleting || removing?.id !== id) return;
     setDeleting(true);
+    session?.setDeleted(false);
+    setFilteredFailure(false);
     if (removing.failed) setRemoving({ id, title: removing.title });
     const generation = sessionGeneration();
     const visit = router.state.location;
     try {
       await chat.remove(id);
       if (!stillCurrent(generation)) return;
+      if (space) forgetThread(space, id, resume);
+      if (search.current && visit === router.state.location) session?.setDeleted(true);
       // Only move focus if this confirmation still owns it. Row buttons
       // stay mounted by ID when a parent disappears or the list shortens.
       if (visit === router.state.location && button === document.activeElement) {
@@ -80,7 +88,8 @@ function ScopedHistory({ open, current, rail = false }: HistoryProps) {
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
     } catch {
       if (stillCurrent(generation) && visit === router.state.location) {
-        setRemoving(previous => previous?.id === id && previous.title === removing.title ? { ...previous, failed: true } : previous);
+        if (button.isConnected) setRemoving({ ...removing, failed: true });
+        else setFilteredFailure(true);
       }
     } finally { if (stillCurrent(generation)) setDeleting(false); }
   }
@@ -89,14 +98,15 @@ function ScopedHistory({ open, current, rail = false }: HistoryProps) {
       <input ref={search} type="search" placeholder={rail ? "Find chats" : undefined} value={query}
         onChange={e => { setRemoving(undefined); setQuery(e.target.value); }} />
     </label>
+    {filteredFailure && <p role="alert">Couldn’t confirm deletion. Check history or try again.</p>}
     {list.isPending ? "Loading conversations…" : list.isError ?
       <p role="alert">Could not load history. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>
-      : <ProjectThreads rail={rail} threads={list.data.threads} query={query} live={chatting && running(chatting.turn) && !chatting.disconnected && !chatting.stopping ? chatting.thread : undefined}
+      : <ProjectThreads rail={rail} threads={list.data.threads} query={query} live={atWork(chatting) && chatting?.projectScope === space?.scope ? chatting?.thread : undefined}
         render={(t, detail, depth = 0) => <SavedChat key={t.id} title={t.title || "Untitled chat"} depth={depth}
           current={t.id === current} open={() => open(t.id)} detail={detail}
           confirming={removing?.id === t.id && removing.title === t.title} deleting={deleting} failed={!!removing?.failed}
           remove={button => void remove(t.id, button)}
-          confirm={yes => setRemoving(yes ? t : undefined)} />} />}
+          confirm={yes => { setFilteredFailure(false); setRemoving(yes ? t : undefined); }} />} />}
     {!rail && <details><summary>Connect a terminal</summary><DeviceAccess /></details>}
   </>;
 }
@@ -216,7 +226,8 @@ export function Sources({ sources, change, close, choose }: { sources: Source[];
       <label>Source title<input value={title} onChange={e => setTitle(e.target.value)} /></label>
       <label>Paste text<textarea rows={7} value={text} onChange={e => setText(e.target.value)} /></label>
       <p className="muted">Name a pasted table <code>.tsv</code> to look up one value by row and column, straight from the table.</p>
-        <button className="btn" disabled={!text.trim()} onClick={add}>Attach text</button>{" "}
+      {issue && <p role="alert">{issue}</p>}
+      <button className="btn" disabled={!text.trim()} onClick={add}>Attach text</button>{" "}
     </>}
     <button className="btn" onClick={close}>Done</button>
   </>;

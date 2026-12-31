@@ -4,11 +4,12 @@ import { json, mockApi } from "./mock-api.js";
 
 test("project threads keep drafts, request links and follow-ups separate", async ({ page }) => {
   await mockApi(page);
+  await page.route("**/auth/session", route => route.fulfill(json({ registered: true, signed_in: true, user: "reader" })));
   const projects = [{ id: "north", name: "North Station", mode: "software" }, { id: "south", name: "South", mode: "software" }];
   await page.route("**/workspace/projects", r => r.fulfill(json(projects)));
   await page.addInitScript(data => {
-    localStorage.setItem("cr.projects.v1:ben", JSON.stringify(data));
-    if (!localStorage.getItem("cr.active-project:ben")) localStorage.setItem("cr.active-project:ben", "north");
+    localStorage.setItem("cr.projects.v1:reader", JSON.stringify(data));
+    if (!localStorage.getItem("cr.active-project:reader")) localStorage.setItem("cr.active-project:reader", "north");
   }, projects);
   type Saved = { turnId: string; question: string; parentTurnId: string | null; answer: string };
   const threads = new Map<string, Saved[]>();
@@ -101,11 +102,11 @@ test("project threads keep drafts, request links and follow-ups separate", async
   expect(mobile.violations.filter(v => ["critical", "serious"].includes(v.impact ?? "")).flatMap(v => v.nodes.map(n => [v.id, n.target, n.failureSummary]))).toEqual([]);
   await page.locator(".thread-child .chat-row").click();
   await expect(feed.getByText(answers[3]!)).toBeVisible();
-  await page.evaluate(() => localStorage.setItem("cr.active-project:ben", "south"));
+  await page.evaluate(() => localStorage.setItem("cr.active-project:reader", "south"));
   await page.reload();
   await expect(page.getByText("Chat unavailable in this workspace")).toBeVisible();
   await expect(page.getByText(answers[3]!)).toHaveCount(0);
-  await page.evaluate(() => localStorage.setItem("cr.active-project:ben", "north"));
+  await page.evaluate(() => localStorage.setItem("cr.active-project:reader", "north"));
   threads.delete("chat-0");
   await page.reload();
   await expect(page.getByText(/Original chat not listed here/)).toBeVisible();

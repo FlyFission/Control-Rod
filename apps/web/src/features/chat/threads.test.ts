@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { families, placement, rememberThread } from "./threads.js";
+import { draftScope, families, placement, rememberThread } from "./threads.js";
 
 const space = { user: "reader", scope: "project" };
 const origin = { thread: "a", turn: "message" };
@@ -57,6 +57,13 @@ it("falls back to this tab when local storage is full", () => {
   }
 });
 
+it("keeps a side link in the tab if only its parent ran out of local space", () => {
+  sessionStorage.setItem('cr.thread.v1:["reader","a"]', JSON.stringify({ scope: space.scope }));
+  expect(rememberThread(space, "side", origin)).toBe(true);
+  expect(placement(space, "side")).toEqual({ scope: space.scope, origin, tabOnly: true });
+  expect(localStorage.length).toBe(0);
+});
+
 it("rejects a malformed or self-referencing origin and never forwards extra fields", () => {
   const key = 'cr.thread.v1:["reader","side"]';
   for (const bad of [{ thread: "side", turn: "self" }, { thread: "a" }, { thread: [], turn: "bad" }]) {
@@ -75,4 +82,42 @@ it("reports failure if neither store accepts navigation IDs", () => {
   } finally {
     blocked.mockRestore();
   }
+});
+
+it("does not move an existing child or revive a conflicting tab placement", () => {
+  const key = 'cr.thread.v1:["reader","side"]';
+  localStorage.setItem(key, JSON.stringify({ scope: "other" }));
+  sessionStorage.setItem(key, JSON.stringify({ scope: space.scope, origin }));
+  expect(rememberThread(space, "side", origin)).toBe(false);
+  expect(placement(space, "side")?.scope).toBe("other");
+  expect(placement(space, origin.thread)).toBeUndefined();
+});
+
+for (const denied of ["a", "side"]) it("does not leave half a new link when quota blocks " + denied, () => {
+  const original = Storage.prototype.setItem;
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key.endsWith('"' + denied + '"]')) throw new Error("Full");
+    original.call(this, key, value);
+  });
+  try {
+    expect(rememberThread(space, "side", origin)).toBe(false);
+    expect(placement(space, "side")).toBeUndefined();
+    expect(placement(space, "a")).toBeUndefined();
+  } finally { blocked.mockRestore(); }
+});
+
+it("isolates draft keys by verified viewer, including a missing viewer", () => {
+  const keys = [space, { ...space, user: "other" }, undefined].map(s => draftScope(s, "", origin));
+  expect(new Set(keys).size).toBe(3);
+});
+
+it("lists each member of a stored cycle once and retains its reachable children", () => {
+  for (const [id, parent] of [["a", "b"], ["b", "a"], ["c", "b"]] as const) {
+    localStorage.setItem("cr.thread.v1:" + JSON.stringify([space.user, id]), JSON.stringify({
+      scope: space.scope, origin: { thread: parent, turn: "request" },
+    }));
+  }
+  const { rows, other } = families(space, history);
+  expect(rows.map(row => row.id).sort()).toEqual(["a", "b", "c"]);
+  expect(other.map(row => row.id)).toEqual(["old"]);
 });

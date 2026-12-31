@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
+import { geminiSeat } from "../src/chat/gemini.js";
 import { ChatFailure } from "../src/chat/local.js";
 import { firstObject, leadsAway, linksIn, samePage, unlink, type Ask, type Part, type Seat } from "../src/chat/seats.js";
 import { council, listen, tracksFrom, type Table } from "../src/chat/panel.js";
@@ -8,14 +9,14 @@ let h: Harness, cookie: string;
 type Asked = Ask & { id: string };
 const asked: Asked[] = [];
 let script: (ask: Asked) => AsyncIterable<Part>;
-const ready = { alpha: true, beta: true, gamma: true, local: true };
+const ready = { alpha: true, beta: true, gamma: true, local: true, delta: true, gemini: true };
 const seat = (id: keyof typeof ready, name: string, by: string, web = true): Seat => ({
   id,
   name,
   by,
   web,
   place: id === "local" ? "local" : "cloud",
-  ...(id === "gamma" ? { room: 40_000 } : {}),
+  ...(id === "gamma" ? { room: 40_000, searchOnly: true } : {}),
   ...(id === "alpha" || id === "beta" ? { pictures: true as const } : {}),
   status: async () => (ready[id] ? { ready: true, model: id + "-1" } : { ready: false, note: "Sign in." }),
   ask(ask) {
@@ -28,6 +29,8 @@ const system = (a: Ask) => a.messages.find((m) => m.role === "system")!.content;
 const user = (a: Ask) => a.messages.at(-1)!.content;
 
 beforeAll(async () => {
+  const gemini = geminiSeat(".");
+  const scripted = seat("gemini", gemini.name, gemini.by);
   h = await startHarness({
     chat: {
       model: "",
@@ -36,6 +39,8 @@ beforeAll(async () => {
         seat("beta", "Beta", "Beta Labs"),
         seat("gamma", "Gamma", "Gamma Labs"),
         seat("local", "On this computer", "This computer", false),
+        seat("delta", "Delta", "Gamma Labs"),
+        { ...gemini, status: scripted.status, ask: scripted.ask },
       ],
     },
   });
@@ -63,6 +68,8 @@ test("Chat lists who is at the table and what each one needs", async () => {
     ["beta", "Beta Labs", true, true],
     ["gamma", "Gamma Labs", true, true],
     ["local", "This computer", true, false],
+    ["delta", "Gamma Labs", true, true],
+    ["gemini", "Google", true, true],
   ]);
 });
 
@@ -86,6 +93,8 @@ test("one question goes to the chosen seat only, and the next one carries the co
 
 test("a seat that is missing, signed out or unable is refused by name, never swapped", async () => {
   expect((await ask({ seats: ["nobody"] })).status).toBe(409);
+  expect((await ask({ depth: "deep", seats: ["alpha", "nobody"] })).status).toBe(409);
+  expect(asked).toHaveLength(0);
   const web = await ask({ seats: ["local"], web: true });
   expect(web.error).toContain("cannot search the web");
   expect((await ask({ depth: "council", seats: ["alpha"] })).error).toContain("at least two");
@@ -325,7 +334,7 @@ test("deep research plans, reads in parallel, checks claims with another company
     if (system(a).includes("Check each claim")) yield { moved: "http://www.example.org/Against#top" };
     yield* all(a);
   };
-  const { turn } = await ask({ depth: "deep", seats: ["alpha", "beta"] });
+  const { turn, events } = await ask({ depth: "deep", seats: ["alpha", "beta"] });
   expect(turn.state).toBe("completed");
   expect(together).toBe(2);
   expect(turn.replies.map((r: any) => [r.seat, r.name])).toEqual([
@@ -335,10 +344,68 @@ test("deep research plans, reads in parallel, checks claims with another company
     ["check", "Claim check · Beta"],
   ]);
   expect(turn.answer).toContain("Check these links yourself. They are not in the research notes: https://made-up.example/");
-  expect(turn.answer).toContain("Main claims checked by Beta");
+  expectResearchFooter(turn.answer, events, "Main claims checked by Beta (Beta Labs), a different provider.");
   expect(turn.links.map((l: any) => l.url)).toContain("https://example.org/gap");
   expect(turn.links.map((l: any) => l.url)).not.toContain("https://example.org/against");
   expect(user(asked.at(-1)!)).toContain("page (this address now leads to another site)");
+});
+
+function expectResearchFooter(answer: string, events: string, label: string) {
+  const deltas = [...events.matchAll(/^data: (.*)$/gm)].map(m => JSON.parse(m[1]!)).filter(e => e.kind === "delta" && !e.seat);
+  const footer = deltas.at(-1)?.text;
+  expect(footer).toContain("from the notes below. " + label + "*");
+  expect(answer.endsWith(footer)).toBe(true);
+}
+
+const unusable = "The gap review did not return a usable list of claims.";
+test.each([
+  ["interrupted", undefined, "The gap review failed."],
+  ["malformed", '{"claims":', unusable],
+  ["absent", "{}", unusable],
+  ["wrong type", '{"claims":"Example"}', unusable],
+  ["blank", '{"claims":["  ",null]}', unusable],
+  ["empty", '{"gap":null,"claims":[]}', "The gap review returned no claims."],
+] as const)("research explains why the claim check was skipped (%s)", async (_, response, reason) => {
+  script = async function* (a) {
+    if (!system(a).includes("Name at most one gap")) yield { text: "Example" };
+    else if (response === undefined) {
+      yield { text: '{"claims":["Discard this partial result"]}' };
+      throw new ChatFailure("Gap review interrupted");
+    } else yield { text: response };
+  };
+  const { turn, events } = await ask({ depth: "deep", seats: ["alpha", "gamma"] });
+  expect(turn.state).toBe("completed");
+  expect(asked.some(a => system(a).includes("Check each claim"))).toBe(false);
+  expectResearchFooter(turn.answer, events, "No claim check was completed. " + reason);
+  expect(turn.answer).not.toMatch(/replaced|checked by|Discard this partial result/);
+  expect(user(asked.at(-1)!)).toContain(reason);
+  expect(user(asked.at(-1)!)).not.toContain("Discard this partial result");
+});
+
+test.each([
+  [["alpha"], "self", "alpha", "Self-check by Alpha. No independent review."],
+  [["alpha", "gamma"], "substitute", "alpha", "Alpha replaced Gamma for the claim check. Self-check by Alpha. No independent review."],
+  [["alpha", "gemini"], "self", "alpha", "Self-check by Alpha. No independent review."],
+  [["gemini"], "search", "gemini", "Search results only. Self-check by Gemini. No independent review."],
+  [["gamma"], "search", "gamma", "Search results only. Self-check by Gamma. No independent review."],
+  [["gamma", "delta"], "same", "delta", "Delta replaced Gamma for the claim check. Same-provider review by Delta (Gamma Labs)."],
+  [["alpha", "gamma"], "failed", "alpha", "Alpha replaced Gamma for the claim check. Alpha failed to complete the claim check."],
+  [["alpha", "beta"], "failed", "beta", "Beta failed to complete the claim check."],
+] as const)("research reports the actual check for %j (%s)", async (seats, result, reviewer, label) => {
+  script = async function* (a) {
+    if (system(a).includes("Name at most one gap"))
+      yield { text: '{"claims":["Example"]}' };
+    else if (system(a).includes("Check each claim") && result === "failed") {
+      yield { text: "Partial check" };
+      throw new ChatFailure("Reader unavailable");
+    } else yield { text: "Example" };
+  };
+  const { turn, events } = await ask({ depth: "deep", seats });
+  expect(turn.state).toBe("completed");
+  expect(asked.filter(a => system(a).includes("Check each claim")).map(a => a.id)).toEqual([reviewer]);
+  expectResearchFooter(turn.answer, events, label);
+  expect(turn.answer).not.toMatch(/Main claims checked by|Partial check/);
+  if (result === "failed") expect(user(asked.at(-1)!)).not.toContain("Partial check");
 });
 
 test("Stop ends every seat at once", async () => {

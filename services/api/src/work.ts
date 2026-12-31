@@ -19,7 +19,7 @@ import { type DataLane, admitted, hasLaneAuthority, isLane, laneHoldReason, rais
 import { PR_CLAIM_MS, PUBLISH_SEND_BY_MS } from "./publish-claim.js";
 import { CONFIGURED_KINDS, basisRef, configuredClosure, configuredLane, configuredStillCovered, covers, currentMarking, effectiveLane, endOverride, laneOf, markObject, mostSensitive, storedConfigured, storedSources, type Ref } from "./markings.js";
 import { type Actor, afterCommit, appendEvent, notifyRunActivity } from "./events.js";
-import { noteSameCause } from "./same-cause.js";
+import { clip, noteSameCause } from "./same-cause.js";
 import { RUN_EVENTS_FRAME_MAX_BYTES, RUN_LOG_FRAME_MAX_BYTES, noteRunEvents, notifyRunLog } from "./live-frames.js";
 import { AUTHOR_NOTES, CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, SUMMARY_FILE, SUMMARY_GUIDE, type OpenQuestion, QUESTION_FILE, QUESTION_GUIDE, answerSection, followUpSection, answeredFor, hasPolicyAnswer, openQuestions, policyAnswerOf, questionIn, readAnswer, recordQuestion } from "./questions.js";
 import { adoptHeldRun, enterScramGate, quarantineScramCompletion, refuseIfScrammed, runSubject, scramHolding, scramOfHold, scramRunEnded } from "./scram.js";
@@ -488,8 +488,6 @@ async function outputsOf(q: Db | Tx, runId: string) {
   );
   return r.rows;
 }
-
-/** Output names and digests only: what a decision subject covers, without loading the files. */
 
 export { CHANGE_PATCH, changePatches, patchFiles } from "./change-files.js";
 
@@ -4935,7 +4933,7 @@ export async function office(db: Db, orgId: string) {
           package_id: p.id,
           package_revision: p.revision,
           title,
-          detail: `Run failed: ${String(failed.rows[0].body.error ?? "no detail").slice(0, 200)}`,
+          detail: `Run failed: ${clip(String(failed.rows[0].body.error ?? "no detail"), 500)}`,
           since: String(failed.rows[0].body.finished_at ?? new Date().toISOString()),
         });
       }

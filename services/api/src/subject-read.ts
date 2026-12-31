@@ -134,6 +134,7 @@ export async function latestAuthorRun(q: Db | Tx, id: string, rev: number) {
   );
   return r.rows[0] ?? null;
 }
+/** Output names and digests only: what a decision subject covers, without loading the files. */
 async function outputDigestsOf(q: Db | Tx, runId: string) {
   const r = await q.query<{ name: string; sha256: string }>(
     "select name, sha256 from outputs where run_id = $1 order by name",

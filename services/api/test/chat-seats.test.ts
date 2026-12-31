@@ -8,14 +8,14 @@ let h: Harness, cookie: string;
 type Asked = Ask & { id: string };
 const asked: Asked[] = [];
 let script: (ask: Asked) => AsyncIterable<Part>;
-const ready = { alpha: true, beta: true, gamma: true, local: true };
+const ready = { alpha: true, beta: true, gamma: true, local: true, delta: true };
 const seat = (id: keyof typeof ready, name: string, by: string, web = true): Seat => ({
   id,
   name,
   by,
   web,
   place: id === "local" ? "local" : "cloud",
-  ...(id === "gamma" ? { room: 40_000 } : {}),
+  ...(id === "gamma" ? { room: 40_000, searchOnly: true } : {}),
   ...(id === "alpha" || id === "beta" ? { pictures: true as const } : {}),
   status: async () => (ready[id] ? { ready: true, model: id + "-1" } : { ready: false, note: "Sign in." }),
   ask(ask) {
@@ -36,6 +36,7 @@ beforeAll(async () => {
         seat("beta", "Beta", "Beta Labs"),
         seat("gamma", "Gamma", "Gamma Labs"),
         seat("local", "On this computer", "This computer", false),
+        seat("delta", "Delta", "Gamma Labs"),
       ],
     },
   });
@@ -63,6 +64,7 @@ test("Chat lists who is at the table and what each one needs", async () => {
     ["beta", "Beta Labs", true, true],
     ["gamma", "Gamma Labs", true, true],
     ["local", "This computer", true, false],
+    ["delta", "Gamma Labs", true, true],
   ]);
 });
 
@@ -325,7 +327,7 @@ test("deep research plans, reads in parallel, checks claims with another company
     if (system(a).includes("Check each claim")) yield { moved: "http://www.example.org/Against#top" };
     yield* all(a);
   };
-  const { turn } = await ask({ depth: "deep", seats: ["alpha", "beta"] });
+  const { turn, events } = await ask({ depth: "deep", seats: ["alpha", "beta"] });
   expect(turn.state).toBe("completed");
   expect(together).toBe(2);
   expect(turn.replies.map((r: any) => [r.seat, r.name])).toEqual([
@@ -335,10 +337,43 @@ test("deep research plans, reads in parallel, checks claims with another company
     ["check", "Claim check · Beta"],
   ]);
   expect(turn.answer).toContain("Check these links yourself. They are not in the research notes: https://made-up.example/");
-  expect(turn.answer).toContain("Main claims checked by Beta");
+  expectResearchFooter(turn.answer, events, "Main claims checked by Beta (Beta Labs), a different provider.");
   expect(turn.links.map((l: any) => l.url)).toContain("https://example.org/gap");
   expect(turn.links.map((l: any) => l.url)).not.toContain("https://example.org/against");
   expect(user(asked.at(-1)!)).toContain("page (this address now leads to another site)");
+});
+
+function expectResearchFooter(answer: string, events: string, label: string) {
+  const deltas = [...events.matchAll(/^data: (.*)$/gm)].map(m => JSON.parse(m[1]!)).filter(e => e.kind === "delta" && !e.seat);
+  const footer = deltas.at(-1)?.text;
+  expect(footer).toContain("from the notes below. " + label + "*");
+  expect(answer.endsWith(footer)).toBe(true);
+}
+
+test.each([
+  [["alpha"], "self", "alpha", "Self-check by Alpha. No independent review."],
+  [["alpha", "gamma"], "substitute", "alpha", "Alpha replaced Gamma for the claim check. Self-check by Alpha. No independent review."],
+  [["gamma"], "search", "gamma", "Search results only. Self-check by Gamma. No independent review."],
+  [["gamma", "delta"], "same", "delta", "Delta replaced Gamma for the claim check. Same-provider review by Delta (Gamma Labs)."],
+  [["alpha", "beta"], "absent", undefined, "No claim check was completed. No usable claims were supplied."],
+  [["alpha", "beta"], "missing", undefined, "No claim check was completed. No usable claims were supplied."],
+  [["alpha", "gamma"], "failed", "alpha", "Alpha replaced Gamma for the claim check. Alpha failed to complete the claim check."],
+  [["alpha", "beta"], "failed", "beta", "Beta failed to complete the claim check."],
+] as const)("research reports the actual check for %j (%s)", async (seats, result, reviewer, label) => {
+  script = async function* (a) {
+    if (system(a).includes("Name at most one gap"))
+      yield { text: result === "absent" ? "{}" : result === "missing" ? '{"claims":["  ",null]}' : '{"claims":["Example"]}' };
+    else if (system(a).includes("Check each claim") && result === "failed") {
+      yield { text: "Partial check" };
+      throw new ChatFailure("Reader unavailable");
+    } else yield { text: "Example" };
+  };
+  const { turn, events } = await ask({ depth: "deep", seats });
+  expect(turn.state).toBe("completed");
+  expect(asked.filter(a => system(a).includes("Check each claim")).map(a => a.id)).toEqual(reviewer ? [reviewer] : []);
+  expectResearchFooter(turn.answer, events, label);
+  expect(turn.answer).not.toMatch(/Main claims checked by|Partial check/);
+  if (result === "failed") expect(user(asked.at(-1)!)).not.toContain("Partial check");
 });
 
 test("Stop ends every seat at once", async () => {

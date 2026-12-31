@@ -46,7 +46,10 @@ test("the research preview distinguishes an outside reader, a self-check and sea
   expect(destination("deep", [lead, other], true)).toContain("Planned reviewer for Claude’s report: ChatGPT (different provider)");
   expect(destination("deep", [search, { ...other, by: search.by }], true)).toContain("ChatGPT (same provider)");
   expect(destination("deep", [search], true)).toContain("Gemini (self-check, search results only)");
+  expect(destination("deep", [lead, search, other], true)).toContain("ChatGPT (different provider)");
   const selected = chosen("deep", { deep: ["claude", "chatgpt"], web: true, challenge: false }, [lead, { ...other, ready: false }]);
   expect(destination("deep", selected, true)).toContain("Claude (self-check)");
   expect(destination("deep", selected, true)).not.toContain("ChatGPT");
+  const unavailable = chosen("deep", { deep: ["chatgpt"], web: true, challenge: false }, [lead, { ...other, ready: false }]);
+  expect(destination("deep", unavailable, true)).toBe("");
 });

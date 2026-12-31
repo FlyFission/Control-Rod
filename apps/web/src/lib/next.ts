@@ -6,6 +6,8 @@ export type NextLine = {
   tone: "needs" | "wait" | "block" | "ok";
   text: string;
   command?: string;
+  /** The line describes a running agent, even when its start time is unavailable. */
+  running?: true;
   /** Set on the line of a run that is executing now: when it started, so the card can show the elapsed time. */
   since?: string;
   /** The run a "requeue" line would queue again. */
@@ -92,7 +94,7 @@ export function runLine(run: Run | undefined): NextLine {
   if (!run) return { tone: "wait", text: "Agent working" };
   const label = run.label?.trim();
   if (run.status === "running") {
-    return { tone: "wait", text: label && label.length > 0 ? label : RUN_ROLE_WORD[run.role] ?? "Agent working", ...(run.started_at ? { since: run.started_at } : {}) };
+    return { tone: "wait", running: true, text: label && label.length > 0 ? label : RUN_ROLE_WORD[run.role] ?? "Agent working", ...(run.started_at ? { since: run.started_at } : {}) };
   }
   return { tone: "wait", text: label && label.length > 0 ? label : run.role === "pre-check" ? "Waiting for a free checker" : "Waiting for a free agent" };
 }

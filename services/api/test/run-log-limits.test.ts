@@ -1,3 +1,5 @@
+import { migrate, MIGRATIONS } from "../src/db/migrate.js";
+import { RUN_LOG_CHUNKS_DOWN_SQL } from "../src/db/migrations/035-run-log-chunks.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
 import { type DaemonReply } from "./counted-check.js";
@@ -32,7 +34,7 @@ async function freshRun() {
     const r = await asDaemon(`/runner/runs/${job.run.id}/log`, { lines, ...extra });
     expect(r.statusCode, r.body).toBe(200);
   };
-  const stored = async () => (await h.admin.query<{ log: string[] }>("select log from runs where id = $1", [job.run.id])).rows[0]!.log;
+  const stored = async () => (await h.admin.query<{ log: string[] }>("select log from run_log_snapshots where id = $1", [job.run.id])).rows[0]!.log;
   const read = (headers: Record<string, string> = {}) => asOwner("GET", `/packages/${pkg}/runs/${job.run.id}/log`, undefined, headers);
   return { id: job.run.id, feed, stored, read };
 }
@@ -294,4 +296,101 @@ describe("secrets in a run log", () => {
     expect(got.statusCode).toBe(200);
     expect(JSON.stringify(got.json())).not.toContain(token);
   });
+});
+
+it("appends without rewriting the first batch and restores the same ordered snapshot", async () => {
+  const run = await freshRun();
+  await run.feed(["first", "second"]);
+  const chunks = async () => (await h.admin.query(
+    "select xmin::text, lines from run_log_chunks where run_id = $1 order by first_line", [run.id])).rows;
+  const first = await chunks();
+  await run.feed(["third"]);
+  expect(await chunks()).toEqual([first[0], { xmin: expect.any(String), lines: ["third"] }]);
+  expect((await run.read()).json().lines).toEqual(["first", "second", "third"]);
+});
+
+it("keeps an old log's cursor and masked stream state across the first chunk", async () => {
+  const run = await freshRun();
+  const legacy = ["from an older release", "-----BEGIN OPENSSH PRIVATE KEY-----"];
+  await h.admin.query("update runs set log = $2 where id = $1", [run.id, legacy]);
+  const previous = await run.read();
+  await run.feed(["YWJjZA==", "-----END OPENSSH PRIVATE KEY-----", "done"]);
+  const current = await run.read({ "if-none-match": String(previous.headers.etag) });
+  expect(current.statusCode).toBe(200);
+  expect(current.headers["x-controlrod-log-total"]).toBe("3");
+  expect(current.json().lines[0]).toBe(legacy[0]);
+  expect(current.json().lines.at(-1)).toBe("done");
+  expect(await run.stored()).not.toContain("YWJjZA==");
+});
+
+it("keeps masking subsequent batches after trimming away the opening line", async () => {
+  const run = await freshRun();
+  await run.feed(["-----BEGIN OPENSSH PRIVATE KEY-----"]);
+  for (let i = 0; i < 10; i++) await run.feed(Array(500).fill("YWJjZA=="));
+  await run.feed(["cmVkYWN0", "-----END OPENSSH PRIVATE KEY-----", "done"]);
+  const retained = await run.stored();
+  expect(retained[0]).toBe(LOG_TRIMMED);
+  expect(retained).not.toContain("cmVkYWN0");
+  expect(retained.at(-1)).toBe("done");
+});
+
+describe("upgrading retained logs from migration 034", () => {
+  it("keeps an empty log unconverted until the first nonempty append", async () => {
+    const run = await freshRun();
+    await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+    await migrate(h.admin);
+    await expect(migrate(h.admin, MIGRATIONS.slice(0, -1))).rejects.toThrow("refusing startup");
+    await run.feed([]);
+    expect(await run.stored()).toEqual([]);
+    expect((await h.admin.query("select log_state from runs where id = $1", [run.id])).rows[0].log_state).toBeNull();
+    await run.feed(["first"]);
+    expect(await run.stored()).toEqual(["first"]);
+  });
+
+  it("waits for an old writer, rejects stale appends and preserves the exact bounded suffix", async () => {
+    const run = await freshRun();
+    await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+    const count = MAX_RUN_LOG_BYTES / MAX_RUN_LOG_LINE_BYTES;
+    const history = Array.from({ length: count }, (_, i) => String(i).padEnd(MAX_RUN_LOG_LINE_BYTES, "x"));
+    const append = "update runs set log = log || $2::text[], log_total = log_total + cardinality($2::text[]) where id = $1";
+    const writer = await h.admin.connect();
+    try {
+      await writer.query(append, [run.id, history.slice(0, -2)]);
+      await writer.query("begin");
+      await writer.query(append, [run.id, history.slice(-2, -1)]);
+      const upgrade = migrate(h.admin);
+      try {
+        // Observe the schema lock waiting on this transaction before writing its final line.
+        await expect.poll(async () => (await writer.query(
+          "select exists(select from pg_locks where relation = 'runs'::regclass and mode = 'AccessExclusiveLock' and not granted) as waiting",
+        )).rows[0].waiting, { timeout: 10_000 }).toBe(true);
+        await writer.query(append, [run.id, history.slice(-1)]);
+        await writer.query("commit");
+      } catch (error) {
+        await writer.query("rollback");
+        throw error;
+      } finally {
+        await upgrade;
+      }
+      expect(await run.stored()).toEqual(history);
+      const stale = () => writer.query(append, [run.id, ["stale"]]);
+      await expect(stale()).rejects.toThrow("Stop old API processes");
+      const next = ["after upgrade", "last"];
+      await run.feed(next);
+      await expect(stale()).rejects.toThrow("Stop old API processes");
+      const row = (await writer.query("select log, log_total from runs where id = $1", [run.id])).rows[0];
+      expect(row.log[0]).toContain("Upgrade");
+      expect(Number(row.log_total)).toBe(count + next.length);
+      const expected = [LOG_TRIMMED, ...history.slice(1), ...next];
+      expect(await run.stored()).toEqual(expected);
+      expect(expected.length).toBeLessThanOrEqual(MAX_RUN_LOG_LINES);
+      expect(expected.reduce((n, line) => n + bytes(line), 0)).toBeLessThanOrEqual(MAX_RUN_LOG_BYTES);
+      await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+      expect((await writer.query("select log from runs where id = $1", [run.id])).rows[0].log).toEqual(expected);
+      await migrate(h.admin);
+      expect(await run.stored()).toEqual(expected);
+    } finally {
+      writer.release();
+    }
+  }, 60_000);
 });

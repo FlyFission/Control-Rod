@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export const PLACES = ["/", "/today", "/inbox", "/plant", "/control-room", "/packages", "/registers", "/snapshots",
-  "/setup", "/workflow", "/agents", "/usage", "/records", "/policies", "/floor"];
+  "/setup", "/workflow", "/agents", "/usage", "/decisions", "/records", "/policies", "/floor"];
 
 export const ERROR_PANEL = /could not be shown|stopped answering|something went wrong|unexpected application error/i;
 

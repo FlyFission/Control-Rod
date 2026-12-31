@@ -1,0 +1,195 @@
+import { describe, expect, it } from "vitest";
+import { pkg } from "../../test/fixtures.js";
+import { ACCEPT_ITEM, AGENT, CARDS, CHAIN, event, INBOX, POLICY, PUMP_QUESTION, QUESTION_ITEM } from "../../test/decisionRecords.js";
+import { decisionLog, type LogInput, searchLog } from "./model.js";
+
+const ME = { kind: "human", id: "ben" };
+const waiting = { mine: INBOX.items, others: INBOX.waiting_on_others };
+const read = (over: Partial<LogInput> = {}) => decisionLog({ events: CHAIN, complete: true, waiting, packages: CARDS, ...over });
+const at = (log: ReturnType<typeof read>, seq: number) => log.past.find((e) => e.seqs.includes(seq))!;
+
+describe("the decision log", () => {
+  it("is empty for an empty record", () => {
+    expect(read({ events: [], waiting: { mine: [], others: [] }, packages: [] })).toEqual({ open: [], past: [] });
+  });
+
+  it("puts what waits first, with the question's options, and never lists it as decided", () => {
+    const log = read();
+    expect(log.open.map((e) => e.headline)).toEqual(["Accept this work?", PUMP_QUESTION.question]);
+    const q = log.open[1]!;
+    expect(q.options).toEqual([
+      { ...PUMP_QUESTION.options[0], recommended: true, chosen: false },
+      { ...PUMP_QUESTION.options[1], recommended: false, chosen: false },
+    ]);
+    expect(q.who).toBeUndefined();
+    expect(q.chose).toBeUndefined();
+    expect(at(log, 25)).toBeUndefined();
+  });
+
+  it("says why the policy left a step to a person", () => {
+    expect(read().open[0]!.why).toContain("Control Rod left this to a person: The check passed with a finding, so a person decides.");
+  });
+
+  it("lists past decisions newest first, whatever order the events arrive in, once each", () => {
+    const log = read({ events: [...CHAIN, ...CHAIN].reverse() });
+    expect(log.past.map((e) => e.seqs.at(-1))).toEqual([21, 19, 18, 15, 14, 11, 9, 8, 7, 4, 2, 1]);
+  });
+
+  it("joins a question to its answer and keeps the recommendation the person did not take", () => {
+    const e = at(read(), 4);
+    expect(e).toMatchObject({ kind: "question", state: "decided", chose: "Under the floor", wrote: "Keep it away from the steam line.", who: { hand: "person", id: "ben" }, seqs: [3, 4], runId: "R-8" });
+    expect(e.options!.map((o) => [o.recommended, o.chosen])).toEqual([[true, false], [false, true]]);
+  });
+});
+
+describe("whose hand it was", () => {
+  it("shows a policy answer and policy decisions as the policy's, and says no person chose", () => {
+    const log = read();
+    for (const seq of [9, 11, 14]) expect(at(log, seq).who!.hand).toBe("policy");
+    expect(at(log, 11).why.join(" ")).toContain("Nobody answered for 10 minutes");
+    expect(at(log, 11).why.join(" ")).toContain("No person chose it.");
+    expect(at(log, 14).why.join(" ")).toContain("No person pressed or signed it.");
+  });
+  it("keeps a policy answer the policy's even if the entry names a person", () => {
+    const events = [event(1, "package.question", "WP-1", AGENT, PUMP_QUESTION), event(2, "package.answer", "WP-1", ME, { run: "R-31", choice: 0, by_policy: { rule: "question-timeout" } })];
+    expect(read({ events }).past[0]!.who!.hand).toBe("policy");
+  });
+  it("keeps a person's press the person's when a policy only said how to sign", () => {
+    expect(at(read(), 15)).toMatchObject({ who: { hand: "person", id: "ben" }, underPolicyVersion: 4 });
+  });
+  it("never shows an agent as a person, in an answer or at a gate", () => {
+    const events = [
+      event(1, "package.question", "WP-1", AGENT, PUMP_QUESTION),
+      event(2, "package.answer", "WP-1", AGENT, { run: "R-31", choice: 0 }),
+      event(3, "decision.accept", "WP-1", AGENT, { revision: 1, decision: "DEC-1" }),
+      event(4, "run.independence-override", "R-31", AGENT, { package: "WP-1", revision: 1, reason: "x" }),
+    ];
+    const { past } = read({ events });
+    expect(past.map((e) => e.who!.hand)).toEqual(["agent", "agent"]);
+    expect(searchLog(past, "", "person")).toEqual([]);
+  });
+  it("does not credit a policy when a system entry names none", () => {
+    const [e] = read({ events: [event(1, "decision.release", "WP-1", { kind: "system", id: "control-plane" }, { revision: 0 })] }).past;
+    expect(e!.who!.hand).toBe("system");
+    expect(e!.missing).toContain("The entry names no policy that let Control Rod do this.");
+  });
+});
+
+describe("decisions set aside later", () => {
+  it("keeps both and points each at the other", () => {
+    const log = read();
+    const [released, back] = [at(log, 15), at(log, 18)];
+    expect(released.setAsideBy).toMatchObject({ key: back.key, headline: "Sent back version 1" });
+    expect(back.setsAside.map((r) => r.key)).toEqual([released.key]);
+    expect(released.headline).toBe("Released version 1");
+  });
+  it("leaves the next version's decisions alone", () => {
+    expect(at(read(), 19).setAsideBy).toBeUndefined();
+  });
+  it("replaces a standing setting with the next one for the same project only", () => {
+    const log = read();
+    expect(at(log, 1).setAsideBy!.key).toBe(at(log, 8).key);
+    const other = read({ events: [event(1, "project.autonomy-set", "a", ME, { from: 0, to: 1 }), event(2, "project.autonomy-set", "b", ME, { from: 0, to: 2 })] });
+    expect(other.past.every((e) => !e.setAsideBy)).toBe(true);
+  });
+  it("does not claim that sending work back took an answer back", () => {
+    const events = [event(1, "package.question", "WP-1", AGENT, PUMP_QUESTION), event(2, "package.answer", "WP-1", ME, { run: "R-31", revision: 1, choice: 0 }), event(3, "decision.return", "WP-1", ME, { revision: 1 })];
+    expect(at(read({ events }), 2).setAsideBy).toBeUndefined();
+  });
+  it("shows a question nobody answered as lapsed, replaced by the next one on the card", () => {
+    const events = [event(1, "package.question", "WP-0101", AGENT, { ...PUMP_QUESTION, run: "R-30", question: "First?" }), event(2, "package.question", "WP-0101", AGENT, PUMP_QUESTION), event(3, "package.answer", "WP-0101", ME, { run: "R-31", choice: 0 })];
+    const first = at(read({ events, waiting: { mine: [], others: [] } }), 1);
+    expect(first).toMatchObject({ state: "lapsed", setAsideBy: { headline: PUMP_QUESTION.question } });
+    expect(first.who).toBeUndefined();
+    expect(first.missing).toContain("No answer was recorded, and it is no longer waiting for one.");
+  });
+});
+
+describe("work that changed since", () => {
+  it("flags a stored file that stopped matching", () => {
+    expect(at(read(), 7).since).toEqual({ state: "changed", text: "A stored file stopped matching its recorded digest afterwards (entry 20)." });
+  });
+  it("flags a decision on an earlier version, but not a return for opening the next one", () => {
+    const log = read();
+    expect(at(log, 15).since).toMatchObject({ state: "changed", text: "The card is now version 2. This was about version 1." });
+    expect(at(log, 18).since!.state).toBe("same");
+  });
+  it("flags new output after an override", () => {
+    const events = [event(1, "package.recheck-override", "WP-0102", ME, { revision: 0, reason: "One more." }), event(2, "package.output", "WP-0102", AGENT, { revision: 0, round: 2 })];
+    expect(at(read({ events }), 1).since!.state).toBe("changed");
+  });
+  it("does not call its own aftermath a change", () => {
+    expect(at(read(), 14).since!.state).toBe("same");
+  });
+  it("says it cannot tell when the cards are missing or the card is not listed", () => {
+    expect(at(read({ packages: undefined }), 7).since!.state).toBe("unknown");
+    expect(at(read({ packages: [] }), 7).since!.state).toBe("unknown");
+  });
+});
+
+describe("what it rested on, and what is missing", () => {
+  it("names the check before the decision, on the same version", () => {
+    const log = read();
+    expect(at(log, 7).check).toEqual({ state: "found", seq: 6, outcome: "pass", round: 1, findings: 0, newerWork: false });
+    expect(at(log, 18).check).toMatchObject({ outcome: "fail", findings: 2 });
+    expect(at(log, 2).check).toBeUndefined();
+  });
+  it("says when output came after the check", () => {
+    const events = [event(1, "package.pre-checked", "WP-1", AGENT, { revision: 0, outcome: "pass" }), event(2, "package.output", "WP-1", AGENT, { revision: 0 }), event(3, "decision.accept", "WP-1", ME, { revision: 0 })];
+    expect(at(read({ events }), 3).check).toMatchObject({ newerWork: true });
+  });
+  it("tells no check apart from a check it has not read", () => {
+    const events = [event(9, "decision.accept", "WP-1", ME, { revision: 0 })];
+    expect(read({ events }).past[0]!.check).toEqual({ state: "none" });
+    expect(read({ events, complete: false }).past[0]!.check).toEqual({ state: "not-read" });
+  });
+  it("says so when only the answer has been read", () => {
+    const [e] = read({ events: [event(9, "package.answer", "WP-1", ME, { run: "R-1", choice: 1 })], complete: false }).past;
+    expect(e).toMatchObject({ chose: "Option 2", missing: ["The question is not in the history read so far, only its answer."] });
+  });
+  it("trusts an answer on the chain over an older Inbox read", () => {
+    const log = read({ events: [...CHAIN, event(26, "package.answer", "WP-0101", ME, { run: "R-31", choice: 0 })] });
+    expect(log.open.map((e) => e.kind)).toEqual(["waiting"]);
+    expect(at(log, 26).state).toBe("decided");
+  });
+  it("shows a waiting question whose entry has not been read yet", () => {
+    const log = read({ events: [], complete: false });
+    expect(log.open[1]).toMatchObject({ headline: PUMP_QUESTION.question, at: QUESTION_ITEM.since, seqs: [] });
+  });
+  it("does not call a question closed when the Inbox could not be read", () => {
+    expect(at(read({ waiting: undefined }), 25).missing.at(-1)).toContain("it may still be open");
+  });
+  it("names who an item waits on when it is not the viewer", () => {
+    const log = read({ waiting: { mine: [], others: [{ ...ACCEPT_ITEM, waiting_on: "a mechanical reviewer", reason: "You wrote it." }, QUESTION_ITEM] } });
+    expect(log.open.map((e) => e.waitingOn)).toEqual(["a mechanical reviewer", "someone else"]);
+    expect(log.open[0]!.why).toContain("You wrote it.");
+  });
+  it("survives malformed data", () => {
+    const events = [event(1, "package.question", "WP-1", AGENT, { run: 4, options: [null, 7], recommended: "x" }), event(2, "decision.accept", "WP-1", ME, { revision: "one" }), { ...event(3, "decision.reject", "WP-1", ME), data: undefined } as never];
+    expect(read({ events }).past).toHaveLength(3);
+  });
+  it("ignores events that are not decisions", () => {
+    expect(read({ events: [event(1, "run.reconciled", "R-1", { kind: "daemon", id: "d" }, { package: "WP-1" }), event(2, "package.created", "WP-1", ME)] }).past).toEqual([]);
+  });
+});
+
+describe("search", () => {
+  const { past } = read();
+  it("finds every word, in any order, across question, options, card and person", () => {
+    expect(searchLog(past, "steam NORTH", "all").map((e) => e.seqs.at(-1))).toEqual([4]);
+    expect(searchLog(past, "valve list", "all").map((e) => e.seqs.at(-1))).toEqual([14, 11, 9]);
+    expect(searchLog(past, "no such words", "all")).toEqual([]);
+  });
+  it("narrows by whose hand, by later change and by set aside", () => {
+    expect(searchLog(past, "", "policy").map((e) => e.seqs.at(-1))).toEqual([21, 14, 11, 9]);
+    expect(searchLog(past, "", "changed").map((e) => e.seqs.at(-1))).toEqual([15, 7]);
+    expect(searchLog(past, "", "set-aside").map((e) => e.seqs.at(-1))).toEqual([15, 1]);
+  });
+  it("reads a long record quickly", () => {
+    const events = Array.from({ length: 6000 }, (_, i) => event(i + 1, "decision.release", `WP-${i % 1500}`, i % 2 ? ME : POLICY, { revision: Math.floor(i / 1500), signing_policy: i % 2 ? undefined : "SP-1" }));
+    const start = performance.now();
+    const log = read({ events, packages: Array.from({ length: 1500 }, (_, i) => pkg({ id: `WP-${i}` })) });
+    expect(log.past).toHaveLength(6000);
+    expect(performance.now() - start).toBeLessThan(5000);
+  });
+});

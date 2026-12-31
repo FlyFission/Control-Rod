@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Card, type CardProps } from "../features/board/Card.js";
 import { pkg } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
+import { MARK_LINES } from "./flyfission-mark.js";
 import { WorkingAtom } from "./WorkingAtom.js";
 
 const setHidden = (hidden: boolean) => {
@@ -16,11 +17,13 @@ afterEach(() => {
 const motion = () => document.querySelector(".atom")!.getAttribute("data-motion");
 
 describe("WorkingAtom", () => {
-  it("draws the mark's three orbits, an electron on each, and one nucleus", () => {
+  it("draws the FlyFission mark whole and unchanged, with a light on each of its three orbits, all kept inside its lines", () => {
     render(<WorkingAtom />);
-    expect(document.querySelectorAll(".atom-orbit")).toHaveLength(3);
-    expect(document.querySelectorAll(".atom-electron")).toHaveLength(3);
-    expect(document.querySelectorAll(".atom > circle:not(.atom-glow)")).toHaveLength(1);
+    const lines = (at: string) => [...document.querySelectorAll(`${at} path`)].map((p) => p.getAttribute("d"));
+    expect(lines(".atom-lines")).toEqual(MARK_LINES);
+    expect(lines("clipPath")).toEqual(MARK_LINES);
+    expect(document.querySelectorAll(".atom-nucleus")).toHaveLength(1);
+    expect(document.querySelectorAll(".atom-light[clip-path] .atom-electron")).toHaveLength(3);
   });
 
   it("has a name when given one, is hidden from screen readers beside words, and is never a live region", () => {
@@ -36,7 +39,7 @@ describe("WorkingAtom", () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
     render(<WorkingAtom label="Agent running" />);
     expect(motion()).toBe("still");
-    expect(screen.getByRole("img", { name: "Agent running" }).querySelectorAll(".atom-electron")).toHaveLength(3);
+    expect(screen.getByRole("img", { name: "Agent running" }).querySelectorAll(".atom-lines path")).toHaveLength(MARK_LINES.length);
   });
 
   it("stops in a hidden tab and off screen, and starts again after", () => {

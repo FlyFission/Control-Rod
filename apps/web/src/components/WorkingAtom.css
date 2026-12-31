@@ -1,34 +1,24 @@
-/* The working atom (WorkingAtom.tsx). Only transform and opacity move, so a board of them stays cheap. */
+/* The working atom (WorkingAtom.tsx): the FlyFission mark in its own white. Only transform and opacity move. */
 .atom {
   flex: none;
   vertical-align: middle;
-  color: var(--accent);
+  color: #fff;
+  fill: currentColor;
 }
 .chat-state .atom,
 .bd-next .atom {
   margin: -4px 4px -4px 0;
 }
-.atom-orbit {
-  fill: none;
-  stroke: var(--text-2);
-  stroke-width: 4;
-  opacity: 0.6;
+.atom[data-small] .atom-lines {
+  stroke: currentColor;
+  stroke-width: 5;
 }
-.atom[data-small] .atom-orbit {
-  stroke-width: 8;
-  opacity: 0.55;
+/* Standing still, every line is lit and the mark is whole. At work the lines dim, so the light on them shows. */
+.atom[data-motion="still"] .atom-light {
+  display: none;
 }
-.atom-electron {
-  fill: var(--text);
-  transform: rotate(var(--rest));
-  transform-origin: 0 0;
-}
-.atom-upright {
-  transform: rotate(calc(-1 * var(--rest)));
-  transform-origin: 0 0;
-}
-.atom-wake {
-  fill: currentColor;
+.atom[data-motion="full"] .atom-lines {
+  animation: atom-dim 0.8s ease-out forwards;
 }
 .atom[data-motion="full"] .atom-glow {
   animation: atom-breathe 2.4s ease-in-out infinite alternate;
@@ -36,40 +26,23 @@
 .atom[data-motion="full"] .atom-electron {
   animation: atom-lap var(--lap) linear var(--start) infinite;
 }
-.atom[data-motion="full"] .atom-upright {
-  animation: atom-lap var(--lap) linear var(--start) infinite reverse;
-}
-.atom[data-motion="full"] .atom-dot {
-  animation: atom-depth var(--lap) ease-in-out var(--start) infinite;
+@keyframes atom-dim {
+  to {
+    opacity: 0.45;
+  }
 }
 @keyframes atom-lap {
-  from {
-    transform: rotate(0deg);
-  }
   to {
     transform: rotate(360deg);
   }
 }
-/* An electron is larger on the near half of its lap than on the far half, so the orbits read as tilted rings. */
-@keyframes atom-depth {
-  0%,
-  50% {
-    scale: 1;
-  }
-  25% {
-    scale: 1.15;
-  }
-  75% {
-    scale: 0.75;
-  }
-}
 @keyframes atom-breathe {
   from {
-    opacity: 0.55;
-    transform: scale(0.88);
+    opacity: 0.45;
+    transform: scale(0.85);
   }
   to {
     opacity: 1;
-    transform: scale(1.08);
+    transform: scale(1.1);
   }
 }

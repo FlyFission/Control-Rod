@@ -1,36 +1,41 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { useInstrumentMotion } from "../design/instruments/useInstrumentMotion.js";
+import { MARK_LINES, MARK_NUCLEUS } from "./flyfission-mark.js";
 import "./WorkingAtom.css";
 
-/*
- * The atom from the FlyFission mark, redrawn: three orbits at the mark's own tilts and flatness (an
- * ellipse fitted to each orbit of its outline) around a solid nucleus. In the box -100 to 100.
+/**
+ * The path each electron takes: an ellipse fitted to that orbit of the mark, with the time of one lap
+ * and where on it the electron starts.
  */
-const REACH = 84;
-const FLAT = 0.34;
-/** Each orbit's tilt, the time of one lap, and where its electron rests (and starts) on it. */
 const ORBITS = [
-  { tilt: -88, lap: 3.4, rest: 342 },
-  { tilt: -35.5, lap: 4.1, rest: 152 },
-  { tilt: 34, lap: 4.9, rest: 318 },
+  { x: 478.9, y: 235.5, long: 167.9, flat: 0.319, tilt: -87.9, lap: 3.4, start: 200 },
+  { x: 482.7, y: 241.9, long: 166.9, flat: 0.35, tilt: -35.5, lap: 4.1, start: 20 },
+  { x: 480, y: 249, long: 172.5, flat: 0.348, tilt: 34, lap: 4.9, start: 190 },
 ];
-/** Below this many pixels the lines and dots are drawn heavier, or they blur together. */
+/** Below this many pixels the mark's lines are drawn a little heavier, or they thin out to grey. */
 const SMALL = 32;
 
-/** An electron's wake: a wedge along the orbit that narrows to nothing `turn` degrees behind it. */
-function wake(half: number, turn: number) {
-  const a = (turn * Math.PI) / 180;
-  const arc = `A${REACH} ${REACH} 0 0`;
-  return `M${REACH + half} 0${arc} 0 ${(REACH * Math.cos(a)).toFixed(2)} ${(-REACH * Math.sin(a)).toFixed(2)}${arc} 1 ${REACH - half} 0Z`;
+/** How far an electron's light reaches behind its head, and either side of the orbit (the clip trims it to the line). */
+const WAKE = (120 * Math.PI) / 180;
+const REACH = 30;
+
+/** An even band along the orbit, from the head back to the end of its wake. */
+function band(long: number) {
+  const at = (radius: number) => `${(radius * Math.cos(WAKE)).toFixed(2)} ${(-radius * Math.sin(WAKE)).toFixed(2)}`;
+  const [out, back] = [long + REACH, long - REACH];
+  return `M${out} 0A${out} ${out} 0 0 0 ${at(out)}L${at(back)}A${back} ${back} 0 0 1 ${back} 0Z`;
 }
 
 /**
+ * The FlyFission mark at work: its electrons are light running inside its own lines, and its nucleus
+ * glows. The mark itself never moves or changes shape, and standing still it is simply the mark.
+ *
  * Shown only while an agent is working: the caller renders it then and removes it when the work waits
  * on a person, stalls or ends. With reduced motion, in a hidden tab or off screen it holds still.
  * Beside words that already say the state, leave `label` out and it is hidden from screen readers.
  */
 export function WorkingAtom({ size = 24, label }: { size?: number; label?: string }) {
-  const glow = useId();
+  const id = useId();
   const self = useRef<SVGSVGElement>(null);
   const motion = useInstrumentMotion();
   const [onScreen, setOnScreen] = useState(true);
@@ -40,42 +45,42 @@ export function WorkingAtom({ size = 24, label }: { size?: number; label?: strin
     seen.observe(self.current);
     return () => seen.disconnect();
   }, []);
-  const small = size < SMALL;
-  const dot = small ? 13 : 8.5;
+  const lines = MARK_LINES.map((d) => <path key={d.slice(0, 20)} d={d} />);
   return (
     <svg
       ref={self}
       className="atom"
       width={size}
       height={size}
-      viewBox="-100 -100 200 200"
+      viewBox="299 56 358 358"
       data-motion={onScreen ? motion : "still"}
-      data-small={small || undefined}
+      data-small={size < SMALL || undefined}
       {...(label ? { role: "img", "aria-label": label } : { "aria-hidden": true })}
     >
-      <radialGradient id={glow}>
-        <stop offset="0.2" stopColor="currentColor" stopOpacity="0.7" />
-        <stop offset="0.5" stopColor="currentColor" stopOpacity="0.25" />
+      <radialGradient id={`${id}g`}>
+        <stop offset="0.2" stopColor="currentColor" stopOpacity="0.6" />
+        <stop offset="0.5" stopColor="currentColor" stopOpacity="0.2" />
         <stop offset="1" stopColor="currentColor" stopOpacity="0" />
       </radialGradient>
-      <circle className="atom-glow" r={66} fill={`url(#${glow})`} />
-      {ORBITS.map((o) => (
-        <ellipse key={o.tilt} className="atom-orbit" rx={REACH} ry={REACH * FLAT} transform={`rotate(${o.tilt})`} />
-      ))}
-      <circle r={small ? 19 : 16} fill="currentColor" />
-      {/* Each electron turns on a circle that its orbit flattens; turning back keeps the dot round. */}
-      {ORBITS.map((o) => (
-        <g key={o.tilt} transform={`rotate(${o.tilt}) scale(1 ${FLAT})`} style={{ "--lap": `${o.lap}s`, "--rest": `${o.rest}deg`, "--start": `${(-o.lap * o.rest) / 360}s` } as CSSProperties}>
-          <g className="atom-electron">
-            <path className="atom-wake" d={wake(dot, small ? 48 : 62)} />
-            <g transform={`translate(${REACH} 0)`}>
-              <g className="atom-upright">
-                <circle className="atom-dot" r={dot} transform={`scale(1 ${1 / FLAT})`} />
-              </g>
-            </g>
+      <linearGradient id={`${id}w`} gradientUnits="userSpaceOnUse" x1="168" y1="0" x2={168 * Math.cos(WAKE)} y2={-168 * Math.sin(WAKE)}>
+        <stop offset="0" stopColor="currentColor" stopOpacity="0" />
+        <stop offset="0.07" stopColor="currentColor" />
+        <stop offset="0.3" stopColor="currentColor" />
+        <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+      </linearGradient>
+      <clipPath id={`${id}m`}>{lines}</clipPath>
+      <g transform="translate(482.5 243.7)">
+        <circle className="atom-glow" r="110" fill={`url(#${id}g)`} />
+      </g>
+      <g className="atom-lines">{lines}</g>
+      <ellipse className="atom-nucleus" {...MARK_NUCLEUS} />
+      <g className="atom-light" clipPath={`url(#${id}m)`}>
+        {ORBITS.map((o) => (
+          <g key={o.tilt} transform={`translate(${o.x} ${o.y}) rotate(${o.tilt}) scale(1 ${o.flat})`} style={{ "--lap": `${o.lap}s`, "--start": `${(-o.lap * o.start) / 360}s` } as CSSProperties}>
+            <path className="atom-electron" d={band(o.long)} fill={`url(#${id}w)`} />
           </g>
-        </g>
-      ))}
+        ))}
+      </g>
     </svg>
   );
 }

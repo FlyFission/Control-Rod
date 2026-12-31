@@ -1,10 +1,11 @@
+import { decisionTestView } from "./decisionTestView.js";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CrEvent } from "../../api/types.js";
-import { ACCEPT_ITEM, AGENT, CARDS, cardView, CHAIN, event, INBOX, PUMP_QUESTION } from "../../test/decisionRecords.js";
+import { ACCEPT_ITEM, AGENT, CARDS, CHAIN, event, INBOX, PUMP_QUESTION } from "../../test/decisionRecords.js";
 import { renderPage } from "../../test/render.js";
 import { server } from "../../test/server.js";
 import { DecisionLogPage } from "./DecisionLogPage.js";
@@ -25,7 +26,7 @@ function serve(events: CrEvent[], over: { inbox?: unknown; packages?: unknown } 
     }),
     http.get("*/inbox", () => HttpResponse.json((over.inbox ?? INBOX) as never)),
     http.get("*/packages", () => HttpResponse.json((over.packages ?? CARDS) as never)),
-    http.get("*/packages/:id", ({ params }) => HttpResponse.json(cardView(String(params["id"])) as never)),
+    http.get("*/packages/:id", ({ params }) => HttpResponse.json(decisionTestView(String(params["id"])) as never)),
   );
 }
 const open = async (name: RegExp) => {
@@ -118,7 +119,7 @@ describe("Decisions", () => {
     const box = await screen.findByRole("searchbox", { name: "Search decisions" });
     box.focus();
     await userEvent.keyboard("steam");
-    expect(screen.getByText("1 of 12 decisions match.")).toBeTruthy();
+    expect(screen.getByText("1 of 12 decisions matches.")).toBeTruthy();
     await userEvent.tab();
     await userEvent.tab();
     const row = screen.getByRole("button", { name: /Two routes fit/ });
@@ -216,7 +217,7 @@ describe("decision history evidence", () => {
     await renderPage(<DecisionLogPage />);
     await screen.findByText("Ada Review");
     await userEvent.type(screen.getByRole("searchbox"), "ada MEM-1");
-    expect(screen.getByText("1 of 1 decision match.")).toBeTruthy();
+    expect(screen.getByText("1 of 1 decision matches.")).toBeTruthy();
   });
 
   it("keeps separate question controls for names that previously collided", async () => {
@@ -244,9 +245,9 @@ describe("decision history evidence", () => {
 
   it("shows a policy with no signature without attributing a passkey to the owner", async () => {
     serve([gate({ signing_policy: "SP-demo", policy_version: 2 })], { inbox: NOTHING });
-    const view = cardView(id);
+    const view = decisionTestView(id);
     server.use(http.get("*/packages/:id", () => HttpResponse.json({ ...view, decisions: view.decisions.map(d => ({
-      ...d, assertion: { signature: "" }, signing_policy: { id: "SP-demo", version: 2, signed_by: "Owner" },
+      ...d, actor: person, assertion: { signature: "" }, signing_policy: { id: "SP-demo", version: 2, signed_by: "Owner" },
     })) })));
     await renderPage(<DecisionLogPage />);
     const detail = await open(/Accepted version/);
@@ -276,7 +277,7 @@ describe("decision history evidence", () => {
     const actor = { kind, id: kind === "system" ? "policy:SP-test" : "Ada" };
     const ref = { id: "SP-test", version: 4, signed_by: "Owner" };
     serve([gate({ signing_policy: ref.id, policy_version: 4 }, actor)], { inbox: NOTHING });
-    const view = cardView(id);
+    const view = decisionTestView(id);
     server.use(http.get("*/packages/:id", () => HttpResponse.json({ ...view, decisions: view.decisions.map(d => ({ ...d, actor, kind: "accept", signing_policy: ref })) })));
     await renderPage(<DecisionLogPage />);
     const detail = await open(/Accepted version/);
@@ -305,11 +306,93 @@ it("uses distinct keys for repeated days and same-run questions on different car
 });
 
 it("does not infer an individual signature or press from a missing assertion", async () => {
-  const view = cardView("WP-0102");
+  const view = decisionTestView("WP-0102");
   server.use(http.get("*/packages/:id", () => HttpResponse.json({ ...view, decisions: view.decisions.map(d => ({ ...d, assertion: {} })) })));
   await renderPage(<DecisionLogPage />);
   const b = (await screen.findAllByRole("button", { name: "Accepted version 1" })).at(-1)!;
   await userEvent.click(b);
   await screen.findByText(/The route clears/);
   expect(screen.queryByText(/Signed with a passkey|Pressed\./)).toBeNull();
+});
+
+it.each(["events", "packages", "both"])("withdraws unchanged claims on a late %s failure and restores them on retry", async source => {
+  serve(CHAIN.filter(e => e.seq === 14), { inbox: NOTHING });
+  const { qc } = await renderPage(<DecisionLogPage />);
+  await open(/Accepted version/);
+  await screen.findByText(/The card is still version/);
+  if (source !== "events") server.use(http.get("*/packages", down));
+  if (source !== "packages") server.use(http.get("*/events", down));
+  await Promise.all(["events", "packages"].map(key => qc.invalidateQueries({ queryKey: [key] })));
+  await screen.findByRole("alert");
+  await waitFor(() => expect(screen.queryByText(/The card is still version/)).toBeNull());
+  serve(CHAIN.filter(e => e.seq === 14), { inbox: NOTHING });
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText(/The card is still version/);
+});
+
+it.each([
+  { actor: undefined }, { actor: { kind: "human", id: "other" } }, { subject_digest: undefined },
+  { subject_digest: { algorithm: "sha256", value: "x" } }, { signing_policy: { id: "SP-extra", version: 2 } },
+])("withholds unsupported attribution for %j", async over => {
+  const view = decisionTestView("WP-0102");
+  const e = CHAIN.find(e => e.seq === 7)!;
+  serve([e], { inbox: NOTHING });
+  server.use(http.get("*/packages/:id", () => HttpResponse.json({ decisions: view.decisions.map(d => ({
+    ...d, actor: e.actor, kind: "accept", subject_digest: { algorithm: "sha256", value: "b".repeat(64) }, ...over,
+  })) })));
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  await waitFor(() => expect(detail.queryByText("Reading the decision")).toBeNull());
+  expect(detail.queryAllByText(/Signed with|under SP-extra|The route clears/)).toHaveLength(0);
+});
+
+it("keeps the event policy visible on disagreement", async () => {
+  serve(CHAIN.filter(e => e.seq === 14), { inbox: NOTHING });
+  server.use(http.get("*/packages/:id", () => HttpResponse.json({ decisions: [{ id: "DEC-0004", package_id: "wrong" }] })));
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  await detail.findByText(/disagree/);
+  expect(detail.getByText(/SP-0004, version 4/)).toBeTruthy();
+});
+
+it("keeps partial search coverage explicit when newer and older reads both fail", async () => {
+  const page = Array.from({ length: 500 }, (_, i) =>
+    event(501 - i, i ? "package.viewed" : "decision.release", "WP-0102", AGENT, { revision: 0 }));
+  server.use(http.get("*/events", ({ request }) =>
+    new URL(request.url).searchParams.get("before") === "0" ? HttpResponse.json(page) : down()));
+  await renderPage(<DecisionLogPage />);
+  await screen.findByText(/Older entries could not be read/);
+  await userEvent.type(await screen.findByRole("searchbox"), "absent");
+  expect(screen.getByText(/0 of 1 decision match/)).toBeTruthy();
+  expect(screen.getByText(/Only previously loaded history.*Older decisions are not shown or searched/)).toBeTruthy();
+  serve([...page].reverse(), { inbox: NOTHING });
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await screen.findByText(/whole record/);
+  expect(screen.getByText(/0 of 1 decision match/)).toBeTruthy();
+});
+
+it("keeps the collapsed question intact at a surrogate boundary", async () => {
+  const prefix = "x".repeat(279);
+  serve([event(1, "package.question", "WP-0102", AGENT, { question: prefix + "🔧?" })], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  await userEvent.click(await screen.findByRole("button", { name: prefix + "…" }));
+  expect(screen.getByRole("button", { name: prefix + "🔧?" })).toBeTruthy();
+});
+
+it("can read a legacy policy event without a version, digest or challenge nonce", async () => {
+  const e = CHAIN.find(e => e.seq === 14)!;
+  serve([{ ...e, data: { revision: 0, decision: "DEC-0004", signing_policy: "SP-0004" } }], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  await detail.findByText(/Automatic under SP-0004, version 4/);
+  expect(detail.queryByText(/Signed with a passkey/)).toBeNull();
+});
+
+it("shows the governing verdict and the later inconclusive retry separately", async () => {
+  const check = CHAIN.find(e => e.seq === 6)!;
+  const decision = CHAIN.find(e => e.seq === 7)!;
+  serve([check, { ...check, seq: 7, data: { ...check.data, outcome: "inconclusive" } }, { ...decision, seq: 8 }], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  expect(detail.getByText(/decisive check passed.*entry 6.*inconclusive.*entry 7/)).toBeTruthy();
 });

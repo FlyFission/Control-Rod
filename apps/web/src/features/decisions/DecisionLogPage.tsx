@@ -4,7 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { api } from "../../api/client.js";
 import { AttentionTarget } from "../../components/AttentionTarget.js";
 import { CardLink } from "../../components/CardPanel.js";
-import { ClippedText } from "../../components/ClippedText.js";
+import { ClippedText, headOf } from "../../components/ClippedText.js";
 import { StateMark } from "../../components/StateMark.js";
 import { time } from "../../lib/format.js";
 import { age } from "../../lib/office.js";
@@ -39,7 +39,10 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const domId = (key: string) => `decision-${encodeURIComponent(key)}`;
 
 function historyCoverage(read: DecisionLogRead): string {
-  if (read.newestUnavailable) return read.hasEvents ? "Only previously loaded history is available." : "History unavailable.";
+  if (read.newestUnavailable) {
+    const coverage = read.hasEvents ? "Only previously loaded history is available." : "History unavailable.";
+    return read.complete ? coverage : `${coverage} Older decisions are not shown or searched yet.`;
+  }
   const oldest = dated(read.oldest) ? time(read.oldest) : undefined;
   if (!read.complete) return `${oldest ? `Read back to ${oldest}. ` : ""}Older decisions are not shown or searched yet.`;
   if (!read.hasEvents) return "The record is empty.";
@@ -185,7 +188,7 @@ export function DecisionLogPage() {
                   </form>
                 )}
                 <p role="status" className="muted small dl-count">
-                  {narrowed ? `${found.length} of ${plural(past.length, "decision")} match.` : past.length > 0 ? `${plural(past.length, "decision")}, newest first.` : ""}
+                  {narrowed ? `${found.length} of ${plural(past.length, "decision")} ${found.length === 1 ? "matches" : "match"}.` : past.length > 0 ? `${plural(past.length, "decision")}, newest first.` : ""}
                 </p>
                 {past.length === 0 && !read.newestUnavailable && (
                   <p className="muted">{read.complete ? "No decision is recorded yet. The first card you release, or the first question you answer, starts the log." : "No decision is in the history read so far."}</p>
@@ -269,6 +272,8 @@ function handWords(e: LogEntry, names: ReadonlyMap<string, string>): string {
   if (!e.who) return "No answer recorded";
   const id = names.get(e.who.id) ?? e.who.id;
   switch (e.who.hand) {
+    case "unknown":
+      return "Attribution unavailable";
     case "person":
       return id;
     case "policy":
@@ -301,7 +306,7 @@ function PastEntry({ entry: e, names, open, onToggle, onGoTo }: { entry: LogEntr
         <div className="dl-top">
           <h4>
             <button type="button" id={id} className="dl-open" aria-describedby={e.card ? `${id}-card` : undefined} aria-expanded={open} aria-controls={`${id}-more`} onClick={onToggle}>
-              {e.headline.length > HEADLINE_CHARS && !open ? `${e.headline.slice(0, HEADLINE_CHARS).trimEnd()}…` : e.headline}
+              {e.headline.length > HEADLINE_CHARS && !open ? `${headOf(e.headline, HEADLINE_CHARS).trimEnd()}…` : e.headline}
             </button>
           </h4>
           <span className="dl-who small">
@@ -368,10 +373,10 @@ const checkWords = (c: CheckBasis): string => {
   if (c.state === "none") return "No check is recorded on this version before it.";
   if (c.state === "not-read") return "No check is in the history read so far. Look further back to be sure.";
   const outcome = c.outcome === "pass" ? "passed" : c.outcome === "fail" ? "failed" : c.outcome;
-  const parts = [`The last check before it ${c.outcome === "pass" || c.outcome === "fail" ? outcome : `came back ${outcome}`}`];
+  const parts = [`${c.retrySeq ? "The decisive check" : "The last check before it"} ${c.outcome === "pass" || c.outcome === "fail" ? outcome : `came back ${outcome}`}`];
   if (c.findings !== undefined) parts.push(` with ${c.findings === 0 ? "no findings" : plural(c.findings, "finding")}`);
   if (c.round !== undefined) parts.push(`, in round ${c.round}`);
-  return `${parts.join("")} (entry ${c.seq}).${c.newerWork ? " New output came after that check and before this decision, so the check did not cover it." : ""}`;
+  return `${parts.join("")} (entry ${c.seq}).${c.retrySeq ? ` A later check was inconclusive (entry ${c.retrySeq}).` : ""}${c.newerWork ? " New output came after that check and before this decision, so the check did not cover it." : ""}`;
 };
 
 function Refs({ refs, onGoTo }: { refs: EntryRef[]; onGoTo: (key: string) => void }) {
@@ -380,7 +385,7 @@ function Refs({ refs, onGoTo }: { refs: EntryRef[]; onGoTo: (key: string) => voi
       {refs.map((r) => (
         <li key={r.key}>
           <button type="button" className="dl-ref" onClick={() => onGoTo(r.key)}>
-            {r.headline.length > 90 ? `${r.headline.slice(0, 90).trimEnd()}…` : r.headline}
+            {r.headline.length > 90 ? `${headOf(r.headline, 90).trimEnd()}…` : r.headline}
           </button>{" "}
           <span className="muted small">{timestamp(r.at)}</span>
         </li>
@@ -403,7 +408,7 @@ function Detail({ entry: e, names, onGoTo }: { entry: LogEntry; names: ReadonlyM
         </Row>
       )}
       {e.provenance && <Row term="How"><p>{e.provenance}</p></Row>}
-      {e.policyId && !e.decisionId && <PolicyRef entry={e} />}
+      {e.policyId && <PolicyRef entry={e} />}
       {e.decisionId && e.card && <GateRecord entry={e} cardId={e.card.id} decisionId={e.decisionId} />}
       {e.options && (
         <Row term="Options">
@@ -450,7 +455,7 @@ function Detail({ entry: e, names, onGoTo }: { entry: LogEntry; names: ReadonlyM
           {e.seqs.length === 1 ? "Entry" : "Entries"} {e.seqs.join(" and ")} on the <Link to="/records">event chain</Link>
           {e.askedAt && e.state === "decided" ? `, asked ${timestamp(e.askedAt)}` : ""}.
         </p>
-        {e.subjectDigest && <p className="mono small dl-digest">sha256:{e.subjectDigest}</p>}
+        {e.subjectDigest && <p className="mono small dl-digest">{e.subjectDigest.length === 96 ? "sha384" : "sha256"}:{e.subjectDigest}</p>}
         {(e.decisionId || e.runId) && <p className="mono small muted dl-digest">{[e.decisionId, e.runId].filter(Boolean).join(" ")}</p>}
       </Row>
     </dl>
@@ -474,24 +479,30 @@ function PolicyRef({ entry }: { entry: LogEntry }) {
 function GateRecord({ entry: e, cardId, decisionId }: { entry: LogEntry; cardId: string; decisionId: string }) {
   const q = useQuery({ queryKey: ["package", cardId], queryFn: () => api.packageView(cardId) });
   if (q.isLoading) return <Row term="Reason"><p className="muted">Reading the decision</p></Row>;
-  const d = q.data?.decisions?.find((x) => x.id === decisionId);
+  const d = Array.isArray(q.data?.decisions) ? q.data.decisions.find(x => x?.id === decisionId) : undefined;
   if (!d)
     return (
-      <>
-        {e.policyId && <PolicyRef entry={e} />}
-        <Row term="Reason">
-          <p>{q.isError ? "The decision's own record could not be read, so its reason and signature are not shown." : `The card holds no decision ${decisionId}, so its reason and signature are not shown.`}</p>
-        </Row>
-      </>
+      <Row term="Reason">
+        <p>{q.isError ? "The decision's own record could not be read, so its reason and signature are not shown." : `The card holds no decision ${decisionId}, so its reason and signature are not shown.`}</p>
+      </Row>
     );
   const policy = d.signing_policy;
   const actorKind = e.who?.hand === "person" ? "human" : e.who?.hand === "policy" ? "system" : e.who?.hand;
-  const actorMismatch = d.actor && (d.actor.id !== e.who?.id || d.actor.kind !== actorKind);
-  const policyMismatch = (e.policyId && e.policyId !== policy?.id) ||
-    (e.underPolicyVersion !== undefined && e.underPolicyVersion !== policy?.version);
-  if (d.package_id !== cardId || d.package_revision !== e.card?.revision || (d.kind && d.kind !== e.kind) ||
-      (e.subjectDigest && d.subject_digest && d.subject_digest.value !== e.subjectDigest) || actorMismatch || policyMismatch) {
-    return <Row term="Reason"><p>The card and event disagree. The reason and signing details are unavailable.</p></Row>;
+  const digest = d.subject_digest;
+  const policyMismatch = policy?.id !== e.policyId ||
+    (e.underPolicyVersion !== undefined && e.underPolicyVersion !== policy?.version) ||
+    (policy !== undefined && (!e.policyId || !Number.isSafeInteger(policy?.version) || policy.version < 1));
+  if (d.package_id !== cardId || d.package_revision !== e.card?.revision || d.kind !== e.kind ||
+      d.actor?.id !== e.who?.id || d.actor?.kind !== actorKind || policyMismatch ||
+      (e.subjectDigest && digest?.value !== e.subjectDigest)) {
+    return <Row term="Reason"><p>The card and event disagree or are incomplete. The reason and signing details are unavailable.</p></Row>;
+  }
+  const validDigest = typeof digest?.value === "string" && (
+    (digest.algorithm === "sha256" && /^[0-9a-f]{64}$/.test(digest.value)) ||
+    (digest.algorithm === "sha384" && /^[0-9a-f]{96}$/.test(digest.value))
+  );
+  if (e.invalidGateEvidence || !d.actor?.id || e.who?.hand === "unknown" || !validDigest) {
+    return <Row term="Reason"><p>The decision record is incomplete. The reason and signing details are unavailable.</p></Row>;
   }
   const signature = d.assertion?.signature;
   const signed = typeof signature === "string" && signature.trim() !== "";
@@ -499,7 +510,7 @@ function GateRecord({ entry: e, cardId, decisionId }: { entry: LogEntry; cardId:
   if (policy?.id && Number.isInteger(policy.version) && (e.who?.hand === "person" || e.who?.hand === "policy")) {
     const action = e.who.hand === "person" ? "Pressed" : "Automatic";
     const evidence = signed
-      ? `Policy signature recorded${policy.signed_by ? ` for ${policy.signed_by}` : ""}.`
+      ? `Policy signature recorded${typeof policy.signed_by === "string" && policy.signed_by.trim() ? ` for ${policy.signed_by}` : ""}.`
       : signature === "" ? "No policy signature recorded." : "Policy signature unavailable.";
     method = `${action} under ${policy.id}, version ${policy.version}. ${evidence}`;
   } else if (!policy && e.who?.hand === "person") {
@@ -509,7 +520,7 @@ function GateRecord({ entry: e, cardId, decisionId }: { entry: LogEntry; cardId:
   return (
     <>
       <Row term="Reason">
-        <p className="dl-wrote">{d.reason ? <ClippedText text={d.reason} limit={TEXT_CHARS} what="of the reason" /> : "No reason was written."}</p>
+        <p className="dl-wrote">{typeof d.reason === "string" && d.reason ? <ClippedText text={d.reason} limit={TEXT_CHARS} what="of the reason" /> : "No reason was written."}</p>
       </Row>
       <Row term="How"><p>{method}</p></Row>
     </>

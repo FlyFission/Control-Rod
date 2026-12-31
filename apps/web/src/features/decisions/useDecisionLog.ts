@@ -77,17 +77,19 @@ export function useDecisionLog(): DecisionLogRead {
       decisionLog({
         events,
         complete,
-        current: !fresh.isError && !inbox.isError,
+        eventsCurrent: fresh.isSuccess,
+        inboxCurrent: inbox.isSuccess,
+        packagesCurrent: packages.isSuccess,
         waiting: inbox.data && { mine: inbox.data.items, others: inbox.data.waiting_on_others },
         packages: packages.data,
       }),
-    [events, complete, fresh.isError, inbox.isError, inbox.data, packages.data],
+    [events, complete, fresh.isSuccess, inbox.isSuccess, packages.isSuccess, inbox.data, packages.data],
   );
 
   const problems = [
-    ...(inbox.isError ? [inbox.data ? "What waits now could not be refreshed, so the open list may be out of date." : "What waits now could not be read, so open decisions are missing here."] : []),
+    ...(inbox.isError ? [inbox.data ? "The Inbox could not be refreshed. Open decisions may be out of date." : "The Inbox could not be read, so open decisions are missing here."] : []),
     ...(fresh.isError ? ["The newest entries could not be read, so the latest decisions may be missing."] : []),
-    ...(packages.isError ? ["The cards could not be read, so titles and later changes may be missing."] : []),
+    ...(packages.isError ? [packages.data ? "The cards could not be refreshed. Titles and versions may be out of date." : "The cards could not be read, so titles and later changes may be missing."] : []),
     ...(isFetchNextPageError ? ["Older entries could not be read."] : []),
   ];
   const retry = () => {

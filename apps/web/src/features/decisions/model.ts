@@ -13,7 +13,7 @@ import type { AgentQuestion, AttentionItem, CrEvent, WorkPackage } from "../../a
  */
 
 /** Whose hand made a decision. */
-export type Hand = "person" | "policy" | "system" | "agent";
+export type Hand = "person" | "policy" | "system" | "agent" | "unknown";
 
 export interface Who {
   hand: Hand;
@@ -60,7 +60,7 @@ export interface LogCard {
 
 /** The check recorded before a decision on the same version. */
 export type CheckBasis =
-  | { state: "found"; seq: number; outcome: string; round?: number; findings?: number; newerWork: boolean; runtime?: string }
+  | { state: "found"; seq: number; outcome: string; round?: number; retrySeq?: number; findings?: number; newerWork: boolean; runtime?: string }
   /** All of the history was read and holds none. */
   | { state: "none" }
   | { state: "unknown-version" }
@@ -111,6 +111,7 @@ export interface LogEntry {
   /** The recorded decision's id, to read its reason and signature from the card. */
   decisionId?: string;
   subjectDigest?: string;
+  invalidGateEvidence?: boolean;
   check?: CheckBasis;
   since?: Since;
   setAsideBy?: EntryRef;
@@ -125,7 +126,9 @@ export interface LogInput {
   /** Whether `events` reaches the first entry of the chain. */
   complete: boolean;
   /** False when a refresh failed and later evidence may be missing. */
-  current?: boolean;
+  eventsCurrent?: boolean;
+  inboxCurrent?: boolean;
+  packagesCurrent?: boolean;
   /** Undefined while the Inbox could not be read. */
   waiting?: { mine: readonly AttentionItem[]; others: readonly AttentionItem[] } | undefined;
   /** Undefined while the cards could not be read. */
@@ -139,8 +142,8 @@ export interface DecisionLog {
 
 type Data = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
-const int = (v: unknown): number | undefined => (typeof v === "number" && Number.isInteger(v) ? v : undefined);
-const revisionOf = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+const int = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
+const revisionOf = int;
 const dataOf = (e: CrEvent): Data => ((e as { data?: unknown }).data ?? {}) as Data;
 /** Revision 0 is version 1, as the Board counts them. */
 const version = (revision: number) => `version ${revision + 1}`;
@@ -148,8 +151,10 @@ const onVersion = (revision: number | undefined) => (revision === undefined ? ""
 
 /** Whose hand an event records. A policy named on the entry wins over any other reading. */
 export function whoOf(e: Pick<CrEvent, "actor">, byPolicy: boolean): Who {
-  const { kind, id } = e.actor;
+  const kind = e.actor?.kind;
+  const id = str(e.actor?.id) ?? "";
   if (byPolicy) return { hand: "policy", id };
+  if (!id || !["human", "system", "agent"].includes(kind)) return { hand: "unknown", id };
   if (kind === "human") return { hand: "person", id };
   return { hand: kind === "agent" ? "agent" : "system", id };
 }
@@ -167,7 +172,14 @@ const RESTS_ON_CHECK: ReadonlySet<EntryKind> = new Set(["accept", "accept-with-f
 /** Decisions about the work as it was, which later work on the same version overtakes. */
 const RESTS_ON_WORK: ReadonlySet<EntryKind> = new Set(["accept", "accept-with-findings", "independence-override", "recheck-override", "confirm"]);
 /** Events that mean the work itself moved. */
-const WORK_MOVED: ReadonlySet<string> = new Set(["package.output", "package.edited", "preparation.edited", "preparation.resolved", "preparation.basis-refreshed"]);
+const WORK_MOVED = new Map([
+  ["package.output", "New output was recorded"],
+  ["package.edited", "The card was edited"],
+  ["preparation.revised", "Preparation was revised"],
+  ["preparation.edited", "Preparation was edited"],
+  ["preparation.resolved", "A preparation issue was resolved"],
+  ["preparation.basis-refreshed", "The preparation basis was refreshed"],
+]);
 /** Decisions that end the version they are made on, and with it what was decided on that version. */
 const ENDS_VERSION: ReadonlySet<EntryKind> = new Set(["return", "reject"]);
 
@@ -206,7 +218,9 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
   const revision = int(q?.["revision"]) ?? int(a?.["revision"]);
   const runId = str(q?.["run"]) ?? str(a?.["run"]);
   const marker = a?.["by_policy"] as Data | undefined;
-  const policy = marker?.["rule"] === "recommended-after-timeout" || marker?.["rule"] === "question-timeout" ? marker : undefined;
+  const rule = str(marker?.["rule"]);
+  const policy = rule ? marker : undefined;
+  const ambiguous = marker != null && !rule;
   const ref = policy?.["policy"] as Data | undefined;
   const policyId = str(ref?.["id"]) ?? str(ref);
   const policyVersion = int(ref?.["version"]);
@@ -214,15 +228,17 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
   const missing: string[] = [];
   const reason = str(q?.["reason"]);
   if (reason) why.push(`The agent's reason: ${reason}`);
-  if (policy) {
+  if (policy && (rule === "recommended-after-timeout" || rule === "question-timeout")) {
     const waited = int(policy["waited_seconds"]);
     why.push(`Nobody answered${waited === undefined ? " in time" : ` for ${minutes(waited)}`}, so Control Rod took the option the agent recommended. No person chose it.`);
-  }
+  } else if (rule) why.push(`Control Rod recorded policy rule ${rule} for this answer.`);
   if (q === undefined) missing.push("The question is not in the history read so far, only its answer.");
+  else if (q["recommended"] != null && (recommended === undefined || !options[recommended])) missing.push("The recorded recommendation does not identify an option.");
   else if (recommended === undefined) missing.push("The agent recommended no option.");
-  const chosen = choice === undefined ? undefined : (options[choice]?.label ?? `Option ${choice + 1}`);
+  const chosen = choice === undefined ? undefined : (options[choice]?.label ?? (q === undefined ? `Option ${choice + 1}` : undefined));
   const wrote = str(a?.["text"]);
-  if (answer && chosen === undefined && !wrote) missing.push("What was answered was not recorded.");
+  if (a?.["choice"] != null && !chosen) missing.push("The recorded choice does not identify an option.");
+  else if (answer && chosen === undefined && !wrote) missing.push("What was answered was not recorded.");
   return {
     key: `question:${answer?.seq ?? asked?.seq}`,
     kind: "question",
@@ -235,7 +251,7 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
     ...(options.length ? { options } : {}),
     ...(policyId ? { policyId } : {}),
     ...(policyVersion !== undefined ? { underPolicyVersion: policyVersion } : {}),
-    ...(answer ? { who: whoOf(answer, policy !== undefined) } : {}),
+    ...(answer ? { who: ambiguous ? { hand: "unknown" as const, id: "" } : whoOf(answer, policy !== undefined) } : {}),
     at: answer?.at ?? asked?.at ?? since ?? "",
     ...(asked ? { askedAt: asked.at } : {}),
     card: { id: card, ...(revision !== undefined ? { revision } : {}) },
@@ -264,8 +280,11 @@ function actEntry(e: CrEvent): LogEntry | null {
   if (gate) {
     const policy = str(d["signing_policy"]);
     const policyVersion = int(d["policy_version"]);
-    const who = whoOf(e, policy !== undefined && e.actor.kind === "system");
+    const who = whoOf(e, policy !== undefined && e.actor?.kind === "system");
     const decisionId = str(d["decision"]);
+    const invalidGateEvidence = (d["subject_digest"] !== undefined && !digest) ||
+      (d["signing_policy"] !== undefined && !policy) ||
+      (d["policy_version"] !== undefined && (!policy || !policyVersion));
     return {
       ...base,
       kind: gate.kind,
@@ -277,12 +296,13 @@ function actEntry(e: CrEvent): LogEntry | null {
       ...(policy && policyVersion !== undefined ? { underPolicyVersion: policyVersion } : {}),
       ...card(e.subject),
       ...(decisionId ? { decisionId } : {}),
+      ...(invalidGateEvidence ? { invalidGateEvidence } : {}),
       ...bound,
     };
   }
 
   // Every other act counts only as a person's: a daemon settling a run, for one, is not a decision.
-  if (e.actor.kind !== "human") return null;
+  if (e.actor?.kind !== "human") return null;
   const who = whoOf(e, false);
   const because = reason ? [reason] : [];
   const noReason = reason ? [] : ["No reason was recorded."];
@@ -352,6 +372,7 @@ const OFFERED: Record<string, string> = {
 
 function waitingEntry(item: AttentionItem, asked: CrEvent | undefined, theirs: boolean): LogEntry {
   const q = item.question as AgentQuestion | undefined;
+  const revision = revisionOf(item.package_revision);
   const common = {
     state: "open" as const,
     at: item.since,
@@ -362,7 +383,7 @@ function waitingEntry(item: AttentionItem, asked: CrEvent | undefined, theirs: b
   };
   if (item.kind === "question" && q) {
     const e = questionEntry(q.package_id, q as unknown as Data, asked, undefined, item.since);
-    return { ...e, ...common, key: JSON.stringify(["question", q.package_id, q.run_id]), runId: q.run_id, card: { id: q.package_id, title: item.title, revision: q.revision }, why: [...e.why, ...(theirs && item.reason ? [item.reason] : [])] };
+    return { ...e, ...common, key: JSON.stringify(["question", q.package_id, q.run_id]), runId: q.run_id, card: { id: q.package_id, ...e.card, title: item.title }, why: [...e.why, ...(theirs && item.reason ? [item.reason] : [])] };
   }
   const offered = (item.decisions ?? []).flatMap((c) => (OFFERED[c] ? [{ label: OFFERED[c], recommended: false, chosen: false }] : []));
   return {
@@ -373,7 +394,7 @@ function waitingEntry(item: AttentionItem, asked: CrEvent | undefined, theirs: b
     why: [item.detail, ...(theirs && item.reason ? [item.reason] : [])].filter(Boolean),
     missing: [],
     ...(offered.length ? { options: offered } : {}),
-    ...(item.package_id ? { card: { id: item.package_id, title: item.title, ...(item.package_revision !== undefined ? { revision: item.package_revision } : {}) } } : {}),
+    ...(item.package_id ? { card: { id: item.package_id, title: item.title, ...(revision !== undefined ? { revision } : {}) } } : {}),
     seqs: [],
     ...(item.subject_digest ? { subjectDigest: item.subject_digest.value } : {}),
   };
@@ -411,9 +432,24 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
   const at = lastSeq(e);
   const revision = e.card?.revision;
   if (revision === undefined) return { state: "unknown-version" };
-  const same = onCard.filter((x) => x.seq < at && revisionOf(dataOf(x)["revision"]) === revision);
-  const check = same.filter((x) => x.type === "package.pre-checked").at(-1);
-  if (!check) return { state: complete ? "none" : "not-read" };
+  const same = onCard.filter(x => x.seq < at && revisionOf(dataOf(x)["revision"]) === revision);
+  const latest = same.findLast(x => x.type === "package.pre-checked");
+  if (!latest) return { state: complete ? "none" : "not-read" };
+  // The event stream records the round, not the deliverable digest. Never cross an output boundary.
+  let check = latest;
+  const attempt = dataOf(latest);
+  const latestRound = int(attempt["round"]);
+  if (attempt["outcome"] === "inconclusive" && latestRound) {
+    for (let i = onCard.indexOf(latest) - 1; i >= 0; i--) {
+      const previous = onCard[i]!;
+      if (WORK_MOVED.has(previous.type)) break;
+      if (previous.type !== "package.pre-checked") continue;
+      const data = dataOf(previous);
+      if (data["revision"] !== revision || data["round"] !== latestRound) break;
+      if (data["outcome"] === "pass" || data["outcome"] === "fail") check = previous;
+      if (data["outcome"] !== "inconclusive") break;
+    }
+  }
   const d = dataOf(check);
   const round = int(d["round"]);
   const findings = int(d["findings"]);
@@ -430,6 +466,7 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
   return {
     state: "found",
     seq: check.seq,
+    ...(check !== latest ? { retrySeq: latest.seq } : {}),
     outcome: str(d["outcome"]) ?? "outcome not recorded",
     ...(round !== undefined ? { round } : {}),
     ...(findings !== undefined ? { findings } : {}),
@@ -438,28 +475,42 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
   };
 }
 
-function sinceThen(e: LogEntry, onCard: readonly CrEvent[], packages: LogInput["packages"]): Since {
+function sinceThen(e: LogEntry, onCard: readonly CrEvent[], packages: LogInput["packages"], eventsCurrent: boolean, packagesCurrent: boolean): Since {
   const { id, revision } = e.card!;
-  if (!packages) return { state: "unknown", text: "The cards could not be read, so this cannot say whether the work changed." };
-  const now = packages.find((p) => p.id === id);
-  if (!now) return { state: "unknown", text: "The card is not in the list of cards, so this cannot say whether the work changed." };
-  if (revision === undefined && !RESTS_ON_WORK.has(e.kind)) return { state: "unknown", text: "The entry does not record a version, so this cannot say whether the work changed." };
-  // Sending work back is what opens the next version, so that alone is not a later change.
-  if (e.kind === "return" && revision !== undefined && now.revision === revision + 1) return { state: "same", text: `Sending it back opened ${version(now.revision)}, and the card is still on it.` };
-  if (revision !== undefined && now.revision > revision) return { state: "changed", text: `The card is now ${version(now.revision)}. This was about ${version(revision)}.` };
-  if (RESTS_ON_WORK.has(e.kind)) {
-    const later = onCard.filter((x) => x.seq > lastSeq(e));
-    const mismatch = later.find((x) => x.type === "output.mismatch");
-    if (mismatch) return { state: "changed", text: `A stored file stopped matching its recorded digest afterwards (entry ${mismatch.seq}).` };
-    const moved = later.find((x) => WORK_MOVED.has(x.type));
-    if (moved) return { state: "changed", text: `The work changed afterwards (entry ${moved.seq}, ${moved.type === "package.output" ? "new output" : "an edit"}).` };
-    return { state: "same", text: revision === undefined ? "No later change to the work is recorded." : `The card is still ${version(revision)}, and no later change to the work is recorded.` };
+  const now = revisionOf(packages?.find(p => p.id === id)?.revision);
+  const returned = e.kind === "return" && revision !== undefined;
+  const expected = returned ? revision + 1 : revision;
+  if (revision !== undefined && now !== undefined && expected !== undefined && now > expected) {
+    const when = packagesCurrent ? "is now" : "had reached";
+    return { state: "changed", text: `The card ${when} ${version(now)}. This was about ${version(revision)}.` };
   }
-  return { state: "same", text: `The card is still ${version(revision!)}.` };
+  // Recorded changes survive missing or stale card reads. Preparation has its own revision counter.
+  let uncertainMismatch = false;
+  if (RESTS_ON_WORK.has(e.kind) || returned) {
+    for (const x of onCard) {
+      if (x.seq <= lastSeq(e)) continue;
+      const rev = revisionOf(dataOf(x)["revision"]);
+      if (x.type === "output.mismatch" && rev === undefined) uncertainMismatch = true;
+      if (x.type === "output.mismatch" && revision !== undefined && rev === revision && !returned)
+        return { state: "changed", text: `A stored file stopped matching its recorded digest afterwards (entry ${x.seq}).` };
+      if (rev !== undefined && expected !== undefined && rev < expected) continue;
+      if (x.type === "decision.return")
+        return { state: "changed", text: `The work was sent back (entry ${x.seq}).` };
+      const change = WORK_MOVED.get(x.type);
+      if (change) return { state: "changed", text: `${change} afterwards (entry ${x.seq}).` };
+    }
+  }
+  if (revision === undefined) return { state: "unknown", text: "The entry does not record a version, so this cannot say whether the work changed." };
+  if (uncertainMismatch || !packagesCurrent || !eventsCurrent || now === undefined || now !== expected)
+    return { state: "unknown", text: "The available records cannot confirm whether the work changed." };
+  if (returned) return { state: "same", text: `Sending it back opened ${version(now)}, and the card is still on it.` };
+  return { state: "same", text: RESTS_ON_WORK.has(e.kind)
+    ? `The card is still ${version(revision)}, and no later change to the work is recorded.`
+    : `The card is still ${version(revision)}.` };
 }
 
 const INVALIDATES_SKIP = new Set([
-  ...WORK_MOVED, "output.mismatch", "package.pre-checked", "package.revising", "package.recheck-override",
+  ...WORK_MOVED.keys(), "output.mismatch", "package.pre-checked", "package.revising", "package.recheck-override",
   "package.claimed", "package.tests", "run.queued", "run.requeued", "run.started", "run.independence-override",
 ]);
 
@@ -507,6 +558,7 @@ function skippedSteps(packages: LogInput["packages"]) {
     }
     const skip = pending.get(id);
     if (!skip) return;
+    if (e.type === "output.mismatch" && revisionOf(d["revision"]) !== skip.revision) return;
     if (e.type.startsWith("decision.")) {
       if (entry?.decisionId && entry.who?.hand === "person" && entry.kind === skip.step &&
           entry.card?.revision === skip.revision && (!entry.policyId || entry.policyId === skip.policy)) {
@@ -549,7 +601,7 @@ function addReason(entry: LogEntry, detail: string): void {
   entry.why = reasons;
 }
 
-export function decisionLog({ events, complete, current = true, waiting, packages }: LogInput): DecisionLog {
+export function decisionLog({ events, complete, eventsCurrent = true, inboxCurrent = true, packagesCurrent = true, waiting, packages }: LogInput): DecisionLog {
   const valid = events.filter((e) => Number.isSafeInteger(e?.seq) && e.seq > 0 && typeof e.type === "string");
   const chain = [...new Map(valid.map((e) => [e.seq, e])).values()].sort((a, b) => a.seq - b.seq);
   const byCard = new Map<string, CrEvent[]>();
@@ -565,9 +617,9 @@ export function decisionLog({ events, complete, current = true, waiting, package
       else byCard.set(e.subject, [e]);
     }
     if (e.type === "package.question") asked.set(runKey(e), e);
-    else if (e.type === "package.answer" && e.actor?.kind) answered.set(runKey(e), e);
+    else if (e.type === "package.answer") answered.set(runKey(e), e);
     else {
-      const act = e.actor?.kind ? actEntry(e) : null;
+      const act = actEntry(e);
       skipped.observe(e, act);
       if (act) entries.push(act);
     }
@@ -583,7 +635,7 @@ export function decisionLog({ events, complete, current = true, waiting, package
       if (key && answered.has(key)) continue;
       if (key) waitingRuns.add(key);
       const e = waitingEntry(item, key ? asked.get(key) : undefined, theirs);
-      if (current) skipped.attachOpen(e);
+      if (eventsCurrent && inboxCurrent && packagesCurrent && packages) skipped.attachOpen(e);
       open.push(e);
     }
 
@@ -591,7 +643,7 @@ export function decisionLog({ events, complete, current = true, waiting, package
     if (waitingRuns.has(key)) continue;
     const a = answered.get(key);
     const e = questionEntry(q.subject, dataOf(q), q, a);
-    if (!a) e.missing.push(waiting ? "No answer was recorded, and it is no longer waiting for one." : "No answer is recorded. What waits now could not be read, so it may still be open.");
+    if (!a) e.missing.push(!eventsCurrent || !inboxCurrent ? "The latest answer and waiting status could not be confirmed." : waiting ? "No answer was recorded, and it is no longer waiting for one." : "No answer is recorded. What waits now could not be read, so it may still be open.");
     entries.push(e);
   }
   for (const [key, a] of answered) if (!asked.has(key)) entries.push(questionEntry(a.subject, undefined, undefined, a));
@@ -604,7 +656,7 @@ export function decisionLog({ events, complete, current = true, waiting, package
     const title = titles.get(e.card.id);
     if (title) e.card.title = title;
     if (RESTS_ON_CHECK.has(e.kind)) e.check = checkBefore(e, onCard, complete);
-    e.since = sinceThen(e, onCard, packages);
+    e.since = sinceThen(e, onCard, packages, eventsCurrent, packagesCurrent);
   }
   entries.sort((a, b) => lastSeq(b) - lastSeq(a));
   return { open, past: entries };

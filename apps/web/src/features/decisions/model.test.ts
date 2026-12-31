@@ -148,9 +148,14 @@ describe("work that changed since", () => {
   it("does not call its own aftermath a change", () => {
     expect(at(read(), 14).since!.state).toBe("same");
   });
+  it("keeps proved changes when cards or later entries are unavailable", () => {
+    expect(at(read({ packages: undefined, eventsCurrent: false }), 7).since?.state).toBe("changed");
+    expect(at(read({ packagesCurrent: false }), 15).since?.text).toContain("had reached");
+    expect(at(read({ inboxCurrent: false }), 14).since?.state).toBe("same");
+  });
   it("says it cannot tell when the cards are missing or the card is not listed", () => {
-    expect(at(read({ packages: undefined }), 7).since!.state).toBe("unknown");
-    expect(at(read({ packages: [] }), 7).since!.state).toBe("unknown");
+    expect(at(read({ packages: undefined }), 14).since!.state).toBe("unknown");
+    expect(at(read({ packages: [] }), 14).since!.state).toBe("unknown");
   });
 });
 
@@ -304,4 +309,84 @@ describe("the evidence for a skipped automatic decision", () => {
     expect(at(log, 12).headline).toBe("Accepted with findings");
     expect(at(log, 12).check?.state).not.toBe("found");
   });
+});
+
+describe("evidence boundaries", () => {
+  const id = "WP-0103";
+  const accept = event(5, "decision.accept", id, ME, { revision: 0 });
+  const check = (seq: number, outcome: string, round = 1) => event(seq, "package.pre-checked", id, AGENT, { revision: 0, round, outcome });
+
+  it.each(["pass", "fail"])("keeps a %s before an inconclusive retry in the same round", outcome => {
+    const events = [check(1, outcome), check(2, "inconclusive"), check(3, "inconclusive"), accept];
+    expect(at(read({ events }), 5).check).toMatchObject({ seq: 1, outcome, retrySeq: 3 });
+  });
+
+  it("stops at a new round, new output or a different deliverable", () => {
+    const first = check(1, "pass");
+    const last = check(3, "inconclusive");
+    for (const events of [
+      [first, check(3, "inconclusive", 2)],
+      [first, event(2, "package.output", id, AGENT, { revision: 0 }), last],
+      [first, check(2, "fail", 2), last],
+      [first, event(3, last.type, id, AGENT, { revision: 0, outcome: "inconclusive" })],
+    ]) expect(at(read({ events: [...events, accept] }), 5).check).toMatchObject({ seq: 3 });
+  });
+
+  it("does not attach an older file mismatch to a new acceptance", () => {
+    const events = [event(1, "decision.accept", "WP-0101", ME, { revision: 1 }),
+      event(2, "output.mismatch", "WP-0101", AGENT, { revision: 0 })];
+    expect(at(read({ events }), 1).since?.state).toBe("same");
+  });
+
+  it("distinguishes preparation changes from the return itself", () => {
+    const confirm = event(1, "preparation.confirmed", id, ME);
+    const back = event(3, "decision.return", id, ME, { revision: 0 });
+    const revised = event(2, "preparation.revised", id, ME, { preparation_revision: 2 });
+    expect(at(read({ events: [confirm] }), 1).since?.state).toBe("unknown");
+    const log = read({ events: [confirm, revised, back], packages: [{ id, title: id, revision: 1 }] });
+    expect(at(log, 1).since).toMatchObject({ state: "changed", text: expect.stringMatching(/preparation/i) });
+    expect(at(log, 3).since?.state).toBe("same");
+    expect(at(read({ events: [confirm, back] }), 1).since?.text).toMatch(/sent back/i);
+    expect(at(read({ events: [back, { ...revised, seq: 4 }] }), 3).since?.state).toBe("changed");
+  });
+
+  it("preserves an unfamiliar policy rule without inventing a timeout or a person", () => {
+    const answer = event(1, "package.answer", id, ME, { run: "R", text: "Okay", by_policy: { rule: "future-rule", policy: { id: "SP-1" } } });
+    const entry = at(read({ events: [answer] }), 1);
+    expect(entry.who?.hand).toBe("policy");
+    expect(entry.policyId).toBe("SP-1");
+    expect(entry.why.join(" ")).toContain("future-rule");
+    expect(entry.why.join(" ")).not.toMatch(/timeout|recommended|Nobody/);
+  });
+
+  it("avoids invalid versions and option numbers", () => {
+    const answer = event(1, "package.answer", id, ME, { run: "R", revision: -1, choice: -1 });
+    const entry = at(read({ events: [answer] }), 1);
+    expect(entry.chose).toBeUndefined();
+    expect(entry.card?.revision).toBeUndefined();
+  });
+});
+
+it("does not infer a person or an automatic choice from malformed policy data", () => {
+  for (const by_policy of [true, {}, { rule: 4 }, { rule: " " }]) {
+    const answer = event(1, "package.answer", "WP-0103", ME, { run: "R", text: "Okay", by_policy });
+    const entry = at(read({ events: [answer] }), 1);
+    expect(entry.who?.hand).toBe("unknown");
+    expect(entry.wrote).toBe("Okay");
+    expect(entry.why).toEqual([]);
+  }
+});
+
+it("does not clear a version when a mismatch lacks a revision", () => {
+  const events = [event(1, "decision.accept", "WP-0103", ME, { revision: 0 }), event(2, "output.mismatch", "WP-0103", AGENT)];
+  expect(at(read({ events }), 1).since?.state).toBe("unknown");
+});
+
+it("ignores invalid option indices even when an answer includes text", () => {
+  const events = [event(1, "package.question", "WP-0103", AGENT, { ...PUMP_QUESTION, recommended: -1 }),
+    event(2, "package.answer", "WP-0103", ME, { run: "R-31", choice: 9, text: "New route" })];
+  const entry = at(read({ events }), 2);
+  expect(entry.chose).toBeUndefined();
+  expect(entry.wrote).toBe("New route");
+  expect(entry.options?.some(o => o.chosen || o.recommended)).toBe(false);
 });

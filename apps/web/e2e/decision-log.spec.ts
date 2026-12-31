@@ -1,6 +1,7 @@
+import { decisionTestView } from "../src/features/decisions/decisionTestView.js";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { CARDS, cardView, CHAIN, INBOX } from "../src/test/decisionRecords.js";
+import { CARDS, CHAIN, INBOX } from "../src/test/decisionRecords.js";
 import { json, mockApi } from "./mock-api.js";
 
 /** Decisions in a real browser, over made-up records. DECISION_SHOTS=<dir> also saves pictures. */
@@ -16,7 +17,7 @@ async function open(page: Page) {
   });
   await page.route(/\/inbox(\?|$)/, (r) => (r.request().headers()["accept"]?.includes("text/html") ? r.fallback() : r.fulfill(json(INBOX))));
   await page.route(/\/packages$/, (r) => (r.request().headers()["accept"]?.includes("text/html") ? r.fallback() : r.fulfill(json(CARDS))));
-  await page.route(/\/packages\/WP-01\d\d$/, (r) => (r.request().headers()["accept"]?.includes("text/html") ? r.fallback() : r.fulfill(json(cardView(r.request().url().split("/").at(-1)!)))));
+  await page.route(/\/packages\/WP-01\d\d$/, (r) => (r.request().headers()["accept"]?.includes("text/html") ? r.fallback() : r.fulfill(json(decisionTestView(r.request().url().split("/").at(-1)!)))));
   await page.goto("/decisions");
   await expect(page.getByRole("heading", { name: "Waiting on you (2)" })).toBeVisible();
 }
@@ -106,7 +107,7 @@ for (const width of [390, 1440]) test(`policy and check details at ${width}px`, 
   await page.route(/\/events\?/, r => r.fulfill(json(r.request().url().includes("after=") ? [] : events.slice().reverse())));
   await page.route(/\/inbox(\?|$)/, r => r.fulfill(json({ items: [], waiting_on_others: [] })));
   await page.route(/\/packages$/, r => r.fulfill(json(CARDS)));
-  const view = cardView("WP-0103");
+  const view = decisionTestView("WP-0103");
   await page.route(/\/packages\/WP-0103$/, r => r.fulfill(json({
     ...view, decisions: view.decisions.map(d => ({ ...d, assertion: { signature: "example" },
       signing_policy: { ...d.signing_policy, signed_by: "Sam" } })),
@@ -123,4 +124,43 @@ for (const width of [390, 1440]) test(`policy and check details at ${width}px`, 
     if (width === 390) await page.locator(".dl-detail").evaluate(el => el.scrollIntoView({ block: "center" }));
     await page.screenshot({ path: `${SHOTS}/policy-${width}.png` });
   }
+});
+
+for (const width of [390, 1440]) test(`cached history and card recovery at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await mockApi(page);
+  await page.clock.install();
+  let failed = false;
+  const events = CHAIN.filter(e => e.seq === 14);
+  await page.route(/\/events\?/, r => r.fulfill(r.request().url().includes("after=")
+    ? { ...json([]), status: failed ? 503 : 200 } : json(events)));
+  await page.route(/\/packages$/, r => r.fulfill({ ...json(CARDS), status: failed ? 503 : 200 }));
+  await page.route(/\/packages\/WP-0103$/, r => r.fulfill(json(decisionTestView("WP-0103"))));
+  await page.route(/\/inbox(\?|$)/, r => r.fulfill(json({ items: [], waiting_on_others: [] })));
+  await page.goto("/decisions");
+  const entry = page.getByRole("button", { name: "Accepted version 1" });
+  await entry.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/The card is still version/)).toBeVisible();
+  failed = true;
+  // Let the cached reads become stale, then use the app's ordinary focus refresh.
+  await page.clock.fastForward(6000);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByText(/newest entries could not be read/)).toBeVisible();
+  await expect(page.getByText(/cards could not be refreshed/)).toBeVisible();
+  await expect(page.getByText(/available records cannot confirm/)).toBeVisible();
+  const inspect = async (state: string) => {
+    await entry.evaluate(el => el.scrollIntoView({ block: "start" }));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const scan = await new AxeBuilder({ page }).include(".dl").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(scan.violations.map(v => v.id)).toEqual([]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${state}-${width}.png` });
+  };
+  await inspect("unconfirmed");
+  failed = false;
+  await page.getByRole("button", { name: "Try again" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/The card is still version/)).toBeVisible();
+  await expect(page.locator(".dl [role=alert]")).toHaveCount(0);
+  await inspect("recovered");
 });

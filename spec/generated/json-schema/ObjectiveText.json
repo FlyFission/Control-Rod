@@ -1,0 +1,8 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ObjectiveText.json",
+    "type": "string",
+    "maxLength": 2048,
+    "pattern": "\\S",
+    "description": "Plain text. The preview trims surrounding whitespace."
+}

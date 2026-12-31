@@ -1,0 +1,43 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ObjectivePreview.json",
+    "type": "object",
+    "properties": {
+        "draft": {
+            "$ref": "ObjectiveDraft.json"
+        },
+        "order": {
+            "type": "array",
+            "items": {
+                "$ref": "ObjectiveTaskId.json"
+            },
+            "minItems": 1,
+            "maxItems": 32,
+            "uniqueItems": true
+        },
+        "affected": {
+            "type": "array",
+            "items": {
+                "$ref": "ObjectiveTaskId.json"
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+        },
+        "removed": {
+            "type": "array",
+            "items": {
+                "$ref": "ObjectiveTaskId.json"
+            },
+            "maxItems": 32,
+            "uniqueItems": true
+        }
+    },
+    "required": [
+        "draft",
+        "order",
+        "affected",
+        "removed"
+    ],
+    "description": "Only compute after authorizing both current and proposed task membership.",
+    "unevaluatedProperties": false
+}

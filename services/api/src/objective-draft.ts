@@ -18,7 +18,7 @@ function record(value: unknown, keys: string[]): Record<string, unknown> {
 }
 
 function label(value: unknown): string {
-  if (typeof value !== "string" || !value.trim() || value.length > 2048) invalid("missing or oversized text");
+  if (typeof value !== "string" || !value.trim() || value.length > 4096 || Array.from(value).length > 2048) invalid("missing or oversized text");
   return value.trim();
 }
 

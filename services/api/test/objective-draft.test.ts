@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
 import { previewObjective } from "../src/objective-draft.js";
 
-const repo = { projectId: "p", repoId: "catalog", base: "a".repeat(40), lane: "internal", privatePath: "hidden" };
+const repo = { projectId: "prj_one", repoId: "catalog", base: "a".repeat(40), lane: "internal", privatePath: "hidden" };
 const client = { ...repo, repoId: "client" };
 const allowed = [repo, client];
-const a = { id: "A", projectId: "p", repoId: repo.repoId, base: repo.base, lane: repo.lane, outcome: "Publish format", check: "Preserve v1", needs: [] };
+const a = { id: "A", projectId: "prj_one", repoId: repo.repoId, base: repo.base, lane: repo.lane, outcome: "Publish format", check: "Preserve v1", needs: [] };
 const b = { ...a, id: "B", repoId: client.repoId, needs: ["A"] };
 const c = { ...b, id: "C", needs: [] };
 const input = { goal: "Support v2", expectedVersion: 0, nodes: [b, a, c] };

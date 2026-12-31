@@ -1,4 +1,5 @@
 import "./records.tsp";
+import "./objective-draft.tsp";
 import "./api.tsp";
 import "./chat.tsp";
 import "./governance.tsp";

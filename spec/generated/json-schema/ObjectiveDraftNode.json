@@ -1,0 +1,52 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ObjectiveDraftNode.json",
+    "type": "object",
+    "properties": {
+        "id": {
+            "$ref": "ObjectiveTaskId.json"
+        },
+        "projectId": {
+            "type": "string",
+            "pattern": "^prj_[A-Za-z0-9-]{1,64}$"
+        },
+        "repoId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+        },
+        "base": {
+            "$ref": "GitObjectId.json"
+        },
+        "lane": {
+            "$ref": "DataLane.json"
+        },
+        "outcome": {
+            "$ref": "ObjectiveText.json"
+        },
+        "check": {
+            "$ref": "ObjectiveText.json"
+        },
+        "needs": {
+            "type": "array",
+            "items": {
+                "$ref": "ObjectiveTaskId.json"
+            },
+            "maxItems": 31,
+            "uniqueItems": true,
+            "description": "Every edge must refer to a task in this draft. Cycles are refused."
+        }
+    },
+    "required": [
+        "id",
+        "projectId",
+        "repoId",
+        "base",
+        "lane",
+        "outcome",
+        "check",
+        "needs"
+    ],
+    "description": "The project, repository, lane and base must match one current enrollment.",
+    "unevaluatedProperties": false
+}

@@ -258,7 +258,8 @@ describe("decision history evidence", () => {
     serve([event(1, "settings.default-signing-policy-set", "org", person, { policy: "SP-1", version: 3, credential_id: "private-id" }),
       event(2, "project.signing-policy-set", "general", person, { policy: "SP-2", version: 1 })], { inbox: NOTHING });
     await renderPage(<DecisionLogPage />);
-    const first = await open(/every project/);
+    const first = await open(/organization.*default/i);
+    expect(first.getByText(/eligible routine work.*without a project policy.*excludes Nuclear-grade work/i)).toBeTruthy();
     expect(first.getByText(/passkey credential/i)).toBeTruthy();
     expect(first.queryByText(/private-id/)).toBeNull();
     const second = await open(/for project general/);
@@ -396,3 +397,52 @@ it("shows the governing verdict and the later inconclusive retry separately", as
   const detail = await open(/Accepted version/);
   expect(detail.getByText(/decisive check passed.*entry 6.*inconclusive.*entry 7/)).toBeTruthy();
 });
+
+it("shows the algorithm on a recorded requirement digest and the producer's SHA-256 on a bare event", async () => {
+  serve([event(1, "preparation.confirmed", "WP-0102", { kind: "human", id: "Ada" }, { requirements_digest: { algorithm: "sha384", value: "a".repeat(96) } }),
+    CHAIN.find(e => e.seq === 7)!], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  expect((await open(/Confirmed the requirements/)).getByText("sha384:" + "a".repeat(96))).toBeTruthy();
+  expect((await open(/Accepted version/)).getByText("sha256:" + "b".repeat(64))).toBeTruthy();
+});
+
+it("keeps disagreement visible when the decision digest names another algorithm", async () => {
+  serve(CHAIN.filter(e => e.seq === 7), { inbox: NOTHING });
+  const view = decisionTestView("WP-0102");
+  server.use(http.get("*/packages/:id", () => HttpResponse.json({ decisions: view.decisions.map(d => ({
+    ...d, subject_digest: { ...d.subject_digest, algorithm: "sha384" },
+  })) })));
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  await detail.findByText(/disagree/);
+  expect(detail.queryByText(/Signed with/)).toBeNull();
+});
+
+it("marks cached decision details during a failed refresh and clears the notice after recovery", async () => {
+  serve(CHAIN.filter(e => e.seq === 7), { inbox: NOTHING });
+  const { qc } = await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  await detail.findByText(/The route clears/);
+  server.use(http.get("*/packages/:id", down));
+  const refresh = () => qc.invalidateQueries({ queryKey: ["package", "WP-0102"] });
+  await refresh();
+  await detail.findByText(/Showing cached decision details/);
+  expect(detail.getByText(/The route clears/)).toBeTruthy();
+  expect(detail.getByText("Signed with a passkey.")).toBeTruthy();
+  server.use(http.get("*/packages/:id", () => HttpResponse.json(decisionTestView("WP-0102"))));
+  await refresh();
+  await waitFor(() => expect(detail.queryByText(/Showing cached decision details/)).toBeNull());
+  expect(detail.getByText(/The route clears/)).toBeTruthy();
+});
+
+it.each([{ policy_version: 0 }, { subject_digest: "d".repeat(96) }])(
+  "does not replace conflicting event evidence with valid card details for %j", async over => {
+    const e = CHAIN.find(e => e.seq === 14)!;
+    serve([{ ...e, data: { ...e.data, ...over } }], { inbox: NOTHING });
+    await renderPage(<DecisionLogPage />);
+    const detail = await open(/Accepted version/);
+    await detail.findByText(/disagree/);
+    expect(detail.getByText(/SP-0004/)).toBeTruthy();
+    expect(detail.queryByText(/version 0|sha384:|Automatic under/)).toBeNull();
+  },
+);

@@ -1,4 +1,4 @@
-import type { AgentQuestion, AttentionItem, CrEvent, WorkPackage } from "../../api/types.js";
+import type { AgentQuestion, AttentionItem, CrEvent, Digest, WorkPackage } from "../../api/types.js";
 
 /**
  * The decision log, read from records that already exist: the event chain (GET /events), what waits
@@ -110,7 +110,7 @@ export interface LogEntry {
   runId?: string;
   /** The recorded decision's id, to read its reason and signature from the card. */
   decisionId?: string;
-  subjectDigest?: string;
+  subjectDigest?: Digest;
   invalidGateEvidence?: boolean;
   check?: CheckBasis;
   since?: Since;
@@ -144,6 +144,18 @@ type Data = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const int = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
 const revisionOf = int;
+export const policyVersionOf = (v: unknown) =>
+  typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 2147483647 ? v : undefined;
+
+export function recordedDigest(raw: unknown): Digest | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { algorithm, value } = raw as Data;
+  if (typeof value !== "string") return undefined;
+  if (algorithm === "sha256" && /^[0-9a-f]{64}$/.test(value)) return { algorithm, value };
+  if (algorithm === "sha384" && /^[0-9a-f]{96}$/.test(value)) return { algorithm, value };
+  return undefined;
+}
+
 const dataOf = (e: CrEvent): Data => ((e as { data?: unknown }).data ?? {}) as Data;
 /** Revision 0 is version 1, as the Board counts them. */
 const version = (revision: number) => `version ${revision + 1}`;
@@ -223,7 +235,7 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
   const ambiguous = marker != null && !rule;
   const ref = policy?.["policy"] as Data | undefined;
   const policyId = str(ref?.["id"]) ?? str(ref);
-  const policyVersion = int(ref?.["version"]);
+  const policyVersion = policyVersionOf(ref?.["version"]);
   const why: string[] = [];
   const missing: string[] = [];
   const reason = str(q?.["reason"]);
@@ -272,14 +284,15 @@ function actEntry(e: CrEvent): LogEntry | null {
   const revision = revisionOf(d["revision"]);
   const reason = str(d["reason"]);
   const base = { key: `entry:${e.seq}`, state: "decided" as const, why: [] as string[], missing: [] as string[], at: e.at, seqs: [e.seq], setsAside: [] };
-  const digest = str(d["subject_digest"]);
+  // Decision, override and default policy events carry the producer's bare SHA-256 hex.
+  const digest = recordedDigest({ algorithm: "sha256", value: d["subject_digest"] });
   const bound = digest ? { subjectDigest: digest } : {};
   const card = (id: string | undefined): { card?: LogCard } => (id ? { card: { id, ...(revision !== undefined ? { revision } : {}) } } : {});
 
   const gate = Object.hasOwn(GATES, e.type) ? GATES[e.type] : undefined;
   if (gate) {
     const policy = str(d["signing_policy"]);
-    const policyVersion = int(d["policy_version"]);
+    const policyVersion = policyVersionOf(d["policy_version"]);
     const who = whoOf(e, policy !== undefined && e.actor?.kind === "system");
     const decisionId = str(d["decision"]);
     const invalidGateEvidence = (d["subject_digest"] !== undefined && !digest) ||
@@ -316,7 +329,7 @@ function actEntry(e: CrEvent): LogEntry | null {
       return { ...base, kind: "reconcile", headline: "Settled a run whose outcome was unknown", ...(how ? { chose: how } : {}), missing: ["The entry does not hold the evidence given; the run does."], who, ...card(str(d["package"])), runId: e.subject };
     }
     case "preparation.confirmed": {
-      const requirements = str((d["requirements_digest"] as Data | undefined)?.["value"]);
+      const requirements = recordedDigest(d["requirements_digest"]);
       return { ...base, kind: "confirm", headline: "Confirmed the requirements", missing: revision === undefined ? ["The entry does not say which version."] : [], who, ...card(e.subject), ...(requirements ? { subjectDigest: requirements } : {}) };
     }
     case "preparation.resolved":
@@ -331,13 +344,16 @@ function actEntry(e: CrEvent): LogEntry | null {
       return { ...base, kind: "scram-restart", headline: "Restarted work after a SCRAM", missing: ["The entry does not name the SCRAM it lifts."], who };
     case "project.signing-policy-set":
     case "settings.default-signing-policy-set": {
-      const v = int(d["version"]);
+      const v = policyVersionOf(d["version"]);
       const steps = stepsText(d["steps"]);
       const method = d["pressed"] === true ? "Chosen with a press."
         : str(d["credential_id"]) ? "A passkey credential is recorded." : "";
       const provenance = [str(d["policy"]), method].filter(Boolean).join(" · ");
-      const where = e.type === "project.signing-policy-set" ? `project ${e.subject}` : "every project without its own";
-      return { ...base, kind: "signing-policy", headline: `Chose what needs a passkey, for ${where}`, chose: `${capital(str(d["preset"]) ?? "own")} settings${v === undefined ? "" : `, version ${v}`}`, why: steps ? [steps] : [], ...(provenance ? { provenance } : {}), who, ...bound };
+      const isDefault = e.type === "settings.default-signing-policy-set";
+      const headline = isDefault ? "Set the organization’s signing default" : `Chose what needs a passkey, for project ${e.subject}`;
+      const why = isDefault ? ["Covers eligible routine work without a project policy. Excludes Nuclear-grade work."] : [];
+      if (steps) why.push(steps);
+      return { ...base, kind: "signing-policy", headline, chose: `${capital(str(d["preset"]) ?? "own")} settings${v === undefined ? "" : `, version ${v}`}`, why, ...(provenance ? { provenance } : {}), who, ...bound };
     }
     case "project.autonomy-set": {
       const to = int(d["to"]);
@@ -373,6 +389,7 @@ const OFFERED: Record<string, string> = {
 function waitingEntry(item: AttentionItem, asked: CrEvent | undefined, theirs: boolean): LogEntry {
   const q = item.question as AgentQuestion | undefined;
   const revision = revisionOf(item.package_revision);
+  const subjectDigest = recordedDigest(item.subject_digest);
   const common = {
     state: "open" as const,
     at: item.since,
@@ -396,7 +413,7 @@ function waitingEntry(item: AttentionItem, asked: CrEvent | undefined, theirs: b
     ...(offered.length ? { options: offered } : {}),
     ...(item.package_id ? { card: { id: item.package_id, title: item.title, ...(revision !== undefined ? { revision } : {}) } } : {}),
     seqs: [],
-    ...(item.subject_digest ? { subjectDigest: item.subject_digest.value } : {}),
+    ...(subjectDigest ? { subjectDigest } : {}),
   };
 }
 
@@ -455,7 +472,7 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
   const findings = int(d["findings"]);
   const ref = d["shared_runtime_policy"] as Data | undefined;
   const policy = str(ref?.["id"]);
-  const version = int(ref?.["version"]);
+  const version = policyVersionOf(ref?.["version"]);
   const evidence = [
     d["owner_override"] === true ? "owner override" : "",
     policy ? `policy ${policy}${version !== undefined ? ` version ${version}` : ""}` : "",
@@ -530,6 +547,18 @@ function skippedSteps(packages: LogInput["packages"]) {
 
   function observe(e: CrEvent, entry: LogEntry | null) {
     const d = dataOf(e);
+    if (e.type === "project.updated") {
+      // The event names changed fields, not the new values. Plant bays are separate from data lanes.
+      const fields = d["fields"];
+      if (Array.isArray(fields) && fields.length && fields.every(field =>
+        ["name", "workspace_root", "work_lanes", "default_workflow"].includes(field))) return;
+      const updated = str(e.subject);
+      for (const id of pending.keys()) {
+        const project = str(cards.get(id)?.project);
+        if (!updated || !project || updated === project) pending.delete(id);
+      }
+      return;
+    }
     const policy = str(d["policy"]);
     if (e.type === "project.signing-policy-set" || e.type === "settings.default-signing-policy-set") {
       const projectChange = e.type === "project.signing-policy-set";

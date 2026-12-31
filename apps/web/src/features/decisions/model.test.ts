@@ -235,6 +235,26 @@ describe("the evidence for a skipped automatic decision", () => {
   const why = (events: LogInput["events"]) => at(read({ events }), 12).why.join(" ");
   const reason = "Manual review required.";
 
+  it.each(["default_rigor", "default_context_profile", "qa_overlays", "lanes"])(
+    "expires a pending reason only across a relevant project update to %s", field => {
+      const update = event(11, "project.updated", "general", ME, { fields: ["name", field] });
+      const events = [skip(), update];
+      expect(read({ events }).open[0]!.why.join(" ")).not.toContain(reason);
+      expect(why([...events, act("accept")])).not.toContain(reason);
+      expect(why([skip(), { ...update, subject: "other" }, act("accept")])).toContain(reason);
+      expect(why([skip(), act("accept"), { ...update, seq: 13 }])).toContain(reason);
+      expect(why([{ ...update, seq: 9 }, skip(), act("accept")])).toContain(reason);
+    },
+  );
+
+  it("keeps a skip across a rename or repoint but treats unknown project scope conservatively", () => {
+    const update = event(11, "project.updated", "general", ME, { fields: ["name", "workspace_root", "work_lanes", "default_workflow"] });
+    expect(why([skip(), update, act("accept")])).toContain(reason);
+    expect(why([skip(), { ...update, data: {} }, act("accept")])).not.toContain(reason);
+    const events = [skip(), event(11, "project.updated", "other", ME, { fields: ["qa_overlays"] }), act("accept")];
+    expect(at(read({ events, packages: undefined }), 12).why.join(" ")).not.toContain(reason);
+  });
+
   it.each(["return", "reject", "accept-with-findings", "release"])("does not apply an accept skip to %s", (kind) => {
     expect(why([skip(), act(kind)])).not.toContain(reason);
   });
@@ -389,4 +409,42 @@ it("ignores invalid option indices even when an answer includes text", () => {
   expect(entry.chose).toBeUndefined();
   expect(entry.wrote).toBe("New route");
   expect(entry.options?.some(o => o.chosen || o.recommended)).toBe(false);
+});
+
+describe("recorded policy and digest evidence", () => {
+  const card = "WP-0103";
+  it.each([0, -1, 1.5, 2147483648])("rejects invalid policy version %s across sources", version => {
+    const ref = { id: "SP-1", version };
+    const events = [
+      event(1, "project.signing-policy-set", "general", ME, { policy: ref.id, version }),
+      event(2, "package.answer", card, POLICY, { run: "R", text: "Yes", by_policy: { rule: "rule", policy: ref } }),
+      event(3, "package.pre-checked", card, AGENT, { revision: 0, shared_runtime: true, shared_runtime_policy: ref }),
+      event(4, "decision.accept", card, POLICY, { revision: 0, signing_policy: ref.id, policy_version: version }),
+    ];
+    const log = read({ events });
+    expect(at(log, 1).chose).not.toContain("version");
+    expect(at(log, 2).underPolicyVersion).toBeUndefined();
+    const gate = at(log, 4);
+    expect(gate.underPolicyVersion).toBeUndefined();
+    expect(gate.invalidGateEvidence).toBe(true);
+    expect(gate.check).toMatchObject({ runtime: "Shared runtime · policy SP-1." });
+  });
+
+  it.each(["invalid", "g".repeat(64), "a".repeat(96), " " + "a".repeat(64)])(
+    "does not infer a digest algorithm from bare event text (%s)", subject_digest => {
+      const gate = at(read({ events: [event(1, "decision.accept", card, ME, { revision: 0, subject_digest })] }), 1);
+      expect(gate.subjectDigest).toBeUndefined();
+      expect(gate.invalidGateEvidence).toBe(true);
+    },
+  );
+
+  it.each([
+    { algorithm: "sha256", value: "a".repeat(96) },
+    { algorithm: "sha384", value: "a".repeat(64) },
+    { algorithm: "unknown", value: "a".repeat(64) },
+    { value: "a".repeat(64) },
+  ])("does not relabel invalid requirements evidence %j", requirements_digest => {
+    const events = [event(1, "preparation.confirmed", card, ME, { requirements_digest })];
+    expect(at(read({ events }), 1).subjectDigest).toBeUndefined();
+  });
 });

@@ -2,13 +2,14 @@ import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../../api/client.js";
+import type { Decision } from "../../api/types.js";
 import { AttentionTarget } from "../../components/AttentionTarget.js";
 import { CardLink } from "../../components/CardPanel.js";
 import { ClippedText, headOf } from "../../components/ClippedText.js";
 import { StateMark } from "../../components/StateMark.js";
 import { time } from "../../lib/format.js";
 import { age } from "../../lib/office.js";
-import { type CheckBasis, type EntryRef, type LogEntry, type LogFilter, type LogOption, searchLog } from "./model.js";
+import { type CheckBasis, type EntryRef, type LogEntry, type LogFilter, type LogOption, policyVersionOf, recordedDigest, searchLog } from "./model.js";
 import { type DecisionLogRead, useDecisionLog } from "./useDecisionLog.js";
 import "./decisions.css";
 
@@ -455,7 +456,7 @@ function Detail({ entry: e, names, onGoTo }: { entry: LogEntry; names: ReadonlyM
           {e.seqs.length === 1 ? "Entry" : "Entries"} {e.seqs.join(" and ")} on the <Link to="/records">event chain</Link>
           {e.askedAt && e.state === "decided" ? `, asked ${timestamp(e.askedAt)}` : ""}.
         </p>
-        {e.subjectDigest && <p className="mono small dl-digest">{e.subjectDigest.length === 96 ? "sha384" : "sha256"}:{e.subjectDigest}</p>}
+        {e.subjectDigest && <p className="mono small dl-digest">{e.subjectDigest.algorithm}:{e.subjectDigest.value}</p>}
         {(e.decisionId || e.runId) && <p className="mono small muted dl-digest">{[e.decisionId, e.runId].filter(Boolean).join(" ")}</p>}
       </Row>
     </dl>
@@ -486,28 +487,35 @@ function GateRecord({ entry: e, cardId, decisionId }: { entry: LogEntry; cardId:
         <p>{q.isError ? "The decision's own record could not be read, so its reason and signature are not shown." : `The card holds no decision ${decisionId}, so its reason and signature are not shown.`}</p>
       </Row>
     );
+  return (
+    <>
+      {q.isRefetchError && (
+        <Row term="Status"><p role="status" className="error">Showing cached decision details. The refresh failed.</p></Row>
+      )}
+      <DecisionDetails entry={e} cardId={cardId} decision={d} />
+    </>
+  );
+}
+
+function DecisionDetails({ entry: e, cardId, decision: d }: { entry: LogEntry; cardId: string; decision: Decision }) {
   const policy = d.signing_policy;
   const actorKind = e.who?.hand === "person" ? "human" : e.who?.hand === "policy" ? "system" : e.who?.hand;
   const digest = d.subject_digest;
   const policyMismatch = policy?.id !== e.policyId ||
     (e.underPolicyVersion !== undefined && e.underPolicyVersion !== policy?.version) ||
-    (policy !== undefined && (!e.policyId || !Number.isSafeInteger(policy?.version) || policy.version < 1));
-  if (d.package_id !== cardId || d.package_revision !== e.card?.revision || d.kind !== e.kind ||
+    (policy !== undefined && (!e.policyId || policyVersionOf(policy?.version) === undefined));
+  if (e.invalidGateEvidence || d.package_id !== cardId || d.package_revision !== e.card?.revision || d.kind !== e.kind ||
       d.actor?.id !== e.who?.id || d.actor?.kind !== actorKind || policyMismatch ||
-      (e.subjectDigest && digest?.value !== e.subjectDigest)) {
+      (e.subjectDigest && (digest?.algorithm !== e.subjectDigest.algorithm || digest.value !== e.subjectDigest.value))) {
     return <Row term="Reason"><p>The card and event disagree or are incomplete. The reason and signing details are unavailable.</p></Row>;
   }
-  const validDigest = typeof digest?.value === "string" && (
-    (digest.algorithm === "sha256" && /^[0-9a-f]{64}$/.test(digest.value)) ||
-    (digest.algorithm === "sha384" && /^[0-9a-f]{96}$/.test(digest.value))
-  );
-  if (e.invalidGateEvidence || !d.actor?.id || e.who?.hand === "unknown" || !validDigest) {
+  if (!d.actor?.id || e.who?.hand === "unknown" || !recordedDigest(digest)) {
     return <Row term="Reason"><p>The decision record is incomplete. The reason and signing details are unavailable.</p></Row>;
   }
   const signature = d.assertion?.signature;
   const signed = typeof signature === "string" && signature.trim() !== "";
   let method = "Signing method unavailable.";
-  if (policy?.id && Number.isInteger(policy.version) && (e.who?.hand === "person" || e.who?.hand === "policy")) {
+  if (policy?.id && (e.who?.hand === "person" || e.who?.hand === "policy")) {
     const action = e.who.hand === "person" ? "Pressed" : "Automatic";
     const evidence = signed
       ? `Policy signature recorded${typeof policy.signed_by === "string" && policy.signed_by.trim() ? ` for ${policy.signed_by}` : ""}.`

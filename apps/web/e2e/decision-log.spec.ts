@@ -164,3 +164,48 @@ for (const width of [390, 1440]) test(`cached history and card recovery at ${wid
   await expect(page.locator(".dl [role=alert]")).toHaveCount(0);
   await inspect("recovered");
 });
+
+for (const width of [390, 1440]) test(`signing default and cached decision details at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await mockApi(page);
+  await page.clock.install();
+  const policy = { ...CHAIN[0]!, type: "settings.default-signing-policy-set", subject: "org" };
+  const accepted = CHAIN.find(e => e.seq === 7)!;
+  let failing = false;
+  await page.route(/\/events\?/, r => r.fulfill(json(r.request().url().includes("after=") ? [] : [accepted, policy])));
+  await page.route(/\/inbox(\?|$)/, r => r.fulfill(json({ items: [], waiting_on_others: [] })));
+  await page.route(/\/packages$/, r => r.fulfill(json(CARDS)));
+  await page.route(/\/packages\/WP-0102$/, r => r.fulfill(failing ? { status: 503 } : json(decisionTestView("WP-0102"))));
+  await page.goto("/decisions");
+  const inspect = async (state: string) => {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const scan = await new AxeBuilder({ page }).include(".dl").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(scan.violations.map(v => [v.id, v.nodes.map(n => [n.target, n.failureSummary])])).toEqual([]);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/${state}-${width}.png` });
+  };
+  const defaults = page.getByRole("button", { name: /organization.*signing default/ });
+  await defaults.click();
+  const scope = page.getByText(/eligible routine work.*without a project policy.*Excludes Nuclear-grade work/);
+  await expect(scope).toBeVisible();
+  await defaults.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await expect(scope).toBeInViewport({ ratio: 1 });
+  await inspect("default");
+  await defaults.click();
+
+  const decision = page.getByRole("button", { name: "Accepted version 1" });
+  await decision.focus();
+  await page.keyboard.press("Enter");
+  const reason = page.getByText(/The route clears/);
+  await expect(reason).toBeVisible();
+  const notice = page.getByText(/Showing cached decision details/);
+  for (const failure of [true, false]) {
+    failing = failure;
+    await page.clock.fastForward(6000);
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    if (failure) await expect(notice).toBeVisible();
+    else await expect(notice).toHaveCount(0);
+    await expect(reason).toBeVisible();
+    await reason.evaluate(el => el.scrollIntoView({ block: "center" }));
+    await inspect(failure ? "cached" : "refreshed");
+  }
+});

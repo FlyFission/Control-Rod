@@ -1,31 +1,33 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { http, HttpResponse } from "msw/http";
 import { afterEach, describe, expect, it } from "vitest";
 import { Chat } from "../../pages/Chat.js";
 import { server } from "../../test/server.js";
+import { attach } from "./attach.js";
 import type { Turn } from "./client.js";
 import { ChatSession } from "./session.js";
 import { atWork } from "./working.js";
 
 afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
 
-async function mount() {
+async function mount(turns: Turn[] = [], thread = "t") {
   const marker = Object.assign(document.createElement("meta"), { name: "controlrod-chat", content: "enabled" });
   document.head.append(marker);
   server.use(
     http.get("*/chat/capabilities", () => HttpResponse.json({ enabled: true, model: "ChatGPT", cost: "subscription",
       seats: [{ id: "chatgpt", name: "ChatGPT", by: "OpenAI", place: "cloud", ready: true, web: true }] })),
-    http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", turns: [], proposals: [] })),
+    http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", turns, proposals: [] })),
   );
   const root = createRootRoute({ component: () => <ChatSession><Outlet /></ChatSession> });
   const router = createRouter({
-    history: createMemoryHistory({ initialEntries: ["/chat/t"] }),
+    history: createMemoryHistory({ initialEntries: ["/chat/" + thread] }),
     routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "/chat/$threadId", component: Chat })]),
   });
   await router.load();
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={router} /></QueryClientProvider>);
+  return router;
 }
 
 const live = (over: object = {}, turn: Partial<Turn> = {}) =>
@@ -41,7 +43,7 @@ describe("whether an assistant is at work", () => {
     ["the question is still being sent", live({ status: "Sending" }, { turnId: "", state: "pending" })],
     ["it is being stopped", live({ stopping: true })],
     ["the connection is lost", live({ disconnected: true })],
-    ["the connection is being retried", live({ status: "Reconnecting" })],
+    ["the connection is being retried", live({ status: "Reconnecting", awaitingEvent: true })],
     ["a table row is being looked up", live({}, { lookup: true })],
     ...(["completed", "cancelled", "failed", "interrupted"] as const).map((state) => [`the answer is ${state}`, live({}, { state })] as const),
   ] as const)("is not when %s", (_, run) => {
@@ -51,6 +53,120 @@ describe("whether an assistant is at work", () => {
 
 describe("the atom in a conversation", () => {
   const frame = (event: object) => new TextEncoder().encode("data: " + JSON.stringify({ turnId: "a", ...event }) + "\n\n");
+
+  it.each(["table.tsv", "note.txt"])("keeps only the first text source when mixing a TSV and notes, starting with %s", async first => {
+    const other = first === "table.tsv" ? "note.txt" : "table.tsv";
+    const files = [first, other].map(title => Object.assign(new File(["x"], title), {
+      arrayBuffer: async () => new TextEncoder().encode("Item\tStyle\nA\tPlain").buffer,
+    }));
+    const pictures = [{ title: "image.png", type: "image/png" as const, data: "AA==" }];
+    const { next, problems } = await attach(files, { sources: [], pictures });
+    expect(next.sources.map(source => source.title)).toEqual([first]);
+    expect(next.pictures).toEqual(pictures);
+    expect(problems).toHaveLength(1);
+  });
+
+  it.each(["table.TSV", "note.txt"])("distinguishes an acknowledged fresh send from a lookup for %s", async title => {
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    server.use(
+      http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })),
+      http.get("*/chat/turns/a/events", () => new HttpResponse(new ReadableStream<Uint8Array>({
+        start(c) { events = c; },
+      }), { headers: { "content-type": "text/event-stream" } })),
+    );
+    await mount();
+    const file = Object.assign(new File(["x"], title), {
+      arrayBuffer: async () => new TextEncoder().encode("Item\tStyle\nA\tPlain").buffer,
+    });
+    fireEvent.change(await screen.findByLabelText("Choose files"), { target: { files: [file] } });
+    await screen.findByRole("button", { name: "Remove " + title });
+    const input = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "A" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(events).toBeDefined());
+    const lookup = title === "table.TSV";
+    expect(document.querySelector(".atom") !== null).toBe(!lookup);
+    events.enqueue(frame({ kind: "stage", seq: 1, text: "Reading" }));
+    expect((await screen.findByText("Reading")).querySelector(".atom") !== null).toBe(!lookup);
+    events.enqueue(frame({ kind: "finished", seq: 2, state: "completed", text: "" }));
+    await waitFor(() => expect(document.querySelector(".chat-state")).toBeNull());
+  });
+
+  const saved: Turn = { turnId: "a", parentTurnId: null, question: "Saved question", model: "ChatGPT",
+    depth: "quick", state: "running", seq: 1, answer: "Already saved", citations: [] };
+
+  it.each(["reload", "switch"])("waits for new evidence on %s to a saved running turn, including retries", async entry => {
+    let calls = 0;
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    server.use(
+      http.get("*/chat/threads/other", () => HttpResponse.json({ id: "other", turns: [], proposals: [] })),
+      http.get("*/chat/turns/a/events", async () => {
+        if (++calls === 1) await hold;
+        return new HttpResponse(new ReadableStream<Uint8Array>({
+          start(c) {
+            events = c;
+            c.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
+            c.enqueue(frame({ kind: "delta", seq: 1, text: "Replay" }));
+          },
+        }), { headers: { "content-type": "text/event-stream" } });
+      }),
+    );
+    const router = await mount([saved], entry === "switch" ? "other" : "t");
+    if (entry === "switch") {
+      await screen.findByRole("textbox", { name: "Message" });
+      await act(() => router.navigate({ to: "/chat/$threadId", params: { threadId: "t" } }));
+    }
+    try {
+      await waitFor(() => expect(calls).toBe(1));
+      expect(document.querySelector(".atom")).toBeNull();
+      expect(screen.getByText("Reconnecting")).toBeTruthy();
+      release();
+      await waitFor(() => expect(events).toBeDefined());
+      expect(document.querySelector(".atom")).toBeNull();
+      events.close();
+      await waitFor(() => expect(calls).toBe(2), { timeout: 2000 });
+      expect(document.querySelector(".atom")).toBeNull();
+      events.enqueue(frame({ kind: "delta", seq: 2, text: " and new" }));
+      expect((await screen.findByText("Writing")).querySelector(".atom")).toBeTruthy();
+      events.enqueue(frame({ kind: "finished", seq: 3, state: "completed", text: "" }));
+      await waitFor(() => expect(document.querySelector(".atom")).toBeNull());
+    } finally {
+      release();
+    }
+  });
+
+  it("keeps the atom for another active seat but stops when the last one fails", async () => {
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    server.use(http.get("*/chat/turns/a/events", () => new HttpResponse(new ReadableStream<Uint8Array>({
+      start(c) { events = c; },
+    }), { headers: { "content-type": "text/event-stream" } })));
+    await mount([{ ...saved, depth: "council", replies: [
+      { seat: "one", name: "First", state: "running", text: "" },
+      { seat: "two", name: "Second", state: "running", text: "" },
+    ] }]);
+    await waitFor(() => expect(events).toBeDefined());
+    events.enqueue(frame({ kind: "reply", seq: 2, seat: "one", state: "failed", text: "First failed" }));
+    await screen.findByText("First failed");
+    expect(document.querySelector(".atom")).toBeTruthy();
+    events.enqueue(frame({ kind: "reply", seq: 3, seat: "two", state: "failed", text: "Second failed" }));
+    await screen.findByText("Second failed");
+    expect(document.querySelector(".atom")).toBeNull();
+    events.enqueue(frame({ kind: "finished", seq: 4, state: "failed", text: "No answers" }));
+    expect((await screen.findByText("No answers · Partial answer")).querySelector(".atom")).toBeNull();
+  });
+
+  it("shows a new synthesis stage after council replies have ended", async () => {
+    server.use(http.get("*/chat/turns/a/events", () => new HttpResponse(new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(frame({ kind: "stage", seq: 2, text: "Comparing answers" })); },
+    }), { headers: { "content-type": "text/event-stream" } })));
+    await mount([{ ...saved, depth: "council", replies: [
+      { seat: "one", name: "First", state: "answered", text: "Yes" },
+      { seat: "two", name: "Second", state: "answered", text: "No" },
+    ] }]);
+    expect((await screen.findByText("Comparing answers")).querySelector(".atom")).toBeTruthy();
+  });
 
   it("waits for an answer event before showing work again after Reconnect", async () => {
     let calls = 0;

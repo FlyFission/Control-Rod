@@ -38,7 +38,7 @@ export function WorkingAtom({ size = 24, label }: { size?: number; label?: strin
   const id = useId();
   const self = useRef<SVGSVGElement>(null);
   const motion = useInstrumentMotion();
-  const [onScreen, setOnScreen] = useState(true);
+  const [onScreen, setOnScreen] = useState(false);
   useEffect(() => {
     if (!self.current || typeof IntersectionObserver === "undefined") return;
     const seen = new IntersectionObserver((entries) => setOnScreen(entries.at(-1)!.isIntersecting));

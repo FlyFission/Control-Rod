@@ -51,7 +51,7 @@ describe("WorkingAtom", () => {
       disconnect = disconnect;
     });
     const { unmount } = render(<WorkingAtom />);
-    expect(motion()).toBe("full");
+    expect(motion()).toBe("still");
     act(() => report(false));
     expect(motion()).toBe("still");
     act(() => report(true));
@@ -67,14 +67,16 @@ describe("WorkingAtom", () => {
 
 describe("the atom on a board card", () => {
   const card = async (over: Partial<CardProps>) => {
-    await renderPage(<Card pkg={pkg({ id: "WP-9", title: "A card" })} kinds={["code"]} column="drafting" next={{ tone: "wait", text: "Writing tests" }} runRunning onOpen={() => {}} {...over} />);
+    await renderPage(<Card pkg={pkg({ id: "WP-9", title: "A card" })} kinds={["code"]} column="drafting" next={{ tone: "wait", running: true, text: "Writing tests" }} onOpen={() => {}} {...over} />);
     return within(screen.getByRole("article"));
   };
   const atom = { name: "Agent running" };
 
   it.each([
     ["Agent running: Writing tests", {}],
-    ["Waiting: Writing tests", { runRunning: false }],
+    ["Writing tests", { stream: "connecting" }],
+    ["Review", { stream: "connecting", next: { tone: "needs", text: "Review" } }],
+    ["Waiting: Writing tests", { next: { tone: "wait", text: "Writing tests" } }],
     ["Last known: Writing tests", { lastKnown: true }],
     ["Status unknown since an unknown time", { stream: "unknown" }],
     ["Needs you: Review", { next: { tone: "needs", text: "Review" } }],
@@ -96,7 +98,7 @@ describe("the atom on a board card", () => {
   });
 
   it.each([
-    ["the run is queued or over", { runRunning: false }],
+    ["the run is queued or over", { next: { tone: "wait", text: "Writing tests" } }],
     ["the board has lost its live stream", { stream: "unknown" }],
     ["the card's own read is out of date", { lastKnown: true }],
     ["the card needs a person, though another run on it is running", { next: { tone: "needs", text: "The check waits for its agent's usage limit to reset" } }],

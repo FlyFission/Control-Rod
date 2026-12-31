@@ -17,14 +17,21 @@
 .atom[data-motion="still"] .atom-light {
   display: none;
 }
-.atom[data-motion="full"] .atom-lines {
-  animation: atom-dim 0.8s ease-out forwards;
+@media (prefers-reduced-motion: no-preference) {
+  .atom[data-motion="full"] .atom-lines {
+    animation: atom-dim 0.8s ease-out forwards;
+  }
+  .atom[data-motion="full"] .atom-glow {
+    animation: atom-breathe 2.4s ease-in-out infinite alternate;
+  }
+  .atom[data-motion="full"] .atom-electron {
+    animation: atom-lap var(--lap) linear var(--start) infinite;
+  }
 }
-.atom[data-motion="full"] .atom-glow {
-  animation: atom-breathe 2.4s ease-in-out infinite alternate;
-}
-.atom[data-motion="full"] .atom-electron {
-  animation: atom-lap var(--lap) linear var(--start) infinite;
+@media (prefers-reduced-motion: reduce) {
+  .atom-light {
+    display: none;
+  }
 }
 @keyframes atom-dim {
   to {

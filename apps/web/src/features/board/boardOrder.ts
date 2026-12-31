@@ -15,12 +15,7 @@ export function attentionFirst<T extends Pick<BoardCard, "next" | "lastKnown">>(
   return [...cards.filter(needsYou), ...cards.filter((c) => !needsYou(c))];
 }
 
-/**
- * A card's spinner turns only while an agent run on it is actually running, as last read on a live
- * stream. A queued run, including a pre-check held for an independent runtime, does not spin: nothing
- * is executing yet, and a spinner would say otherwise. Nor does a card whose next step is a person's,
- * even with another run on it still running: that card reads Needs you or Blocked.
- */
-export function showsRunSpinner(card: Pick<BoardCard, "runRunning" | "lastKnown" | "next">, stream: "connecting" | "live" | "unknown"): boolean {
-  return stream === "live" && !card.lastKnown && card.runRunning === true && card.next.tone === "wait";
+/** The displayed line must describe a running agent. Another run on a held card is not enough. */
+export function showsRunSpinner(card: Pick<BoardCard, "lastKnown" | "next">, stream: "connecting" | "live" | "unknown"): boolean {
+  return stream === "live" && !card.lastKnown && card.next.running === true;
 }

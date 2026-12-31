@@ -24,6 +24,8 @@ interface Run {
   stopping: boolean;
   error?: string;
   disconnected?: boolean;
+  /** Waiting for evidence of work after a stream break or the end of the last active reply. */
+  awaitingEvent?: boolean;
   /** What each assistant is doing right now. */
   steps?: Record<string, string>;
   retryDraft?: Draft;
@@ -95,7 +97,7 @@ function useChatRun() {
     }
   }
 
-  async function observe(r: Run, reconnecting = false) {
+  async function observe(r: Run, source: "start" | "resume" = "resume") {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -110,14 +112,18 @@ function useChatRun() {
     delete r.disconnected;
     delete r.error;
     const waiting = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
-    r.status = reconnecting ? "Reconnecting" : waiting;
+    r.awaitingEvent = source === "resume";
+    r.status = r.awaitingEvent ? "Reconnecting" : waiting;
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
         await stream(r.turn.turnId, r.turn.seq, controller.signal, event => {
           if (!current()) return;
           // Only a validated event confirms progress. Headers and heartbeats do not.
-          if (r.status === "Reconnecting") r.status = waiting;
+          if (r.awaitingEvent) {
+            r.awaitingEvent = false;
+            r.status = waiting;
+          }
           const t = r.turn;
           t.seq = event.seq;
           if (event.kind === "reply") {
@@ -126,6 +132,10 @@ function useChatRun() {
             const failed = event.state === "failed";
             const next = { ...(known ?? { seat: event.seat, name: event.text, text: "" }), state: event.state, ...(failed ? { reason: event.text } : {}) };
             t.replies = known ? t.replies!.map(x => x === known ? next : x) : [...rest, next];
+            if (!t.replies.some(reply => reply.state === "running")) {
+              r.awaitingEvent = true;
+              r.status = "Waiting for the result";
+            }
           }
           if (event.kind === "challenge") t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, challenge: event.text } : x);
           if (event.kind === "link" && !t.links?.some(l => l.url === event.link.url)) t.links = [...(t.links ?? []), event.link];
@@ -171,6 +181,7 @@ function useChatRun() {
           qc.removeQueries({ queryKey: threadKey(r.thread) });
           return;
         }
+        r.awaitingEvent = true;
         r.disconnected = attempt >= 2;
         r.status = r.disconnected ? "Connection lost · Partial answer" : "Reconnecting";
         flush();
@@ -192,7 +203,7 @@ function useChatRun() {
     let hiddenAt: number | undefined;
     const again = (always: boolean) => {
       const r = active.current;
-      if (r?.turn.turnId && running(r.turn) && (always || r.disconnected)) void observeRef.current(r, true);
+      if (r?.turn.turnId && running(r.turn) && (always || r.disconnected)) void observeRef.current(r);
     };
     const onVisible = () => {
       if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
@@ -266,7 +277,7 @@ function useChatRun() {
       r.turn.turnId = turnId;
       if (r.stopping) void cancel(r);
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
-      void observe(r);
+      void observe(r, "start");
     } catch (error) {
       if (!current()) return;
       r.turn.state = "failed";
@@ -283,7 +294,7 @@ function useChatRun() {
 
   return {
     view, submit, resume, stop, reconcile,
-    reconnect() { if (active.current?.disconnected) void observe(active.current, true); },
+    reconnect() { if (active.current?.disconnected) void observe(active.current); },
     clear() {
       if (active.current && running(active.current.turn)) return;
       active.current = undefined;

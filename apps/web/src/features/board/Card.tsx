@@ -76,8 +76,6 @@ export type CardProps = {
   compact?: boolean;
   /** Set when intake turned one request into several cards: this card's place and the request. */
   split?: { index: number; total: number; request: string };
-  /** An agent run on this card is running now, as last read; queued alone does not count. */
-  runRunning?: boolean;
   /** Runtime providers of the author and checker runs, for their icons. */
   author?: string;
   checker?: string;
@@ -92,7 +90,7 @@ export type CardProps = {
 };
 
 /** A board card: the small fixed core of spec 6.2. The title opens the review drawer. */
-export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, runRunning = false, author, checker, split, facts, waitingOn, onOpenCard, runningRunId }: CardProps) {
+export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live", unknownSince, onRetry, lastKnown = false, selected = false, nuclear = false, practice = false, actions, edgeColor, compact = false, author, checker, split, facts, waitingOn, onOpenCard, runningRunId }: CardProps) {
   // The agent an icon shows stood in for the chosen one: the icon says so, as the swap line does.
   const authorFor = facts?.standIns?.author && facts.standIns.author.to === author ? facts.standIns.author.from : undefined;
   const checkerFor = facts?.standIns?.checker && facts.standIns.checker.to === checker ? facts.standIns.checker.from : undefined;
@@ -100,7 +98,7 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
   const tone = TONE[next.tone];
   const titleId = `bd-card-${pkg.id}`;
   const check = needsIndependentCheck(pkg);
-  const spin = showsRunSpinner({ runRunning, lastKnown, next }, stream);
+  const spin = showsRunSpinner({ lastKnown, next }, stream);
   // Opening a card narrows the board beside the side panel; a card in a right-hand column would end
   // up scrolled out of sight, leaving a blank board beside its own panel (#442). Keep it in view,
   // moving the board only as far as needed.
@@ -116,7 +114,9 @@ export function Card({ pkg, kinds, next, column, onOpen, owner, stream = "live",
     const live = stream === "live" && !lastKnown;
     const statusId = `bd-status-${pkg.id}`;
     const word = spin ? "Agent running" : tone.word;
-    const said = stream === "unknown" ? `Status unknown since ${sinceText(unknownSince)}` : lastKnown ? `Last known: ${next.text}` : `${word ? `${word}: ` : ""}${next.text}`;
+    const said = stream === "unknown" ? `Status unknown since ${sinceText(unknownSince)}` :
+      stream === "connecting" ? next.text :
+      lastKnown ? `Last known: ${next.text}` : `${word ? `${word}: ` : ""}${next.text}`;
     return (
       <article
         ref={self}

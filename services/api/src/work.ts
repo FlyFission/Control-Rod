@@ -487,8 +487,6 @@ async function outputsOf(q: Db | Tx, runId: string) {
   return r.rows;
 }
 
-/** Output names and digests only: what a decision subject covers, without loading the files. */
-
 export { CHANGE_PATCH, changePatches, patchFiles } from "./change-files.js";
 
 /**

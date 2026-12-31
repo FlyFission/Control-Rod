@@ -103,12 +103,12 @@ test("project threads keep drafts, request links and follow-ups separate", async
   await expect(feed.getByText(answers[3]!)).toBeVisible();
   await page.evaluate(() => localStorage.setItem("cr.active-project:ben", "south"));
   await page.reload();
-  await expect(page.getByText("Chat belongs to another workspace")).toBeVisible();
+  await expect(page.getByText("Chat unavailable in this workspace")).toBeVisible();
   await expect(page.getByText(answers[3]!)).toHaveCount(0);
   await page.evaluate(() => localStorage.setItem("cr.active-project:ben", "north"));
   threads.delete("chat-0");
   await page.reload();
-  await expect(page.getByText("Original chat unavailable")).toBeVisible();
+  await expect(page.getByText(/Original chat not listed here/)).toBeVisible();
   await expect(feed.getByText(answers[3]!)).toBeVisible();
   expect(sent).toHaveLength(4);
 });
@@ -171,6 +171,7 @@ test("a delayed side chat stays in the background while the original scroll posi
   await page.getByRole("button", { name: /← Review items/ }).click();
   await expect(input).toHaveValue("Parent draft");
   await expect.poll(() => feed.evaluate(el => el.scrollTop)).toBe(top);
+  await expect(page.getByRole("button", { name: "Stop other chat" })).toBeVisible();
   create.resolve();
   const row = page.locator(".thread-child .chat-row");
   await expect(row).toContainText("Answering");
@@ -181,7 +182,13 @@ test("a delayed side chat stays in the background while the original scroll posi
   await row.click();
   await expect(feed).toContainText("Side result");
   await page.getByRole("button", { name: "Show request" }).click();
-  await expect(feed.locator("article").nth(4)).toBeFocused();
+  await expect(feed.getByRole("article", { name: "Review item 4", exact: true })).toBeFocused();
+  await feed.evaluate(el => { el.scrollTop = 100; });
+  await expect.poll(() => feed.evaluate(el => el.scrollTop)).toBe(100);
+  await row.click();
+  await page.goBack();
+  await expect(input).toHaveValue("Parent draft");
+  await expect.poll(() => feed.evaluate(el => el.scrollTop)).toBe(100);
   expect(writes).toEqual(["/chat/threads", "/chat/threads/child/turns"]);
 });
 
@@ -233,7 +240,7 @@ test("before sending, the side chat explains context, links and drafts above the
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
   await page.getByRole("button", { name: /← Inspection plan/ }).click();
   await expect(input).toHaveValue("");
-  await page.getByRole("button", { name: "Start side chat" }).click();
+  await page.getByRole("button", { name: "Resume side draft" }).click();
   await expect(input).toHaveValue("Separate question");
   await page.reload();
   await expect(note).toBeVisible();

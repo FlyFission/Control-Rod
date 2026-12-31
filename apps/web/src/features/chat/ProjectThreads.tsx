@@ -1,33 +1,36 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { ApiError } from "../../api/client.js";
 import { chat, type Turn } from "./client.js";
 import { families, isOrigin, placement, useThreadSpace, type Origin } from "./threads.js";
 import "./threads.css";
 
 type Summary = { id: string; title: string };
 
-export function ProjectThreads({ threads, query, live, render }: {
-  threads: Summary[]; query: string; live: string | undefined;
+export function ProjectThreads({ rail, threads, query, live, render }: {
+  rail: boolean; threads: Summary[]; query: string; live: string | undefined;
   render: (item: Summary, detail?: ReactNode, depth?: number) => ReactNode;
 }) {
   const { name, space } = useThreadSpace();
   const { rows, other } = useMemo(() => space ? families(space, threads) : { rows: [], other: threads }, [space, threads]);
-  const matches = (t: Summary) => t.title.toLowerCase().includes(query.trim().toLowerCase());
+  const Heading = rail ? "h2" : "h3";
+  const search = query.trim().toLowerCase();
+  const matches = (t: Summary) => t.title.toLowerCase().includes(search);
   const visible = rows.filter(matches);
   const unassigned = other.filter(matches);
-  if (!visible.length && !unassigned.length) return <p>{query ? "No titles match." : "Your first question starts a conversation."}</p>;
+  if (!visible.length && !unassigned.length) return <p>{search ? "No matching recent chats here." : "No recent chats to show here."}</p>;
   return <>
     {visible.length > 0 && <section className="thread-list" aria-label="Project threads">
-      <h3>{name} · Threads <span>{visible.length}</span></h3>
+      <Heading className="thread-heading">{name} · Threads <span>{visible.length}</span></Heading>
       {visible.map(t => render(t, <small>
         {live === t.id && <b>Answering · </b>}
-        {t.missing ? "Origin unavailable" : t.depth ? "Side chat" : "Main chat"}
+        {t.missing ? "Side chat · Origin not listed" : t.depth ? "Side chat" : "Main chat"}
         {t.count > 0 && " · " + t.count + (t.count === 1 ? " branch" : " branches")}
-      </small>, t.depth))}
+      </small>, search ? 0 : t.depth))}
     </section>}
     {unassigned.length > 0 && <section className="thread-list" aria-label="Unassigned chats">
-      {space && <h3>Unassigned chats</h3>}
+      {space && <Heading className="thread-heading">Unassigned chats</Heading>}
       {unassigned.map(t => render(t))}
     </section>}
   </>;
@@ -38,7 +41,9 @@ export function OriginLink({ origin, open }: { origin: Origin; open: (id: string
   const navigate = useNavigate();
   const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
   const parent = space && placement(space, origin.thread);
-  const source = space && (!parent || parent.scope === space.scope) && list.isSuccess &&
+  const inScope = space && (!parent || parent.scope === space.scope);
+  const denied = list.error instanceof ApiError && [401, 403].includes(list.error.status);
+  const source = inScope && list.isSuccess && !list.isFetching &&
     list.data.threads.find(t => t.id === origin.thread);
   return <nav className="thread-origin" aria-label="Side chat">
     {source && space ? <>
@@ -46,7 +51,11 @@ export function OriginLink({ origin, open }: { origin: Origin; open: (id: string
       <button className="link" type="button" onClick={() => void navigate({
         to: "/chat/$threadId", params: { threadId: source.id }, state: { showRequest: { ...space, ...origin } },
       })}>Show request</button>
-    </> : <span role="status">{list.isPending ? "Finding original chat…" : "Original chat unavailable"}</span>}
+    </> : !inScope || denied ? <span role="status">Original chat unavailable here.</span>
+      : list.isError ? <>
+        <span role="status">Couldn’t load recent chats.</span>
+        <button type="button" className="link" disabled={list.isFetching} onClick={() => void list.refetch()}>Retry</button>
+      </> : <span role="status">{list.isPending || list.isFetching ? "Finding original chat…" : "Original chat not listed here. History shows up to 100 recent chats."}</span>}
   </nav>;
 }
 
@@ -74,8 +83,17 @@ export function useRequestFocus({ thread, feed, displayed, turns, preview, ready
       setNotice("Original request unavailable in this view.");
       return;
     }
+    // Consume only this visit's focus request. Keep the router key, index,
+    // scroll restoration state and any unrelated navigation state intact.
+    const state = window.history.state;
+    const current = state?.showRequest;
+    if (current?.thread !== thread || current.turn !== request.turn ||
+        current.scope !== space.scope || current.user !== space.user) return;
     setJump(true);
     article.focus({ preventScroll: true });
     article.scrollIntoView({ block: "start" });
+    const next = { ...state };
+    delete next.showRequest;
+    window.history.replaceState(next, "");
   }, [request, thread, space, ready, displayed, preview, turns, feed, setLeaf, setNotice, setJump]);
 }

@@ -6,7 +6,7 @@ import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Works
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
 import { OriginLink, useRequestFocus } from "../features/chat/ProjectThreads.js";
-import { isOrigin, placement, useThreadSpace, type Origin } from "../features/chat/threads.js";
+import { draftScope, isOrigin, placement, useThreadSpace, type Origin } from "../features/chat/threads.js";
 import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
 import { again as fetchAgain, attach, without, type Attached } from "../features/chat/attach.js";
@@ -42,12 +42,12 @@ export function Chat() {
   const resumeKey = useResumeKey(threadId);
   if (session?.loading) return <p role="status">Checking Chat availability…</p>;
   if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
-  if (saved && saved.scope !== space?.scope) return <section><h1>Chat belongs to another workspace</h1><Link to="/chat">New chat</Link></section>;
-  const scope = JSON.stringify([space?.scope, threadId, pending?.thread, pending?.turn]);
-  return <Conversation key={scope} origin={pending ?? saved?.origin} thread={threadId} scope={scope} resumeKey={resumeKey} />;
+  if (saved && saved.scope !== space?.scope) return <section><h1>Chat unavailable in this workspace</h1><Link to="/chat">New chat</Link></section>;
+  const scope = draftScope(space, threadId, pending);
+  return <Conversation key={scope} tabOnly={!!saved?.tabOnly} origin={pending ?? saved?.origin} thread={threadId} scope={scope} resumeKey={resumeKey} />;
 }
 
-function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | undefined; thread: string; scope: string; resumeKey: string | undefined }) {
+function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: boolean; origin: Origin | undefined; thread: string; scope: string; resumeKey: string | undefined }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
   const { space } = useThreadSpace();
@@ -89,6 +89,8 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
     (thread || !run.view.draftScope || run.view.draftScope === scope) ? run.view : undefined;
   // Another conversation may still be answering. That holds nothing up here, except while its question is being sent.
   const elsewhere = run.view && !active && running(run.view.turn) ? run.view : undefined;
+  const otherPlacement = space && elsewhere?.thread ? placement(space, elsewhere.thread) : undefined;
+  const otherVisible = !otherPlacement || otherPlacement.scope === space?.scope;
   const busy = active ? running(active.turn) : !!elsewhere && !elsewhere.turn.turnId;
   // A failed refresh keeps the saved conversation on screen, unless access to it was refused.
   const lost = snapshot.isError && (!snapshot.data ||
@@ -378,7 +380,7 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
     void fetchAgain(saved).then(got => settle(got, ""), () => settle({ sources: [], pictures: [] }, "The attachments could not be loaded. Attach them again."));
   }
 
-  const stopButton = <button type="button" className="btn" disabled={run.view?.stopping} onClick={() => void run.stop()}>{run.view?.stopping ? "Stopping…" : "Stop"}</button>;
+  const stopButton = <button type="button" className="btn" disabled={run.view?.stopping} onClick={() => void run.stop()}>{run.view?.stopping ? "Stopping…" : elsewhere ? "Stop other chat" : "Stop"}</button>;
   if (unavailable) return <section><h1>Conversation unavailable</h1>
     {busy && <p>{active ? "Answer in progress" : "Another chat is active"} {stopButton}</p>}
     <button className="btn" onClick={() => void snapshot.refetch()}>Retry</button>{" "}
@@ -404,7 +406,7 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
       {waiting ? <p role="status">Opening conversation…</p> : newSideChat ?
         <div className="chat-empty thread-intro">
           <h2>New side chat</h2>
-          <p id="side-chat-context">The assistant won’t see the original messages or files. This browser saves a link back after you send. Drafts stay when you switch chats. Reloading clears them.</p>
+          <p id="side-chat-context">The assistant won’t see the original messages or files. This browser saves a link back after you send if storage is available. Drafts stay when you switch chats. Reloading clears them.</p>
         </div> :
         !displayed.length ?
         <div className="chat-empty"><ContinueWork open={openThread}><h2>What would you like to know?</h2>
@@ -423,7 +425,8 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
           const council = t.depth === "council";
           const kind = council ? "Council" : t.depth === "deep" ? "Deep research" : "";
           const openPlace = t.about?.commit && t.turnId ? (path: string, line: number) => { setPlace({ turn: t.turnId, path, line }); show("Code"); } : undefined;
-          return <article className="chat-turn" tabIndex={-1} key={t.turnId || "pending"}>
+          const sideDraft = hasDraft(memory.drafts.get(draftScope(space, "", { thread, turn: t.turnId })));
+          return <article className="chat-turn" aria-label={t.question} tabIndex={-1} key={t.turnId || "pending"}>
             <header className="chat-author">You
               {siblings.length > 1 && <select aria-label="Answer version" value={t.turnId} disabled={busy} onChange={e => select(e.target.value)}>
                 {siblings.map((v, i) => <option key={v.turnId} value={v.turnId}>Version {i + 1} · {v.model}</option>)}
@@ -455,7 +458,7 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
             }} />}
             {!running(t) && <footer className="chat-actions">
               {space && resumeKey && t.turnId && <button type="button" className="link" disabled={reading || voice.listening || sending}
-                onClick={() => void navigate({ to: "/chat", state: { sideChat: { ...space, thread, turn: t.turnId } } })}>Start side chat</button>}
+                onClick={() => void navigate({ to: "/chat", state: { sideChat: { ...space, thread, turn: t.turnId } } })}>{sideDraft ? "Resume side draft" : "Start side chat"}</button>}
               {t.answer && <CopyAnswer text={t.answer} />}
               {complete && t.answer && voice.supported && <button className="link" type="button"
                 onClick={() => voice.speak(t.answer)}>Listen</button>}
@@ -471,7 +474,8 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
         })}
     </div>
     <div className="chat-bottom">
-      {active?.unsavedLink && <p role="status">This browser could not save the project link. Find this chat in History.</p>}
+      {active?.unsavedLink && <p role="status">Could not save the link in this browser. Sent messages stay in Chat.</p>}
+      {tabOnly && <p role="status">{origin ? "Link back saved only in this tab." : "Project shortcut saved only in this tab."}</p>}
       {origin && <OriginLink origin={origin} open={openThread} />}
       {thread && snapshot.isSuccess && turns.length > 0 && <TaskShortcut thread={thread} resumeKey={resumeKey} />}
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
@@ -486,7 +490,7 @@ function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | u
         {!!offer.instead.length && <button type="button" className="btn small" onClick={() => { setInstead({ mode, ids: offer.instead.map(s => s.id) }); input.current?.focus(); }}>Ask {names(offer.instead)}</button>}{" "}
         {refused && !!draft.pictures.length && !!draft.sources.length && !cannotTake(mode, asked, seats, 0, own) && <button type="button" className="btn small" onClick={() => { update({ ...draft, ...without(draft, draft.pictures) }); input.current?.focus(); }}>Send the text only</button>}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
-      {elsewhere?.thread && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
+      {otherVisible && elsewhere?.thread && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
       {voice.controls}
       {voice.open && voice.supported && <label className="chat-auto-read">
         <input type="checkbox" checked={readReplies} onChange={e => { voice.stop(); if (!e.target.checked) voice.disable(); setReadReplies(e.target.checked); }} />

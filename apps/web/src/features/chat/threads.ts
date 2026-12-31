@@ -5,7 +5,7 @@ import { readSession, readString, writeSession, writeString } from "../../lib/st
 
 export type Origin = { thread: string; turn: string };
 export type Space = { user: string; scope: string };
-type Placement = { scope: string; origin: Origin | undefined };
+type Placement = { scope: string; origin: Origin | undefined; tabOnly: boolean };
 type Summary = { id: string; title: string };
 
 declare module "@tanstack/react-router" {
@@ -32,16 +32,24 @@ export function isOrigin(value: Partial<Origin> | undefined): value is Origin {
   return typeof value?.thread === "string" && !!value.thread && typeof value.turn === "string" && !!value.turn;
 }
 
-export function placement(space: Space, id: string): Placement | undefined {
-  const storage = key(space, id);
-  const raw = readString(storage) ?? readSession(storage);
+function decode(raw: string | undefined, id: string, tabOnly: boolean): Placement | undefined {
   if (!raw) return;
   try {
     const data = JSON.parse(raw);
-    if (typeof data?.scope !== "string") return;
-    const origin = data.origin;
-    return { scope: data.scope, origin: isOrigin(origin) && origin.thread !== id ? origin : undefined };
+    if (typeof data?.scope !== "string" || !data.scope) return;
+    const value = data.origin;
+    const origin = isOrigin(value) && value.thread !== id ? { thread: value.thread, turn: value.turn } : undefined;
+    return { scope: data.scope, origin, tabOnly };
   } catch { return; }
+}
+
+export function placement(space: Space, id: string): Placement | undefined {
+  const storage = key(space, id);
+  return decode(readString(storage), id, false) ?? decode(readSession(storage), id, true);
+}
+
+export function draftScope(space: Space | undefined, thread: string, pending?: Origin) {
+  return JSON.stringify([space?.scope, thread, pending?.thread, pending?.turn]);
 }
 
 function store(space: Space, id: string, origin?: Origin) {
@@ -60,7 +68,8 @@ export function rememberThread(space: Space, id: string, source?: Origin) {
     if (!parent) store(space, origin.thread);
   }
   store(space, id, origin);
-  return placement(space, id)?.scope === space.scope;
+  const saved = placement(space, id);
+  return saved?.scope === space.scope && saved.origin?.thread === origin?.thread && saved.origin?.turn === origin?.turn;
 }
 
 // History is already in activity order. Keep families together in order of

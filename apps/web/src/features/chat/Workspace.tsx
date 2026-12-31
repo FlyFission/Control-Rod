@@ -10,6 +10,7 @@ import { usePopover } from "../../lib/popover.js";
 import { packageMatchesScope, useActiveProject, WorkspaceProjectUser } from "../../lib/projects.js";
 import { readString, writeString } from "../../lib/storage.js";
 import { chat } from "./client.js";
+import { placement, useThreadSpace } from "./threads.js";
 import "./workspace.css";
 
 // This is a private navigation shortcut, never a source or instruction for a model.
@@ -47,7 +48,10 @@ function TaskState({ task }: { task: WorkPackage }) {
 
 export function ContinueWork({ children, open }: { children: ReactNode; open: (id: string) => void }) {
   const { key } = useScope();
-  const id = key && readString(key);
+  const { space } = useThreadSpace();
+  const remembered = key && readString(key);
+  const saved = space && remembered ? placement(space, remembered) : undefined;
+  const id = saved && saved.scope !== space?.scope ? undefined : remembered;
   const history = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, enabled: !!id, retry: false });
   const thread = id && history.isSuccess ? history.data.threads.find(t => t.id === id) : undefined;
   const user = useContext(WorkspaceProjectUser);

@@ -1,4 +1,4 @@
-.thread-list h3 {
+.thread-list .thread-heading {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -9,7 +9,7 @@
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-.thread-list h3 span { font-variant-numeric: tabular-nums; }
+.thread-list .thread-heading span { font-variant-numeric: tabular-nums; }
 .thread-list .chat-row span, .thread-list small {
   display: block;
   overflow: hidden;
@@ -56,3 +56,41 @@
 .shell[data-phone] .thread-intro p { margin-inline: auto; }
 .shell[data-keyboard] .thread-intro { padding-bottom: 0; }
 .shell[data-keyboard] .thread-intro p { margin-top: 4px; font-size: var(--fs-small); line-height: 1.35; }
+
+.thread-list .chat-saved { gap: 2px; }
+.thread-list .chat-saved > .thread-delete {
+  display: grid;
+  cursor: pointer;
+  border: 0;
+  border-radius: 6px;
+  place-items: center;
+  flex: 0 0 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  color: var(--text-2);
+  background: none;
+}
+.thread-list .thread-delete:is(:hover, :focus-visible) { background: var(--panel); color: var(--text); }
+.thread-list .chat-row small { white-space: normal; }
+.thread-confirm {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--panel);
+  font-size: var(--fs-small);
+  overflow-wrap: anywhere;
+}
+.thread-confirm strong { display: block; margin-block: 6px; }
+.thread-confirm .chat-remove { flex-wrap: wrap; gap: 0 8px; justify-content: space-between; }
+.thread-confirm .chat-remove button { min-height: 44px; min-width: 44px; }
+
+.thread-confirm .chat-remove .danger {
+  padding-inline: 6px;
+  font: inherit;
+  letter-spacing: normal;
+  white-space: normal;
+}
+.chat-rail .thread-confirm .chat-remove { display: grid; grid-template-columns: 1fr; }

@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { explain } from "../../api/client.js";
@@ -39,37 +39,86 @@ export function History({ open, current, rail = false }: { open: (id: string) =>
   const [query, setQuery] = useState("");
   const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
   const qc = useQueryClient();
+  const router = useRouter();
   const chatting = useChat()?.run.view;
-  const [removing, setRemoving] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [removing, setRemoving] = useState<{ id: string; title: string }>();
   const [issue, setIssue] = useState("");
+  useEffect(() => setRemoving(undefined), [current]);
   async function remove(id: string) {
+    if (deleting || removing?.id !== id) return;
+    setDeleting(true);
     const generation = sessionGeneration();
     setIssue("");
     try {
       await chat.remove(id);
       if (!stillCurrent(generation)) return;
-      setRemoving("");
-      if (chatting?.thread === id || id === current) open("");
+      setRemoving(undefined);
+      // A delayed acknowledgement must not pull the reader out of a different chat.
+      if (router.state.location.pathname === "/chat/" + encodeURIComponent(id)) open("");
+      qc.setQueryData<Awaited<ReturnType<typeof chat.history>>>(["chat", "history"], data =>
+        data && { ...data, threads: data.threads.filter(t => t.id !== id) });
       qc.removeQueries({ queryKey: threadKey(id) });
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
     } catch (error) { if (stillCurrent(generation)) setIssue(explain(error, "Could not delete the conversation.")); }
+    finally { if (stillCurrent(generation)) setDeleting(false); }
   }
   return <>
-    <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span><input type="search" placeholder={rail ? "Find a conversation" : undefined} value={query} onChange={e => setQuery(e.target.value)} /></label>
+    <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span>
+      <input type="search" placeholder={rail ? "Find chats" : undefined} value={query}
+        onChange={e => { setRemoving(undefined); setIssue(""); setQuery(e.target.value); }} />
+    </label>
     {list.isPending ? "Loading conversations…" : list.isError ?
       <p role="alert">Could not load history. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>
-      : <ProjectThreads threads={list.data.threads} query={query} live={chatting && running(chatting.turn) && !chatting.disconnected && !chatting.stopping ? chatting.thread : undefined}
-        render={(t, detail, depth) => <div key={t.id} className={depth ? "chat-saved thread-child" : "chat-saved"}
-          style={depth ? { marginLeft: 18 * Math.min(depth, 3) } : undefined}>
-          <button className="chat-row" aria-current={t.id === current ? "true" : undefined} onClick={() => open(t.id)}><span>{t.title || "Untitled chat"}</span>{detail}</button>
-          {removing === t.id ? <span className="chat-remove">
-            <button className="link danger" onClick={() => void remove(t.id)}>Delete for good</button>
-            <button className="link" onClick={() => setRemoving("")}>Keep</button></span> :
-            <button className="link" aria-label={"Delete " + (t.title || "untitled chat")} onClick={() => { setIssue(""); setRemoving(t.id); }}>Delete</button>}
-        </div>} />}
+      : <ProjectThreads rail={rail} threads={list.data.threads} query={query} live={chatting && running(chatting.turn) && !chatting.disconnected && !chatting.stopping ? chatting.thread : undefined}
+        render={(t, detail, depth = 0) => <SavedChat key={t.id} title={t.title || "Untitled chat"} depth={depth}
+          current={t.id === current} open={() => open(t.id)} detail={detail}
+          confirming={removing?.id === t.id && removing.title === t.title} deleting={deleting} remove={() => void remove(t.id)}
+          confirm={yes => { setIssue(""); setRemoving(yes ? t : undefined); }} />} />}
     {issue && <p role="alert">{issue}</p>}
     {!rail && <details><summary>Connect a terminal</summary><DeviceAccess /></details>}
   </>;
+}
+
+function SavedChat({ title, detail, depth, current, open, confirming, deleting, confirm, remove }: {
+  title: string; detail: ReactNode; depth: number; current: boolean; open: () => void;
+  confirming: boolean; deleting: boolean; confirm: (yes: boolean) => void; remove: () => void;
+}) {
+  const titleId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+  useEffect(() => {
+    if (!confirming && restore.current) {
+      restore.current = false;
+      trigger.current?.focus();
+    }
+  }, [confirming]);
+  function keep() {
+    if (deleting) return;
+    restore.current = true;
+    confirm(false);
+  }
+  return <div className={depth && !confirming ? "chat-saved thread-child" : "chat-saved"}
+    style={depth && !confirming ? { marginLeft: 12 * Math.min(depth, 3) } : undefined}>
+    {confirming ? <div className="thread-confirm" role="group" aria-label={"Delete " + title}
+      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); keep(); } }}>
+      <span>Delete this chat permanently?</span>
+      <strong id={titleId}>{title}</strong>
+      <div className="chat-remove">
+        <button type="button" className="link" autoFocus disabled={deleting} onClick={keep}>Keep</button>
+        <button type="button" className="btn small danger" aria-describedby={titleId} disabled={deleting} onClick={remove}>Delete for good</button>
+      </div>
+    </div> : <>
+      <button type="button" className="chat-row" title={title} aria-current={current ? "true" : undefined}
+        onClick={open}><span>{title}</span>{detail}</button>
+      <button type="button" ref={trigger} className="thread-delete" disabled={deleting}
+        aria-label={"Delete " + title} title={"Delete " + title} onClick={() => confirm(true)}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M3 5h14M7 5V2h6v3M5 5l1 13h8l1-13M8 8v7m4-7v7" />
+        </svg>
+      </button>
+    </>}
+  </div>;
 }
 
 function DeviceAccess() {

@@ -4,7 +4,7 @@ import { families, placement, rememberThread } from "./threads.js";
 const space = { user: "reader", scope: "project" };
 const origin = { thread: "a", turn: "message" };
 const history = ["c", "b", "a", "old"].map(id => ({ id, title: "Private " + id }));
-beforeEach(() => localStorage.clear());
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
 it("groups by ID, keeps recent families first and never stores titles", () => {
   rememberThread(space, "a");
@@ -44,9 +44,35 @@ it("falls back to this tab when local storage is full", () => {
   });
   try {
     expect(rememberThread(space, "side", origin)).toBe(true);
+    expect(placement(space, "side")).toEqual({ scope: space.scope, origin, tabOnly: true });
+    const key = 'cr.thread.v1:["reader","side"]';
+    expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ scope: space.scope, origin });
+    original.call(localStorage, key, "{");
     expect(placement(space, "side")?.origin).toEqual(origin);
+    original.call(localStorage, key, JSON.stringify({ scope: "other" }));
+    expect(placement(space, "side")?.scope).toBe("other");
   } finally {
     blocked.mockRestore();
     sessionStorage.clear();
+  }
+});
+
+it("rejects a malformed or self-referencing origin and never forwards extra fields", () => {
+  const key = 'cr.thread.v1:["reader","side"]';
+  for (const bad of [{ thread: "side", turn: "self" }, { thread: "a" }, { thread: [], turn: "bad" }]) {
+    localStorage.setItem(key, JSON.stringify({ scope: space.scope, origin: bad }));
+    expect(placement(space, "side")?.origin).toBeUndefined();
+  }
+  localStorage.setItem(key, JSON.stringify({ scope: space.scope, origin: { ...origin, title: "private" } }));
+  expect(placement(space, "side")?.origin).toEqual(origin);
+});
+
+it("reports failure if neither store accepts navigation IDs", () => {
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Blocked"); });
+  try {
+    expect(rememberThread(space, "side", origin)).toBe(false);
+    expect(placement(space, "side")).toBeUndefined();
+  } finally {
+    blocked.mockRestore();
   }
 });

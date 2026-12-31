@@ -54,7 +54,7 @@ export const keyOf = (...parts: string[]) =>
   parts.join("|").replace(/[0-9a-f]{8,}/gi, "#").replace(/\d+/g, "N").replace(/\s+/g, " ").trim().slice(0, 200);
 
 type Fixtures = { journal: Journal; api: APIRequestContext; failures: void };
-type WorkerFixtures = { stack: Stack; owner: SoftPasskey };
+type WorkerFixtures = { stackGroup: string; stack: Stack; owner: SoftPasskey };
 
 /**
  * Sets the machine up through the real first-run page, then gives the owner the software passkey the
@@ -103,9 +103,10 @@ export async function signIn(page: Page, stack: Stack): Promise<void> {
 }
 
 export const test = base.extend<Fixtures, WorkerFixtures>({
+  stackGroup: ["w", { scope: "worker" }],
   stack: [
-    async ({}, use, workerInfo) => {
-      const stack = await startStack({ name: `w${workerInfo.workerIndex}-${workerInfo.project.name}` });
+    async ({ stackGroup }, use, workerInfo) => {
+      const stack = await startStack({ name: `${stackGroup}${workerInfo.workerIndex}-${workerInfo.project.name}` });
       await use(stack);
       await stack.stop();
     },

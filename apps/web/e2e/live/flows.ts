@@ -77,7 +77,14 @@ export async function draftPair(page: Page, stack: Stack, tag: string): Promise<
   await expect.poll(async () => (fresh = (await packages(page, stack)).filter((p) => !before.has(p.id))).length, { timeout: 60000 }).toBe(2);
   const survey = fresh.find((p) => p.id.endsWith("-SURVEY"))!.id;
   const sow = fresh.find((p) => p.id.endsWith("-SOW"))!.id;
-  await expect(card(page, survey)).toBeVisible({ timeout: 30000 });
+  // Earlier requests can fill Ready. Expand it if the new survey lands below the fold.
+  const more = column(page, "Ready").getByRole("button", { name: /^Show \d+ more$/ });
+  await page.addLocatorHandler(more, (button) => button.click(), { times: 1 });
+  try {
+    await expect(card(page, survey)).toBeVisible({ timeout: 30000 });
+  } finally {
+    await page.removeLocatorHandler(more);
+  }
   return { survey, sow, request };
 }
 

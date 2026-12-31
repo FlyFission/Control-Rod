@@ -25,20 +25,33 @@ begin
   return new;
 end;
 $$;
-create trigger check_run_log_append before update of log, log_total on runs
-  for each row when (old.log_state is not null or new.log_state is not null or new.log_total <> old.log_total)
+create trigger check_run_log_append before update of log, log_total, log_state on runs
+  for each row
   execute function check_run_log_append();
 
 create view run_log_snapshots with (security_invoker = true) as
   select r.id, r.body, (case when r.log_state is null then r.log else r.log[2:] end) || array(
-    select unnest(ordered.lines) from (
-      select lines from run_log_chunks where run_id = r.id order by first_line
-    ) ordered
+    select l.line from (
+      select first_line, lines from run_log_chunks where run_id = r.id order by first_line
+    ) c
+    cross join lateral unnest(c.lines) with ordinality as l(line, ord)
+    order by c.first_line, l.ord
   ) as log from runs r;
 `;
 
-// Only for the migration round-trip tests. Restore the complete visible log first.
+// Disposable round-trip tests only. A legacy array cannot represent an open mask
+// after trimming its opener. Refuse every open mask before changing the schema.
+// Never reverse a live database. Fix forward or restore a tested pre-upgrade
+// checkpoint after reconciling all later writes and external deliveries.
 export const RUN_LOG_CHUNKS_DOWN_SQL = `
+lock table runs in access exclusive mode;
+do $$
+begin
+  if exists (select from runs where (log_state->>'open')::boolean) then
+    raise exception 'Cannot reverse 035 with open masking state. Keep the upgraded database.';
+  end if;
+end;
+$$;
 drop trigger check_run_log_append on runs;
 drop function check_run_log_append();
 update runs r set log = s.log from run_log_snapshots s where r.id = s.id and r.log_state is not null;

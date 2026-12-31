@@ -184,11 +184,22 @@ const LOG_MODELS_MAX = 200;
 export async function liveRunModel(db: Db, runId: string): Promise<string | null> {
   const hit = logModels.get(runId);
   if (hit) return hit;
-  const r = await db.query<{ head: string[] | null }>(`select ((case when log_state is null then log[1:${LOG_HEAD_LINES}] else log[2:] end) || array(
-    select unnest(ordered.lines) from (
-      select lines from run_log_chunks where run_id = $1 order by first_line limit ${LOG_HEAD_LINES}
-    ) ordered limit ${LOG_HEAD_LINES}
-  ))[1:${LOG_HEAD_LINES}] as head from runs where id = $1`, [runId]);
+  // The first retained position can be negative on a converted legacy log.
+  // Bound chunk lookup before expanding lines, even for thousands of tiny batches.
+  // A UTF-16 code unit takes at most three UTF-8 bytes. Keep a placeholder for
+  // lines too long to parse so they still count toward the head limit.
+  const r = await db.query<{ head: string[] | null }>(`
+    select case when r.log_state is null then r.log[1:${LOG_HEAD_LINES}]
+      else (r.log[2:] || array(
+        select case when octet_length(l.line) > ${3 * LOG_LINE_MAX} then '' else l.line end
+        from run_log_chunks c
+        cross join lateral unnest(c.lines) with ordinality as l(line, ord)
+        where c.run_id = r.id
+          and c.first_line < r.log_total - (r.log_state->>'count')::int + ${LOG_HEAD_LINES}
+        order by c.first_line, l.ord
+        limit ${LOG_HEAD_LINES}
+      ))[1:${LOG_HEAD_LINES}] end as head
+    from runs r where r.id = $1`, [runId]);
   const found = modelFromLines(r.rows[0]?.head ?? []);
   if (found) {
     if (logModels.size >= LOG_MODELS_MAX) logModels.delete(logModels.keys().next().value!);

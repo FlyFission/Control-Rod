@@ -42,12 +42,23 @@ const size = (lines: string[]) => lines.reduce((n, line) => n + Buffer.byteLengt
 
 async function store(c: Tx, id: string, first: number, lines: string[]) {
   if (!lines.length) return;
-  // Bound the work of a partial eviction, including when moving an old log.
+  // Keep a partial eviction or terminal read from expanding a whole 16 MiB
+  // legacy array. Split on either 64 lines or one maximum line's byte budget.
+  let start = 0, bytes = 0;
+  const starts = lines.map((line, i) => {
+    const n = Buffer.byteLength(line);
+    if (i - start >= 64 || bytes + n > MAX_RUN_LOG_LINE_BYTES) {
+      start = i;
+      bytes = 0;
+    }
+    bytes += n;
+    return start;
+  });
   await c.query(
     `insert into run_log_chunks (run_id, first_line, lines, bytes)
-     select $1, $2::bigint + min(ord) - 1, array_agg(line order by ord), sum(octet_length(line))
-       from unnest($3::text[]) with ordinality as t(line,ord) group by (ord - 1) / 64`,
-    [id, first, lines],
+     select $1, $2::bigint + chunk_start, array_agg(line order by ord), sum(octet_length(line))
+       from unnest($3::text[], $4::int[]) with ordinality as t(line,chunk_start,ord) group by chunk_start`,
+    [id, first, lines, starts],
   );
 }
 

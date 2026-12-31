@@ -8,7 +8,8 @@ import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { MAX_FILES, MAX_TEXT } from "./attach.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
 import { modelName, type Seat } from "./seats.js";
-import { threadKey, useChat } from "./session.js";
+import { ProjectThreads } from "./ProjectThreads.js";
+import { running, threadKey, useChat } from "./session.js";
 
 export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   return <SidePanel label={title} onClose={close}>
@@ -53,19 +54,19 @@ export function History({ open, current, rail = false }: { open: (id: string) =>
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
     } catch (error) { if (stillCurrent(generation)) setIssue(explain(error, "Could not delete the conversation.")); }
   }
-  const matches = list.data?.threads.filter(t => t.title.toLowerCase().includes(query.trim().toLowerCase()));
   return <>
     <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span><input type="search" placeholder={rail ? "Find a conversation" : undefined} value={query} onChange={e => setQuery(e.target.value)} /></label>
     {list.isPending ? "Loading conversations…" : list.isError ?
       <p role="alert">Could not load history. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>
-      : matches?.length ? matches.map(t => <div key={t.id} className="chat-saved">
-        <button className="chat-row" aria-current={t.id === current ? "true" : undefined} onClick={() => open(t.id)}>{t.title || "Untitled chat"}</button>
-        {removing === t.id ? <span className="chat-remove">
-          <button className="link danger" onClick={() => void remove(t.id)}>Delete for good</button>
-          <button className="link" onClick={() => setRemoving("")}>Keep</button></span> :
-          <button className="link" aria-label={"Delete " + (t.title || "untitled chat")} onClick={() => { setIssue(""); setRemoving(t.id); }}>Delete</button>}
-      </div>)
-      : <p>{query ? "No titles match." : "Your first question starts a conversation."}</p>}
+      : <ProjectThreads threads={list.data.threads} query={query} live={chatting && running(chatting.turn) && !chatting.disconnected && !chatting.stopping ? chatting.thread : undefined}
+        render={(t, detail, depth) => <div key={t.id} className={depth ? "chat-saved thread-child" : "chat-saved"}
+          style={depth ? { marginLeft: 18 * Math.min(depth, 3) } : undefined}>
+          <button className="chat-row" aria-current={t.id === current ? "true" : undefined} onClick={() => open(t.id)}><span>{t.title || "Untitled chat"}</span>{detail}</button>
+          {removing === t.id ? <span className="chat-remove">
+            <button className="link danger" onClick={() => void remove(t.id)}>Delete for good</button>
+            <button className="link" onClick={() => setRemoving("")}>Keep</button></span> :
+            <button className="link" aria-label={"Delete " + (t.title || "untitled chat")} onClick={() => { setIssue(""); setRemoving(t.id); }}>Delete</button>}
+        </div>} />}
     {issue && <p role="alert">{issue}</p>}
     {!rail && <details><summary>Connect a terminal</summary><DeviceAccess /></details>}
   </>;

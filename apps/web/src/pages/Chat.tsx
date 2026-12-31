@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { RetryAnswer } from "../features/chat/RetryAnswer.js";
 import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Workspace.js";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
-import { useActiveProject } from "../lib/projects.js";
+import { OriginLink, useRequestFocus } from "../features/chat/ProjectThreads.js";
+import { isOrigin, placement, useThreadSpace, type Origin } from "../features/chat/threads.js";
 import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
 import { again as fetchAgain, attach, without, type Attached } from "../features/chat/attach.js";
@@ -34,17 +35,22 @@ const STARTERS: { mode: Mode; text: string }[] = [
 export function Chat() {
   const session = useChat();
   const { threadId = "" } = useParams({ strict: false });
-  const project = useActiveProject()?.id ?? "";
+  const { space } = useThreadSpace();
+  const side = useRouterState({ select: s => s.location.state.sideChat });
+  const pending = !threadId && space && isOrigin(side) && side.user === space.user && side.scope === space.scope ? side : undefined;
+  const saved = threadId && space ? placement(space, threadId) : undefined;
   const resumeKey = useResumeKey(threadId);
   if (session?.loading) return <p role="status">Checking Chat availability…</p>;
   if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
-  const scope = JSON.stringify([project, threadId]);
-  return <Conversation key={scope} thread={threadId} scope={scope} resumeKey={resumeKey} />;
+  if (saved && saved.scope !== space?.scope) return <section><h1>Chat belongs to another workspace</h1><Link to="/chat">New chat</Link></section>;
+  const scope = JSON.stringify([space?.scope, threadId, pending?.thread, pending?.turn]);
+  return <Conversation key={scope} origin={pending ?? saved?.origin} thread={threadId} scope={scope} resumeKey={resumeKey} />;
 }
 
-function Conversation({ thread, scope, resumeKey }: { thread: string; scope: string; resumeKey: string | undefined }) {
+function Conversation({ thread, scope, resumeKey, origin }: { origin: Origin | undefined; thread: string; scope: string; resumeKey: string | undefined }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
+  const { space } = useThreadSpace();
   const qc = useQueryClient();
   const [checking, setChecking] = useState(false);
   async function check() {
@@ -79,7 +85,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     queryKey: threadKey(thread), queryFn: () => chat.read(thread), enabled: !!thread, retry: false,
     staleTime: 0, refetchOnWindowFocus: true,
   });
-  const active = run.view && run.view.thread === thread ? run.view : undefined;
+  const active = run.view && run.view.thread === thread &&
+    (thread || !run.view.draftScope || run.view.draftScope === scope) ? run.view : undefined;
   // Another conversation may still be answering. That holds nothing up here, except while its question is being sent.
   const elsewhere = run.view && !active && running(run.view.turn) ? run.view : undefined;
   const busy = active ? running(active.turn) : !!elsewhere && !elsewhere.turn.turnId;
@@ -116,6 +123,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     }
   }, [draftKey, scope, memory, head?.turnId, unavailable]);
   const draft = memory.drafts.get(draftKey) ?? blank();
+  const sending = !!run.view && running(run.view.turn) && !run.view.turn.turnId;
   const waiting = !!thread && snapshot.isPending && !active;
   const seats = seatsOf(caps);
   const table = draft.sources.length === 1 && /\.tsv$/i.test(draft.sources[0]!.title);
@@ -162,7 +170,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
   }) ?? [] : [];
   const reduced = missing.length > 0 && enough;
   const sendOnce = useRef<HTMLButtonElement>(null);
-  const savedScroll = memory.scroll.get(scope);
+  const [savedScroll] = useState(() => memory.scroll.get(scope));
   const restored = useRef(false);
 
   useEffect(() => {
@@ -195,12 +203,22 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     if (!jump) settle();
     // The keyboard opening on a phone shortens the feed: someone reading the end stays at the end.
     if (jump || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(settle);
+    // A resize can arrive before React commits the scroll handler's hold.
+    // Let the reader's movement win over the initial observer notification.
+    let settledAt = el.scrollTop;
+    const ro = new ResizeObserver(() => {
+      if (el.scrollTop < Math.min(settledAt, el.scrollHeight - el.clientHeight) - 1) return;
+      settle();
+      settledAt = el.scrollTop;
+    });
     ro.observe(el);
     // Formatting lands a moment after the words do, and can make the answer taller.
     for (const child of el.children) ro.observe(child);
     return () => ro.disconnect();
   }, [waiting, head?.turnId, head?.answer, head?.state, head?.citations.length, head?.replies, savedScroll, jump, leaf]);
+
+  useRequestFocus({ thread, feed, displayed, turns, preview: !!preview, ready: snapshot.isSuccess && !snapshot.isFetching,
+    setLeaf, setNotice, setJump });
 
   function hasDraft(d?: Draft) {
     return d && (d.text.length > 0 || d.sources.length > 0 || d.pictures.length > 0 || d.about !== undefined || d.mode !== "chat");
@@ -272,7 +290,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     if (!busy) run.clear();
     if (id) void navigate({ to: "/chat/$threadId", params: { threadId: id } });
     else {
-      if (!thread) update(blank());
+      if (!thread && !origin) update(blank());
       setEdit(undefined);
       void navigate({ to: "/chat" });
     }
@@ -333,7 +351,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
       ...(draft.sources.length ? { sources: draft.sources } : {}),
       ...(draft.pictures.length ? { pictures: draft.pictures } : {}),
       ...(about ? { about: about.id } : {}),
-    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported);
+    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported,
+      space ? { ...space, origin, draftScope: scope } : undefined);
     update(blank());
     memory.branches.delete(scope);
     follow.current = "question";
@@ -381,7 +400,9 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
         if (gap <= 8) setJump(false);
         else if (up || gap > 64) setJump(true);
       }}>
-      {waiting ? <p role="status">Opening conversation…</p> : !displayed.length ?
+      {waiting ? <p role="status">Opening conversation…</p> : !displayed.length && origin ?
+        <div className="chat-empty"><h2>New side chat</h2><p>The assistant starts without the original conversation. This browser remembers the link back.</p></div> :
+        !displayed.length ?
         <div className="chat-empty"><ContinueWork open={openThread}><h2>What would you like to know?</h2>
           {seats.some(s => s.ready) ? <div className="chat-starters">
             {STARTERS.filter(s => s.mode === "chat" || chosen(s.mode, choice, seats).length >= (s.mode === "council" ? 2 : 1)).map(s =>
@@ -398,7 +419,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
           const council = t.depth === "council";
           const kind = council ? "Council" : t.depth === "deep" ? "Deep research" : "";
           const openPlace = t.about?.commit && t.turnId ? (path: string, line: number) => { setPlace({ turn: t.turnId, path, line }); show("Code"); } : undefined;
-          return <article className="chat-turn" key={t.turnId || "pending"}>
+          return <article className="chat-turn" tabIndex={-1} key={t.turnId || "pending"}>
             <header className="chat-author">You
               {siblings.length > 1 && <select aria-label="Answer version" value={t.turnId} disabled={busy} onChange={e => select(e.target.value)}>
                 {siblings.map((v, i) => <option key={v.turnId} value={v.turnId}>Version {i + 1} · {v.model}</option>)}
@@ -429,6 +450,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
               follow.current = "question";
             }} />}
             {!running(t) && <footer className="chat-actions">
+              {space && resumeKey && t.turnId && <button type="button" className="link" disabled={reading || voice.listening || sending}
+                onClick={() => void navigate({ to: "/chat", state: { sideChat: { ...space, thread, turn: t.turnId } } })}>Start side chat</button>}
               {t.answer && <CopyAnswer text={t.answer} />}
               {complete && t.answer && voice.supported && <button className="link" type="button"
                 onClick={() => voice.speak(t.answer)}>Listen</button>}
@@ -444,6 +467,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
         })}
     </div>
     <div className="chat-bottom">
+      {active?.unsavedLink && <p role="status">This browser could not save the project link. Find this chat in History.</p>}
+      {origin && <OriginLink origin={origin} open={openThread} />}
       {thread && snapshot.isSuccess && turns.length > 0 && <TaskShortcut thread={thread} resumeKey={resumeKey} />}
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
       {!busy && missing.length > 0 && <p role="status" id="council-availability">
@@ -457,7 +482,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
         {!!offer.instead.length && <button type="button" className="btn small" onClick={() => { setInstead({ mode, ids: offer.instead.map(s => s.id) }); input.current?.focus(); }}>Ask {names(offer.instead)}</button>}{" "}
         {refused && !!draft.pictures.length && !!draft.sources.length && !cannotTake(mode, asked, seats, 0, own) && <button type="button" className="btn small" onClick={() => { update({ ...draft, ...without(draft, draft.pictures) }); input.current?.focus(); }}>Send the text only</button>}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
-      {elsewhere && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
+      {elsewhere?.thread && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
       {voice.controls}
       {voice.open && voice.supported && <label className="chat-auto-read">
         <input type="checkbox" checked={readReplies} onChange={e => { voice.stop(); if (!e.target.checked) voice.disable(); setReadReplies(e.target.checked); }} />

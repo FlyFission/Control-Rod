@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { rememberThread, type Space, type Origin } from "./threads.js";
 import { pictureUrl } from "./attach.js";
 import type { Mode } from "./seats.js";
 import { chat, stream, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
@@ -19,6 +20,8 @@ export const threadKey = (id: string) => ["chat", "thread", id];
 interface Run {
   readback?: { consumed: boolean };
   thread: string;
+  draftScope?: string;
+  unsavedLink?: boolean;
   turn: Turn;
   status: string;
   stopping: boolean;
@@ -216,12 +219,13 @@ function useChatRun() {
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string, about?: About, read = false) {
+  async function submit(thread: string, question: Question, model: string, about?: About, read = false, location?: Space & { origin: Origin | undefined; draftScope: string }) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
     const r: Run = {
       thread, stopping: false, status: "Sending",
+      ...(!thread && location ? { draftScope: location.draftScope } : {}),
       ...(read ? { readback: { consumed: false } } : {}),
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
         answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
@@ -239,12 +243,14 @@ function useChatRun() {
     try {
       const requestKey = crypto.randomUUID();
       if (!thread) {
+        const start = router.state.location;
         const { id } = await chat.create();
         if (!current()) return;
+        if (location && !rememberThread(location, id, location.origin)) r.unsavedLink = true;
         r.thread = id;
         // The conversation's own page opens next and must find this answer already on it.
         paint(r);
-        if (router.state.location.pathname === "/chat") {
+        if (start.pathname === "/chat" && router.state.location === start) {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
         }
         if (r.stopping) {

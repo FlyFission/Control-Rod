@@ -4,7 +4,7 @@
  * regression guard. Tests share one stack per worker, so each makes its own packages.
  */
 import { expect, signIn, test } from "./fixtures.js";
-import { addCard, captureCard, card, decisionsOf, drawer, draftPair, openCase, packages, releaseFromBoard } from "./flows.js";
+import { addCard, showBoard, captureCard, card, decisionsOf, drawer, draftPair, openCase, packages, releaseFromBoard } from "./flows.js";
 
 const PWNED = "window.__pwned";
 /** Captures whose text contains `needle` (GET /captures lists the newest 200, so count by a unique tag). */
@@ -168,6 +168,7 @@ test.describe("@break outages", () => {
 
   test("the control plane restarts: the board says so, recovers without a reload, and work still runs", async ({ page, journal, stack }) => {
     journal.allow(/./); // requests fail while it is down; that is the point
+    await showBoard(page);
     await expect(page.getByRole("region", { name: "Ready", exact: true })).toBeVisible();
     try {
       await stack.stopApi();
@@ -189,7 +190,9 @@ test.describe("@break outages", () => {
   test("the daemon dies mid-run: the run is shown lost, and can be retried to success", async ({ page, journal, stack }) => {
     test.setTimeout(300000);
     journal.allow("/runner/");
-    stack.setFake("author", "sleep 600");
+    // The author runs in its own process group. End the fixture when teardown removes
+    // its staged script, even if the forced daemon exit left it running.
+    stack.setFake("author", 'while [[ -f "$0" && "$SECONDS" -lt 600 ]]; do sleep 1; done');
     const { survey } = await draftPair(page, stack, "daemon-kill");
     try {
       await releaseFromBoard(page, stack, survey);

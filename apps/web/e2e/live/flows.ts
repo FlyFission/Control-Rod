@@ -11,7 +11,16 @@ export const SCOPE_REQUEST = "Write the scope of work for replacing pump P-101";
 export const SURVEY = "Field survey summary";
 export const SOW = "Scope of work";
 
+export async function showBoard(page: Page): Promise<void> {
+  // On a new install the first-run guide takes the place of the board columns.
+  const hide = page.getByRole("button", { name: "Hide guide" });
+  const quick = page.getByRole("button", { name: "+ Quick add" });
+  await expect(hide.or(quick).first()).toBeVisible();
+  if (await hide.isVisible()) await hide.click();
+}
+
 export async function addCard(page: Page, text: string): Promise<void> {
+  await showBoard(page);
   await page.getByRole("button", { name: "+ Quick add" }).click();
   const field = page.getByPlaceholder("What needs doing? Enter adds it");
   await field.fill(text);
@@ -79,7 +88,7 @@ export async function openCase(page: Page, stack: Stack, id: string): Promise<vo
 
 /** Waits, re-reading the page, until `text` shows. Runs happen in the daemon, so this is polling a real system. */
 export async function waitForText(page: Page, text: string | RegExp, timeout = 60000): Promise<void> {
-  await expect(page.getByText(text).first()).toBeVisible({ timeout });
+  await expect(page.getByText(text).filter({ visible: true }).first()).toBeVisible({ timeout });
 }
 
 export async function signOverride(page: Page, reason = "Live test: only the scripted runtime is installed on this machine."): Promise<void> {

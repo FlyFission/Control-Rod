@@ -1,15 +1,17 @@
+import { latestAuthorRun, latestVerification, subjectOf } from "./subject-read.js";
+import { currentPackage } from "./package-read.js";
+import { appendRunLog, LOG_TRIMMED, type LogState } from "./run-log.js";
 import { MAX_RUN_EVENTS } from "./run-limits.js";
 import type { Json, PackageRow, WorkConfig } from "./work-types.js";
 import { draftEtag, fixScope, modelMismatch, outsideScope, commitTrailers, prBody, publishBranchOf, ranAs, splitFindings, writerSentence } from "./work-contracts.js";
-import { authorOutputIntegrity } from "./preparation/artifacts.js";
 import type { VerificationRecord } from "./preparation/types.js";
-import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, currentCriterionResults, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
+import { prepareCriterionResults, persistCriterionResults, preparedAcceptanceGuard, criterionResultFlags, criterionResultSchemaInputs } from "./preparation/results.js";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { preparedExecutionGuard, preparedJobInputs, quarantineCompletion } from "./preparation/lifecycle.js";
-import { preparationForSubject, preparedReleaseGuard, persistReleaseManifest } from "./preparation/release.js";
+import { preparedReleaseGuard, persistReleaseManifest } from "./preparation/release.js";
 import { enrollPreparationTx, advancePreparationRevision } from "./preparation/store.js";
 import { type Db, type Tx, readTx } from "./db/index.js";
 import { command } from "./commands/executor.js";
@@ -37,7 +39,7 @@ import { strictBase64 } from "./base64.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
 import { type LandResult, landCheckout, undoLanding } from "./repo-land.js";
-import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
+import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep } from "./secret-mask.js";
 import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
@@ -72,8 +74,6 @@ import {
   currentDeliverable,
   consumeClaimedOverride,
   hasLiveRecheck,
-  governingDecisive,
-  governingVerification,
   hasStickyFail,
   hasUnconsumedOverride,
   insertRecheckOverride,
@@ -112,7 +112,11 @@ import {
   validate,
 } from "./work/capture-helpers.js";
 
+export { MAX_RUN_LOG_LINES, MAX_RUN_LOG_BYTES, MAX_RUN_LOG_LINE_BYTES, LOG_TRIMMED_PREFIX, LOG_TRIMMED, cutLogLine } from "./run-log.js";
 export {
+  currentPackage,
+  latestAuthorRun,
+  subjectOf,
   CAPTURE_LIMITS,
   type CaptureRequest,
   type TestRun,
@@ -279,7 +283,6 @@ export async function classifyCapture(db: Db, cfg: WorkConfig, { userName: user,
     return next;
   });
 }
-
 
 /** Dismisses an owned capture and stops its intake. */
 export async function dismissCapture(db: Db, cfg: WorkConfig, { userName: user, orgId }: { userName: string; orgId: string }, id: string) {
@@ -466,14 +469,6 @@ async function holdRun(c: Tx, cfg: WorkConfig, row: { id: string; role: string; 
 
 /* ---------- packages ---------- */
 
-export async function currentPackage(q: Db | Tx, id: string, lock = false): Promise<PackageRow | null> {
-  const r = await q.query<PackageRow>(
-    `select * from packages where id = $1 order by revision desc limit 1${lock ? " for update" : ""}`,
-    [id],
-  );
-  return r.rows[0] ?? null;
-}
-
 /** The latest revision of every package the organization owns; another organization's work is not listed. */
 export async function listPackages(db: Db, orgId: string): Promise<Json[]> {
   const r = await db.query<{ body: Json; status: string }>(
@@ -485,15 +480,6 @@ export async function listPackages(db: Db, orgId: string): Promise<Json[]> {
   return r.rows.map((x) => ({ ...x.body, status: x.status }));
 }
 
-export async function latestAuthorRun(q: Db | Tx, id: string, rev: number) {
-  const r = await q.query<{ id: string; round: number; status: string; body: Json }>(
-    `select id, round, status, body from runs where package_id = $1 and package_revision = $2 and role = 'author'
-     order by round desc, created_at desc limit 1`,
-    [id, rev],
-  );
-  return r.rows[0] ?? null;
-}
-
 async function outputsOf(q: Db | Tx, runId: string) {
   const r = await q.query<{ name: string; sha256: string; bytes: Buffer }>(
     "select name, sha256, bytes from outputs where run_id = $1 order by name",
@@ -503,20 +489,6 @@ async function outputsOf(q: Db | Tx, runId: string) {
 }
 
 /** Output names and digests only: what a decision subject covers, without loading the files. */
-async function outputDigestsOf(q: Db | Tx, runId: string) {
-  const r = await q.query<{ name: string; sha256: string }>("select name, sha256 from outputs where run_id = $1 order by name", [runId]);
-  return r.rows;
-}
-
-async function latestVerification(q: Db | Tx, id: string, rev: number, round?: number) {
-  const r = await q.query<{ body: Json; round: number; created_at: Date }>(
-    `select body, round, created_at from verifications where package_id = $1 and package_revision = $2
-     ${round !== undefined ? "and round = $3" : ""} order by round desc, created_at desc limit 1`,
-    round !== undefined ? [id, rev, round] : [id, rev],
-  );
-  return r.rows[0] ?? null;
-}
-
 
 export { CHANGE_PATCH, changePatches, patchFiles } from "./change-files.js";
 
@@ -537,7 +509,6 @@ async function wholeChangeSection(c: Tx, captureId: string | null | undefined, d
   const named = patches.map((p) => `inputs/deliverables/${p.name}`).join(" and ");
   return `## The whole change\n\nControl Rod opens the pull request from the checked-out commit plus ${named} and nothing else, so ${patches.length > 1 ? "those patches are" : "that patch is"} the complete change to the repository. Every file and line it does not touch stays exactly as it is. It touches:\n\n${list}\n\nJudge any criterion about other files or lines staying unchanged from this: it is met when the patch touches nothing beyond what the card asked for.\n`;
 }
-
 
 async function succeededAuthorRun(q: Db | Tx, id: string, rev: number, round: number) {
   const r = await q.query<{ id: string }>(
@@ -578,46 +549,6 @@ export async function instructionFilesOf(q: Db | Tx, runId: string | undefined):
     [runId],
   )).rows;
   return [...new Set(checkInstructionPaths(touchedFiles(rows)).holdings.map((h) => h.normalizedPath))];
-}
-
-export async function subjectOf(q: Db | Tx, pkg: PackageRow) {
-  const author = await latestAuthorRun(q, pkg.id, pkg.revision);
-  const outs = author && author.status === "succeeded" ? await outputDigestsOf(q, author.id) : [];
-  // The deliverable on record is the latest author run that finished. A newer author that is still
-  // queued does not hide a fail or a pass already recorded for that digest, and a later inconclusive
-  // attempt does not replace either one.
-  const basis = author?.status === "succeeded"
-    ? author
-    : (await q.query<{ id: string }>(
-        `select id from runs where package_id = $1 and package_revision = $2 and role = 'author' and status = 'succeeded'
-          order by round desc, created_at desc limit 1`,
-        [pkg.id, pkg.revision],
-      )).rows[0];
-  const basisOuts = basis && basis.id !== author?.id ? await outputDigestsOf(q, basis.id) : outs;
-  // The verification handed to decide. A pass counts only for this revision, so a return with new
-  // acceptance criteria and the same files does not reuse the old pass. A fail stays. A later
-  // inconclusive attempt does not replace either one, including a fail that exists only as a
-  // verification written before attempts were recorded.
-  const deliverable = basis ? digest(basisOuts.map((o) => ({ name: o.name, sha256: o.sha256 }))) : null;
-  const decisive = deliverable ? await governingDecisive(q, pkg.id, pkg.revision, deliverable) : null;
-  // A pass or fail recorded on another revision is not this revision's pre-check. Criterion results
-  // belong to the verification that produced them, so an earlier record must not be substituted.
-  const governed = decisive?.revision === pkg.revision && deliverable
-    ? await governingVerification(q, pkg.id, pkg.revision, deliverable)
-    : null;
-  const latest = !decisive && author ? await latestVerification(q, pkg.id, pkg.revision, author.round) : null;
-  const ver = governed ? { body: governed } : latest;
-  const preparation = await preparationForSubject(q,pkg);
-  const integrity=preparation && author?.status==="succeeded"?await authorOutputIntegrity(q,author.id):null;
-  const subject = {
-    ...(preparation ? {preparation:preparation.subject} : {}),
-    package: { ...pkg.body, status: pkg.status },
-    outputs: integrity?integrity.observed:outs.map((o) => ({ name: o.name, sha256: o.sha256 })),
-    pre_check: ver?.body ?? null,
-  };
-  const criterionResults=preparation?await currentCriterionResults(q,pkg,ver?.body??null):null;
-  if(criterionResults) Object.assign(subject,{criterion_results_digest:{algorithm:"sha256",value:criterionResults.digest},criterion_evidence_digest:{algorithm:"sha256",value:digest(criterionResults.evidence_subject)}});
-  return { subject, preparation, integrity, criterionResults, digest: digest(subject), author, outputs: outs, verification: ver?.body ?? null };
 }
 
 export async function packageView(db: Db, id: string, cfg?: WorkConfig) {
@@ -899,7 +830,6 @@ async function stopQueuedRuns(c: Tx, cfg: WorkConfig, packageId: string, revisio
   for (const row of rows.rows) await stopQueuedRun(c, cfg, row, error);
 }
 
-
 function runtimeRef(name: string, model?: string) {
   if (name === "fake") return { kind: "local", provider: "fake", model: "fake" };
   // A practice runtime is a fixed routine in the daemon: no model, so it names itself.
@@ -1029,7 +959,6 @@ export function jobIntakeGuides(cfg: WorkConfig): string[] {
   }
   return out;
 }
-
 
 type Input = { name: string; content_base64: string };
 const file = (name: string, content: string | Buffer): Input => ({
@@ -2500,31 +2429,6 @@ export function withoutNul<T>(v: T): T {
   return v;
 }
 
-/** At most this many raw log lines are kept for a run; past it, the oldest go and a marker says so. */
-export const MAX_RUN_LOG_LINES = 5000;
-/** One log line keeps at most this many UTF-8 bytes (256 KiB); the rest of the line is cut at a character boundary. */
-export const MAX_RUN_LOG_LINE_BYTES = 256 * 1024;
-/** A run's stored log (every line, the marker included) holds at most this many UTF-8 bytes (16 MiB); past it, the oldest lines go. */
-export const MAX_RUN_LOG_BYTES = 16 * 1024 * 1024;
-/** What every marker line starts with. Logs stored before the wording changed start with it too. */
-export const LOG_TRIMMED_PREFIX = "[Control Rod kept only the last ";
-/** The first line of a run log that went past MAX_RUN_LOG_LINES or MAX_RUN_LOG_BYTES. */
-export const LOG_TRIMMED = `${LOG_TRIMMED_PREFIX}part of this log: at most ${MAX_RUN_LOG_LINES - 1} lines and ${MAX_RUN_LOG_BYTES / (1024 * 1024)} MiB, so the earliest lines are gone. The run's events are all kept.]`;
-
-/**
- * A log line cut to MAX_RUN_LOG_LINE_BYTES of UTF-8. The cut falls between characters: it backs up
- * past any continuation bytes, so a multi-byte character or a surrogate pair is kept whole or not at all.
- */
-export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
-  // A UTF-16 unit is at most 3 bytes, so a line this short cannot be over.
-  if (line.length * 3 <= max) return line;
-  const bytes = Buffer.from(line, "utf8");
-  if (bytes.length <= max) return line;
-  let end = max;
-  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
-  return bytes.subarray(0, end).toString("utf8");
-}
-
 async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[], stored: { seq: number; event: unknown }[] = []): Promise<number | undefined> {
   raw = maskSecretsDeep(withoutNul(raw), { known });
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
@@ -2584,23 +2488,6 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
       await appendEvent(c, "run.breaker", row.id, agent, { package: row.package_id, role: row.role, text: e.text });
   }
   return seq > last.n ? seq : undefined;
-}
-
-/**
- * Whether the stored log ends inside a private key that began in an earlier batch (its BEGIN line
- * is kept, masked, so it is still found). Only the last lines that name a key are read.
- */
-async function keyOpenInLog(c: Tx, runId: string): Promise<boolean> {
-  const r = await c.query<{ e: string }>(
-    `select e from unnest((select log from runs where id = $1)) with ordinality as t(e, ord)
-      where e like '%PRIVATE KEY%-----%' order by ord desc limit 1`, [runId]);
-  const last = r.rows[0]?.e;
-  if (last === undefined || !openKeyAfter([last])) return false;
-  // Open only if every line after that BEGIN line could still be key body.
-  const after = await c.query<{ e: string }>(
-    `with l as (select e, ord from unnest((select log from runs where id = $1)) with ordinality as t(e, ord))
-     select e from l where ord > (select max(ord) from l where e like '%PRIVATE KEY%-----%') order by ord`, [runId]);
-  return openKeyAfter(after.rows.map((x) => x.e), true);
 }
 
 /** At most this many lease renewals without a heartbeat; a heartbeat resets the count. */
@@ -2935,7 +2822,7 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
 }
 
 /** Every column of runs but the log, which a run's own code never reads and which can be 16 MiB. */
-export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt, log_total";
+export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt, log_total, log_state";
 
 type RunRow = {
   id: string;
@@ -2949,7 +2836,8 @@ type RunRow = {
   completion_key: string | null;
   receipt: Json | null;
   /** Lines ever stored in the log (a bigint, so a string); the cursor of live log views. */
-  log_total?: string;
+  log_total: string;
+  log_state: LogState | null;
 };
 
 async function lockRun(c: Tx, runId: string): Promise<RunRow> {
@@ -3070,42 +2958,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
     // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
     let appended: { lines: string[]; total: number; stored: number; marked: boolean } | undefined;
     if (lines.length > 0) {
-      // Read from the stored log under the row lock on every batch, never remembered between batches:
-      // a second batch can take the lock before the first one's after-commit work has run.
-      const open = await keyOpenInLog(c, runId);
-      const masked = maskLines(lines.map((l) => withoutNul(l)), { known, open }).map((l) => cutLogLine(l));
-      // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
-      // One statement under the row lock lockRun took, so two beats never interleave; the trim reads
-      // the stored lines in the database, so a long log never travels to this process. The same
-      // statement renews the lease and counts the lines (log_total), the cursor live views hold.
-      const r = await c.query<{ total: string; stored: number; marked: boolean }>(`update runs set log = x.log, log_total = runs.log_total + cardinality($2::text[]), body = $7, lease_expires_at = $8 from (
-          with joined as (select e, ord from unnest((select log from runs where id = $1) || $2::text[]) with ordinality as t(e, ord)),
-          had as (select coalesce((select left(e, length($5::text)) = $5::text from joined where ord = 1), false) as marked),
-          kept_all as (select e, ord, octet_length(e) as n from joined where not (ord = 1 and (select marked from had))),
-          total as (select count(*) as lines, coalesce(sum(n), 0) as bytes from kept_all),
-          tail as (
-            select e, ord from (
-              select e, ord, row_number() over (order by ord desc) as rn, sum(n) over (order by ord desc) as acc from kept_all
-            ) s where rn <= $3::int - 1 and acc <= $6::bigint - octet_length($4::text)
-          )
-          select case
-            when not (select marked from had) and (select lines from total) <= $3::int and (select bytes from total) <= $6::bigint
-              then (select coalesce(array_agg(e order by ord), '{}') from kept_all)
-            else array[$4::text] || coalesce((select array_agg(e order by ord) from tail), '{}')
-          end as log
-        ) x where runs.id = $1
-        returning runs.log_total::text as total, cardinality(runs.log) as stored, coalesce(left(runs.log[1], length($5::text)) = $5::text, false) as marked`, [
-        runId,
-        masked,
-        MAX_RUN_LOG_LINES,
-        LOG_TRIMMED,
-        LOG_TRIMMED_PREFIX,
-        MAX_RUN_LOG_BYTES,
-        body,
-        lease,
-      ]);
-      const out = r.rows[0]!;
-      appended = { lines: masked, total: Number(out.total), stored: out.stored, marked: out.marked };
+      appended = await appendRunLog(c, row, lines.map(l => withoutNul(l)), known, body, lease);
     } else {
       await c.query("update runs set body = $2, lease_expires_at = $3 where id = $1", [runId, body, lease]);
     }

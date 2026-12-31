@@ -184,7 +184,11 @@ const LOG_MODELS_MAX = 200;
 export async function liveRunModel(db: Db, runId: string): Promise<string | null> {
   const hit = logModels.get(runId);
   if (hit) return hit;
-  const r = await db.query<{ head: string[] | null }>(`select log[1:${LOG_HEAD_LINES}] as head from runs where id = $1`, [runId]);
+  const r = await db.query<{ head: string[] | null }>(`select (log[1:${LOG_HEAD_LINES}] || array(
+    select unnest(ordered.lines) from (
+      select lines from run_log_chunks where run_id = $1 order by first_line limit ${LOG_HEAD_LINES}
+    ) ordered limit ${LOG_HEAD_LINES}
+  ))[1:${LOG_HEAD_LINES}] as head from runs where id = $1`, [runId]);
   const found = modelFromLines(r.rows[0]?.head ?? []);
   if (found) {
     if (logModels.size >= LOG_MODELS_MAX) logModels.delete(logModels.keys().next().value!);

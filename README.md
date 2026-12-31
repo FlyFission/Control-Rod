@@ -26,7 +26,13 @@ Control Rod is a free, open-source app for your own computer. It drives the codi
 
 ---
 
+## Already have a branch?
+
+Run [`controlrod check`](docs/quickstart-check.md) from the repository to review the diff against your criteria. You can use it without starting the Board or a database.
+
 ## Start in three steps
+
+These steps use the published installer. The [source checkout](#install-from-source) can include newer Chat features.
 
 1. **Install** with one line in a terminal, on a Mac or Ubuntu 24.04/26.04:
 
@@ -186,7 +192,7 @@ pnpm cr link          # installs the controlrod command
 pnpm cr start -b      # checks your setup, builds, starts and opens your browser
 ```
 
-Type your name, confirm your agents, and you land on the Board. Your data stays in `~/.controlrod`. Step-by-step help: [docs/getting-started.md](docs/getting-started.md).
+Type your name and confirm your agents. A fresh browser session can open [Chat](docs/chat-pilot.md) when an assistant is ready. Choose **Code** for the Board. From a Chat answer, **Open in Code** prepares text for you to edit before you add a card. Your data stays in `~/.controlrod`. Step-by-step help: [docs/getting-started.md](docs/getting-started.md).
 
 | Command | Does |
 | --- | --- |

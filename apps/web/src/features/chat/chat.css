@@ -285,3 +285,10 @@
   .chat-modes { order: -1; width: 100%; }
   .chat-modes button { flex: 1; padding-inline: 4px; }
 }
+
+.chat-actions .chat-transfer { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.chat-context { margin-top: -6px; }
+.chat-context > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.chat-context .btn { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.chat-context p { margin: 8px 0 0; }
+.chat-context strong { color: var(--text); }

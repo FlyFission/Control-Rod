@@ -72,6 +72,15 @@ test("a new chat shows who answers, where the question goes and what each way of
   await expect(page.getByText(/Goes to OpenAI and Anthropic on your plans/)).toBeVisible();
 });
 
+for (const width of [1440, 390]) test("Deep research names the planned reviewer at " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 880 });
+  await open(page, [], "/chat");
+  await page.getByRole("button", { name: "Deep research", exact: true }).click();
+  await expect(page.getByText(/ChatGPT will check Claude’s report/)).toBeVisible();
+  await shot(page, "deep-" + width);
+  await clean(page);
+});
+
 test("council answers stand side by side, and stack on a phone", async ({ page }) => {
   await open(page, [council]);
   const one = page.getByRole("article", { name: "ChatGPT" });

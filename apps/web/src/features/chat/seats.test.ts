@@ -19,3 +19,13 @@ test("the line beside Send says when private answers above are left out", () => 
   expect(destination("chat", [cloud], false, true)).toBe("Goes to OpenAI on your plan, without the private answers above");
   expect(destination("chat", [local], false, true)).toBe("Stays on this computer");
 });
+
+test("the research preview distinguishes an outside reader, a self-check and search alone", () => {
+  const lead: Seat = { id: "claude", name: "Claude", by: "Anthropic", web: true, ready: true, place: "cloud" };
+  const search = { ...lead, id: "gemini", name: "Gemini", by: "Google" };
+  const other = { ...lead, id: "chatgpt", name: "ChatGPT", by: "OpenAI" };
+  expect(destination("deep", [lead, search], true)).toContain("Claude will check its own report");
+  expect(destination("deep", [lead, other], true)).toContain("ChatGPT will check Claude");
+  expect(destination("deep", [search, { ...other, by: search.by }], true)).toContain("same-provider review by ChatGPT");
+  expect(destination("deep", [search], true)).toContain("search results only");
+});

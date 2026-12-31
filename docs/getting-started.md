@@ -33,6 +33,12 @@ pnpm cr start -b   # checks, builds, starts in the background and opens the app
 
 `pnpm cr link` writes a small script to `~/.local/bin/controlrod` that runs this checkout's `scripts/cr.mjs`. If that folder is not on your `PATH`, it adds one line to your shell's startup file (`~/.zshrc`, `~/.bashrc` or `~/.bash_profile`) and says so; open a new terminal afterwards. It never replaces a `controlrod` it did not write; `CONTROLROD_BIN_DIR` picks another folder, and `pnpm cr unlink` removes it. Every `controlrod <command>` is also `pnpm cr <command>` inside the checkout.
 
+### Choose where to start
+
+In a fresh source install, the browser can open **Chat** when an assistant is ready. Ask a question there, or choose **Code** to work on the Board. If you start in Chat, **Open in Code** on a completed answer copies your question into a draft. Review the text, project, repository and agents before you press **Add card**. Cancel discards the draft.
+
+If the work is already on a branch, [run a standalone check](quickstart-check.md) without starting the app.
+
 ### A practice run first
 
 Setup and the board's first-run guide offer **Try a practice run**. It makes a practice project with a tiny sample program in `~/.controlrod/practice` and adds one card. Two fixed scripts built into Control Rod plan the card, do the work and check it, so you can watch the whole loop in a few minutes with no agent account. You release the plan and accept the work yourself, as on real work: with passkeys off (the default) each is a press, and with passkeys on your passkey signs it. No model runs, nothing leaves the computer, no repository is touched and no pull request is opened. Every practice card is labelled Practice.

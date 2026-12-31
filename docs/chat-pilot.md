@@ -1,6 +1,6 @@
 # Chat
 
-**Scope** · Chat is on by default and is the first screen once an assistant is ready. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job, and Chat cannot approve, sign, import or change anything.
+**Scope** · Chat is on by default and is the first screen once an assistant is ready. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. Asking a question never starts a job. Chat cannot approve or sign work.
 
 ## Your assistants
 
@@ -21,7 +21,9 @@ An assistant that is not ready is listed with the one thing it needs. The line u
 |---|---|---|
 | **Chat** | One assistant answers. Switch between cloud assistants to continue with recent cloud history. Local answers and table lookups stay private and are left out. | Seconds |
 | **Council** | Two to four assistants answer on their own, side by side. With **Second round** on, each then tests the others' answers with the names hidden. One of them sets out what they agree on, where they differ and what the evidence supports. | One to two minutes |
-| **Deep research** | One assistant plans, several research separate parts, one looks for gaps, and an assistant from another company checks the main claims against their sources. You get a cited report. | About five to ten minutes |
+| **Deep research** | The lead plans a cited report. Assistants research its parts and look for gaps. Before you send, the composer shows the planned check. The report tells you who checked the claims or why the check was incomplete. | About five to ten minutes |
+
+Deep research prefers a reader from another company. With fewer readers, the lead may check its own report or another assistant from the same company may check it. A search-only check relies on search results. These checks apply to the report and do not count as a Code pre-check.
 
 Every answer stays under the name that wrote it. If an assistant fails or reaches its plan limit, its place says so and the others carry on. A council or deep research uses more of your plans than one question does.
 
@@ -125,7 +127,8 @@ Type `/pair` and press Enter first. Enter the one-time code only at the masked p
 3. Try Council, then open **After reading the others** on a card to see what the second round changed.
 4. Use `/threads` to resume a conversation in the terminal. Use `/code` to see work and `/chat` to return. Never paste a grant in a normal composer.
 5. For a deterministic table lookup in the browser, attach a single pasted source named `sample.tsv`. Use literal tabs, a header with units such as `Length [m]`, and unique keys in column one. Ask for the exact key and column label. The response copies cells directly with row and column references. No assistant is called. Quoted fields and ambiguous row selection are refused.
-6. Use **Write a brief** (`/brief`) to edit a session note and `/export` to review a local text copy. Check it for secrets before saving. Private holds can be withdrawn. No approval, signature or Code import is available through Chat.
+6. Use **Write a brief** (`/brief`) to edit a session note and `/export` to review a local text copy. Check it for secrets before saving. Private holds can be withdrawn. In the browser, choose **Open in Code** on a completed answer to start an editable draft.
+7. The draft starts with the question. You can add the answer or a held brief from that turn. Attached files and earlier turns stay in Chat. Review the exact text, especially any local answer, because the project's agents can receive it. Check the project, repository and agents. **Cancel** creates no card. **Add card** submits the request under the project's usual settings.
 
 ## Operating limits and recovery
 
@@ -133,7 +136,7 @@ Use one server process. State is stored as private thread, turn, file and hold r
 
 Set `CONTROLROD_CHAT=0` and restart the same reader to disable Chat. For rollback use the original installation with its untouched data. Never run a down migration against user data. Reopen the pilot with its matching reader to mark orphaned runs interrupted. No automatic resubmission occurs.
 
-See [synthetic evidence checks](../tests/chat/README.md). Trusted classification, durable device identity and an approved Code import remain open.
+See [synthetic evidence checks](../tests/chat/README.md). Trusted classification and durable device identity remain open.
 
 ## In the terminal
 

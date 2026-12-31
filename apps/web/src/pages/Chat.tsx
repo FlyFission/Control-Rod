@@ -3,6 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
+import { useOpenNewWork } from "../lib/newWork.js";
+import { useActionLock } from "../lib/scramLock.js";
+import { sessionGeneration } from "../lib/session.js";
+import { useMode } from "../lib/mode.js";
 import { useActiveProject } from "../lib/projects.js";
 import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
@@ -41,6 +45,10 @@ export function Chat() {
 function Conversation({ thread, scope }: { thread: string; scope: string }) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
+  const openWork = useOpenNewWork();
+  const project = useActiveProject();
+  const workLock = useActionLock(project?.id);
+  const workMode = useMode();
   const qc = useQueryClient();
   const [checking, setChecking] = useState(false);
   async function check() {
@@ -395,6 +403,17 @@ function Conversation({ thread, scope }: { thread: string; scope: string }) {
               <button className="link" disabled={busy} onClick={() => again(t)}>{complete ? "Edit or retry" : "Retry"}</button>
               {complete && !kind && !t.lookup && chosen("council", choice, seats).length > 1 &&
                 <button className="link" disabled={busy} onClick={() => again(t, "council")}>Ask the council</button>}
+              {complete && !live && !t.lookup && thread && openWork &&
+                <button type="button" className="btn small chat-transfer" disabled={busy || workLock.locked} title={workLock.why}
+                  onClick={() => openWork({
+                    project_id: project?.id, repo: "", folder: "", objective: t.question,
+                    fromChat: {
+                      generation: sessionGeneration(), mode: workMode, thread, answer: t.answer, private: isPrivate(t, seats),
+                      briefs: (snapshot.data?.proposals ?? [])
+                        .filter(p => p.turnId === t.turnId && p.state === "held")
+                        .map(({ title, body }) => ({ title, body })),
+                    },
+                  })}>Open in Code <span aria-hidden="true">→</span></button>}
               {complete && <button className="link" onClick={() => inspect(t, "Brief")}>Write a brief</button>}
             </footer>}
           </article>;

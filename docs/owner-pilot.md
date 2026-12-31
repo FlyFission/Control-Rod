@@ -18,11 +18,11 @@ Use a separate home so the pilot never touches an existing `~/.controlrod`:
 export CONTROLROD_HOME="$HOME/.controlrod-pilot"
 ```
 
-Get the branch:
+Use a clean checkout of the candidate under review. Record its commit in the pilot notes and use the same revision throughout the drill.
 
 ```sh
-git fetch origin claude/magical-ritchie-e7t851
-git switch claude/magical-ritchie-e7t851
+git status --short
+git rev-parse HEAD
 pnpm install --frozen-lockfile
 pnpm cr doctor
 ```

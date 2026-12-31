@@ -609,6 +609,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const modeProjects = projects.filter((p) => p.mode === mode);
   const modeCopy = MODE_COPY[mode];
   const path = useRouterState({ select: (st) => st.location.pathname });
+  const handoff = newWorkPrefill?.fromChat;
+  const expired = handoff && (!stillCurrent(handoff.generation) || handoff.mode !== mode ||
+    activeProject?.id !== newWorkPrefill.project_id || path !== "/chat/" + encodeURIComponent(handoff.thread));
+  function closeWork() {
+    setNewWorkOpen(false);
+    setNewWorkPrefill(undefined);
+  }
+  useEffect(() => { if (expired) closeWork(); }, [expired]);
   const { enabled: chatEnabled, onChat, launching } = useDestinations(path);
   const onBoard = path === "/";
   useEffect(() => setMoreOpen(false), [path]);
@@ -869,8 +877,12 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
 
   const workspace = (
       <div className="main">
-        {!phoneChat && !chatRail && <AgentUpdates />}
-        {!phoneChat && !chatRail && <UpdateNotice />}
+        {!phoneChat && !chatRail && (
+          <div className="update-notices">
+            <AgentUpdates />
+            <UpdateNotice />
+          </div>
+        )}
         <header className="topbar">
           {phone && !phoneChat && (
             <div className="phone-top">
@@ -1087,7 +1099,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
       </Group>
 
       <CommandPalette chat={chatEnabled} open={palette} next={nextItem} onClose={() => setPalette(false)} />
-      <NewWorkModal open={newWorkOpen} mode={mode} prefill={newWorkPrefill} onClose={() => { setNewWorkOpen(false); setNewWorkPrefill(undefined); }} />
+      {!expired && <NewWorkModal key={handoff ? "handoff" : "board"} open={newWorkOpen} mode={mode}
+        prefill={newWorkPrefill} onClose={closeWork}
+        onCaptured={() => { if (handoff) void navigate({ to: "/" }); }} />}
       {newProjectOpen && <ProjectModal open={newProjectOpen} defaultMode={mode} onClose={() => setNewProjectOpen(false)} />}
       <ShortcutHelp open={helpOpen} mac={isMac()} onClose={() => setHelpOpen(false)} />
       {panelCard && (

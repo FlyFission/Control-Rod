@@ -1,3 +1,4 @@
+import { currentCriterionResults, preparationForSubject } from "../subject-read.js";
 import { requireAuthorOutputs } from "./artifacts.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -8,7 +9,6 @@ import { Refusal } from "../refusal.js";
 import type { PackageRow, WorkConfig } from "../work-types.js";
 import { preparedExecutionGuard } from "./lifecycle.js";
 import { rawSha256 } from "./raw-digest.js";
-import { preparationForSubject } from "./release.js";
 import type {
   CriterionResultSubmission,
   CriterionResultSet,
@@ -16,6 +16,9 @@ import type {
   EvidenceItem,
   PreparationSnapshot,
 } from "./types.js";
+
+export { currentCriterionResults };
+
 type Output = { name: string; bytes: Buffer };
 type CheckerRun = {
   id: string;
@@ -245,73 +248,7 @@ export async function persistCriterionResults(
   );
   return result;
 }
-export async function currentCriterionResults(
-  q: Db | Tx,
-  pkg: PackageRow,
-  verification: VerificationRecord | null,
-  lockEvidence = false,
-) {
-  if (!verification) return null;
-  // The results that belong to this verification, not the newest check of the round. A later
-  // inconclusive recheck keeps its own results and must not be compared with an older pass or fail.
-  const row = (
-    await q.query<{ run_id: string; digest: string; body: CriterionResultSet }>(
-      "select r.run_id,r.digest,r.body from preparation_criterion_results r where r.package_id=$1 and r.package_revision=$2 and r.verification_digest=$3 order by r.run_id limit 1" +
-        (lockEvidence ? " for share of r" : ""),
-      [pkg.id, pkg.revision, digest(verification)],
-    )
-  ).rows[0];
-  if (!row) return null;
-  if (
-    digest(row.body) !== row.digest ||
-    row.body.verification_record_digest.value !== digest(verification)
-  )
-    throw new Refusal(
-      409,
-      "criterion-results-corrupt",
-      "Results no longer match their recorded verification",
-    );
-  const refs = [
-    ...new Set(
-      row.body.results.flatMap((r) =>
-        r.check_results.flatMap((c) => c.evidence_refs),
-      ),
-    ),
-  ];
-  const outputs = (
-    await q.query<{ name: string; bytes: Buffer; sha256: string }>(
-      "select name,bytes,sha256 from outputs where run_id=$1 and name=any($2::text[])" +
-        (lockEvidence ? " for share" : ""),
-      [
-        row.run_id,
-        refs.map((r) => (r.startsWith("checker:") ? r.slice(8) : "")),
-      ],
-    )
-  ).rows;
-  const evidence_subject = refs.map((ref) => {
-    const output = outputs.find((o) => ref === `checker:${o.name}`);
-    return { ref, actual_sha256: output ? rawSha256(output.bytes) : null };
-  });
-  const evidence_valid = evidence_subject.every((item) => {
-    const output = outputs.find((o) => item.ref === `checker:${o.name}`);
-    const anchor = verification.evidence.find(
-      (e) => e.artifact?.path === item.ref,
-    )?.artifact?.digest;
-    return Boolean(
-      output &&
-      anchor?.algorithm === "sha256" &&
-      item.actual_sha256 === output.sha256 &&
-      item.actual_sha256 === anchor.value,
-    );
-  });
-  if (lockEvidence && !evidence_valid)
-    throw new Refusal(
-      409,
-      "criterion-evidence-changed",
-      "Retained checker evidence changed; acceptance is blocked",
-    );
-  return { ...row, evidence_valid, evidence_subject };
-}
+
 /**
  * Whether one check's outcome keeps its criterion from passing (guided preparation design: pass only
  * if every required check passes; fail if any fails). A required check must pass. An optional check

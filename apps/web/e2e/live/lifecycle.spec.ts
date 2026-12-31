@@ -52,7 +52,8 @@ test.describe("@functional card lifecycle", () => {
     await expect(accept).toBeVisible({ timeout: 30000 });
     await accept.click();
     await expect.poll(async () => (await decisionsOf(page, stack, survey)).map((d) => d.kind)).toEqual(["release", "accept"]);
-    await expect(page.getByText(/Accept, version 1, by/)).toBeVisible({ timeout: 30000 });
+    await page.getByRole("tab", { name: "Review", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Decisions" }).getByRole("listitem").filter({ hasText: /Accept, version 1, by/ })).toBeVisible({ timeout: 30000 });
     await journal.step("accepted-case");
 
     await page.goto(stack.url + "/");

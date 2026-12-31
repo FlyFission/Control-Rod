@@ -280,8 +280,7 @@ export function tracksFrom(text: string, question: string): Track[] {
 
 /**
  * Deep research. The lead splits the question into separate tracks, the seats read the web for them at
- * the same time, one more pass fills the largest gap, a seat from another company checks the claims the
- * answer rests on, and the lead writes the report.
+ * the same time, one more pass fills the largest gap, a reader checks the claims, preferably from a different company, and the lead writes the report.
  */
 export async function research(
   table: Table,
@@ -424,10 +423,15 @@ export async function research(
   const known = new Set(linksIn(unlink(notes() + "\n" + audit, table.moved)).map((l) => l.url));
   const strays = linksIn(report).filter((l) => !known.has(l.url));
   const failed = table.replies.filter((r) => r.state === "failed").map((r) => r.name);
+  const checkNote = !audit ? "No claim check was completed."
+    : checker.searchOnly ? `Search results only. ${checker.name} could not open the sources.`
+    : checker.id === lead.id ? `Self-check by ${checker.name}. No independent review.`
+    : checker.by === lead.by ? `Same-provider review by ${checker.name} (${checker.by}).`
+    : `Main claims checked by ${checker.name} (${checker.by}), a different provider.`;
   const lines = [
     ...(strays.length ? [`Check these links yourself. They are not in the research notes: ${strays.map((l) => l.url).join(" , ")}`] : []),
     ...(failed.length ? [`Did not finish: ${failed.join(", ")}.`] : []),
-    `Written by ${lead.name} from the notes below.` + (audit ? ` Main claims checked by ${checker.name}.` : ""),
+    `Written by ${lead.name} from the notes below. ${checkNote}`,
   ];
   await table.emit({ kind: "delta", text: `\n\n*${lines.join(" ")}*` });
 }

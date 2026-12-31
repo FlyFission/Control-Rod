@@ -12,6 +12,15 @@ export interface NewWorkPrefill {
   /** The Repo folder holding it, as the owner typed it. */
   folder: string;
   objective: string;
+  /** An explicit, in-memory handoff. Only the edited objective enters the capture. */
+  fromChat?: {
+    generation: number;
+    mode: string;
+    thread: string;
+    answer: string;
+    private: boolean;
+    briefs: { title: string; body: string }[];
+  };
   /** The selected repository's project, when it has one. Absent: the card is captured with no project. */
   project_id?: string | undefined;
 }

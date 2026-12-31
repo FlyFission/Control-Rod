@@ -8,14 +8,14 @@ let h: Harness, cookie: string;
 type Asked = Ask & { id: string };
 const asked: Asked[] = [];
 let script: (ask: Asked) => AsyncIterable<Part>;
-const ready = { alpha: true, beta: true, gamma: true, local: true };
+const ready = { alpha: true, beta: true, gamma: true, local: true, delta: true };
 const seat = (id: keyof typeof ready, name: string, by: string, web = true): Seat => ({
   id,
   name,
   by,
   web,
   place: id === "local" ? "local" : "cloud",
-  ...(id === "gamma" ? { room: 40_000 } : {}),
+  ...(id === "gamma" ? { room: 40_000, searchOnly: true } : {}),
   ...(id === "alpha" || id === "beta" ? { pictures: true as const } : {}),
   status: async () => (ready[id] ? { ready: true, model: id + "-1" } : { ready: false, note: "Sign in." }),
   ask(ask) {
@@ -36,6 +36,7 @@ beforeAll(async () => {
         seat("beta", "Beta", "Beta Labs"),
         seat("gamma", "Gamma", "Gamma Labs"),
         seat("local", "On this computer", "This computer", false),
+        seat("delta", "Delta", "Gamma Labs"),
       ],
     },
   });
@@ -63,6 +64,7 @@ test("Chat lists who is at the table and what each one needs", async () => {
     ["beta", "Beta Labs", true, true],
     ["gamma", "Gamma Labs", true, true],
     ["local", "This computer", true, false],
+    ["delta", "Gamma Labs", true, true],
   ]);
 });
 
@@ -176,6 +178,28 @@ test("deep research plans, reads in parallel, checks claims with another company
   expect(turn.links.map((l: any) => l.url)).toContain("https://example.org/gap");
   expect(turn.links.map((l: any) => l.url)).not.toContain("https://example.org/against");
   expect(user(asked.at(-1)!)).toContain("page (this address now leads to another site)");
+});
+
+test.each([
+  [["alpha"], "self", "Self-check by Alpha"],
+  [["alpha", "gamma"], "self", "Self-check by Alpha"],
+  [["gamma"], "search", "Search results only"],
+  [["gamma", "delta"], "same", "Same-provider review by Delta (Gamma Labs)"],
+  [["alpha", "beta"], "missing", "No claim check was completed"],
+  [["alpha", "beta"], "failed", "No claim check was completed"],
+] as const)("research reports the actual check for %j (%s)", async (seats, result, label) => {
+  script = async function* (a) {
+    if (system(a).includes("Name at most one gap"))
+      yield { text: result === "missing" ? '{}' : '{"claims":["Example"]}' };
+    else if (system(a).includes("Check each claim") && result === "failed")
+      throw new ChatFailure("Reader unavailable");
+    else yield { text: "Example" };
+  };
+  const { turn, events } = await ask({ depth: "deep", seats });
+  expect(turn.state).toBe("completed");
+  expect(turn.answer).toContain(label);
+  expect(events).toContain(label);
+  expect(turn.answer).not.toContain("Main claims checked by");
 });
 
 test("Stop ends every seat at once", async () => {

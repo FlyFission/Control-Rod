@@ -71,6 +71,7 @@ interface NewWorkModalProps {
   open: boolean;
   mode: EngineeringMode;
   onClose: () => void;
+  onCaptured?: () => void;
   /** The task and repository typed in the board's prompt bar, filled in when ⚙ opens this dialog. */
   prefill?: NewWorkPrefill | undefined;
 }
@@ -79,12 +80,13 @@ interface NewWorkModalProps {
  * Mode-aware creation modal ("New card" in Software Mode, "New deliverable" in Capital Projects Mode).
  * Capture uses resolved defaults, with repository and runtime overrides in one disclosure.
  */
-export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps) {
+export function NewWorkModal({ open, mode, onClose, onCaptured, prefill }: NewWorkModalProps) {
   // A SCRAM in force for the organization or this project stops new work being captured (section 6.6).
   const copy = MODE_COPY[mode];
   const sidebarProject = useActiveProject();
   const allProjects = useProjects();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const repoPicker = useRef<HTMLSelectElement>(null);
   const objectiveRef = useRef<HTMLTextAreaElement>(null);
   const qc = useQueryClient();
 
@@ -138,11 +140,18 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     stepsAsMet(governing && !LOCAL_ONLY.has(lane) ? projectSteps(governing) : ALL_SIGNED, passkeys, { highConsequence: isHighConsequence(grade) }),
   );
 
+  const handoff = prefill?.fromChat;
   const [objective, setObjective] = useState("");
+  function appendContext(text: string) {
+    setObjective(current => [current.trimEnd(), text].filter(Boolean).join("\n\n"));
+    objectiveRef.current?.focus();
+  }
   const [defaultsNotice, setDefaultsNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const prepareSeqRef = useRef(0);
   const modalSessionRef = useRef(0);
+  // A dismissed handoff may unmount while local workspace preparation is in flight.
+  useEffect(() => () => { modalSessionRef.current += 1; }, []);
   const prevModeRef = useRef(mode);
   const prevOpenRef = useRef(false);
   const appliedProjectIdRef = useRef<string | null>(null);
@@ -230,11 +239,14 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     else { applyDefaults(defaults); setProject(""); }
     setPrefillProjectId(own ? own.id : null);
     setObjective(prefill.objective);
-    setRepo(prefill.repo);
-    setWorkspaceRoot(prefill.folder);
+    // Chat cannot choose a checkout. Keep only the active project's binding.
+    if (!prefill.fromChat || !own) {
+      setRepo(prefill.repo);
+      setWorkspaceRoot(prefill.folder);
+    }
     setBranch("");
     invalidatePrepared();
-    setSettingsOpen(true);
+    setSettingsOpen(!prefill.fromChat);
   }, [open, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const trimmedWorkspaceRoot = workspaceRoot.trim();
@@ -365,6 +377,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
       setDefaultsNotice(null);
       setError(null);
       onClose();
+      onCaptured?.();
     },
     onError: (e, vars) => {
       // A worktree Add made for this capture is removed only on a clear refusal: after a lost reply or
@@ -568,7 +581,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     >
       <div className="cr-modal-head">
         <div>
-          <h2 id="new-work-title" className="cr-modal-title">{copy.modalTitle}</h2>
+          <h2 id="new-work-title" className="cr-modal-title">{handoff ? <>Chat <span aria-hidden="true">→</span> Code</> : copy.modalTitle}</h2>
           <p className="small muted" style={{ margin: 0 }}>An agent turns this into a plan. {flowLine}</p>
         </div>
         <CloseX onClose={onClose} />
@@ -579,13 +592,25 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
           <span>{copy.objectiveLabel}</span>
           <textarea
             ref={objectiveRef}
-            rows={3}
+            rows={handoff ? 5 : 3}
             value={objective}
             onChange={(e) => setObjective(e.target.value)}
             placeholder={copy.objectivePlaceholder}
           />
         </label>
 
+        {handoff && <div className="chat-context">
+          <div>
+            {handoff.answer && <button type="button" className="btn small"
+              disabled={objective.includes(handoff.answer)}
+              onClick={() => appendContext(handoff.answer)}>+ Add answer</button>}
+            {handoff.briefs.map((brief, i) => <button type="button" className="btn small" key={i}
+              disabled={objective.includes(brief.body)}
+              onClick={() => appendContext(brief.body)}>+ Add brief · {brief.title}</button>)}
+          </div>
+          <p className="small muted">{handoff.private && <strong>This answer was local. </strong>}
+            Project agents can see the text above. Files and the rest of the conversation stay in Chat.</p>
+        </div>}
         <LanePicker id="new-work-lane" value={lane} onChange={setLane} />
         <section aria-label="Capture defaults" className="cr-defaults-bar small">
           <div style={{ overflowWrap: "anywhere" }}>
@@ -612,7 +637,13 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
             </span>
           )}
           {(preparingOnSubmit || (isPreparing && !settingsOpen)) && <span role="status">Preparing local workspace…</span>}
-          {!repo && mode === "software" && (
+          {!repo && mode === "software" && (handoff ?
+            <span className="cr-note-text">
+              <button type="button" className="btn small" onClick={() => {
+                setSettingsOpen(true);
+                requestAnimationFrame(() => repoPicker.current?.focus());
+              }}>Choose a repository</button> to work toward a pull request, or continue with documents only.
+            </span> :
             <span className="cr-note-text">No repository chosen, so this ends in documents, not a pull request. Pick one under More settings.</span>
           )}
           {!independent && (
@@ -643,6 +674,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
                   <label className="field">
                     <span>Repository (GitHub or Local)</span>
                     <select
+                      ref={repoPicker}
                       aria-label="Repository"
                       value={repo}
                       onChange={(e) => {

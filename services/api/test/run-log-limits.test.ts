@@ -32,7 +32,7 @@ async function freshRun() {
     const r = await asDaemon(`/runner/runs/${job.run.id}/log`, { lines, ...extra });
     expect(r.statusCode, r.body).toBe(200);
   };
-  const stored = async () => (await h.admin.query<{ log: string[] }>("select log from runs where id = $1", [job.run.id])).rows[0]!.log;
+  const stored = async () => (await h.admin.query<{ log: string[] }>("select log from run_log_snapshots where id = $1", [job.run.id])).rows[0]!.log;
   const read = (headers: Record<string, string> = {}) => asOwner("GET", `/packages/${pkg}/runs/${job.run.id}/log`, undefined, headers);
   return { id: job.run.id, feed, stored, read };
 }
@@ -294,4 +294,40 @@ describe("secrets in a run log", () => {
     expect(got.statusCode).toBe(200);
     expect(JSON.stringify(got.json())).not.toContain(token);
   });
+});
+
+it("appends without rewriting the first batch and restores the same ordered snapshot", async () => {
+  const run = await freshRun();
+  await run.feed(["first", "second"]);
+  const chunks = async () => (await h.admin.query(
+    "select xmin::text, lines from run_log_chunks where run_id = $1 order by first_line", [run.id])).rows;
+  const first = await chunks();
+  await run.feed(["third"]);
+  expect(await chunks()).toEqual([first[0], { xmin: expect.any(String), lines: ["third"] }]);
+  expect((await run.read()).json().lines).toEqual(["first", "second", "third"]);
+});
+
+it("keeps an old log's cursor and masked stream state across the first chunk", async () => {
+  const run = await freshRun();
+  const legacy = ["from an older release", "-----BEGIN OPENSSH PRIVATE KEY-----"];
+  await h.admin.query("update runs set log = $2 where id = $1", [run.id, legacy]);
+  const previous = await run.read();
+  await run.feed(["YWJjZA==", "-----END OPENSSH PRIVATE KEY-----", "done"]);
+  const current = await run.read({ "if-none-match": String(previous.headers.etag) });
+  expect(current.statusCode).toBe(200);
+  expect(current.headers["x-controlrod-log-total"]).toBe("3");
+  expect(current.json().lines[0]).toBe(legacy[0]);
+  expect(current.json().lines.at(-1)).toBe("done");
+  expect(await run.stored()).not.toContain("YWJjZA==");
+});
+
+it("keeps masking subsequent batches after trimming away the opening line", async () => {
+  const run = await freshRun();
+  await run.feed(["-----BEGIN OPENSSH PRIVATE KEY-----"]);
+  for (let i = 0; i < 10; i++) await run.feed(Array(500).fill("YWJjZA=="));
+  await run.feed(["cmVkYWN0", "-----END OPENSSH PRIVATE KEY-----", "done"]);
+  const retained = await run.stored();
+  expect(retained[0]).toBe(LOG_TRIMMED);
+  expect(retained).not.toContain("cmVkYWN0");
+  expect(retained.at(-1)).toBe("done");
 });

@@ -68,7 +68,7 @@ function WorkRow({ row, last, scope }: { row: NextWork; last: boolean; scope: st
   </CardLink>;
 }
 
-// This example has no task identity, event handler or provider connection.
+// The example is local. Opening it only brings the evidence into view on short screens.
 function SampleReview() {
   return <details className="work-sample">
     <summary>Explore a sample review</summary>
@@ -76,7 +76,9 @@ function SampleReview() {
       <small>Sample · Read only · No assistant needed</small>
       <strong>Keep older catalog files readable</strong>
       <p>The client now reads both file formats. A reviewer found that the catalog changed after the tests ran.</p>
-      <details>
+      <details onToggle={event => {
+        if (event.currentTarget.open) event.currentTarget.scrollIntoView({ block: "nearest" });
+      }}>
         <summary>Inspect the evidence</summary>
         <p>The test used “fern”. The current file says “moss”. Ask for another check against the current file before approving.</p>
       </details>

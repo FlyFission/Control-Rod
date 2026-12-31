@@ -189,7 +189,7 @@ for (const width of [320, 390, 1440]) {
     const evidence = review.getByText("Inspect the evidence");
     await expect(evidence).toBeFocused();
     await page.keyboard.press("Space");
-    await expect(review.getByText(/current file says/)).toBeVisible();
+    await expect(review.getByText(/current file says/)).toBeInViewport({ ratio: 1 });
     expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({ animations: "disabled", path: test.info().outputPath("sample-" + width + ".png") });
     await page.keyboard.press("Shift+Tab");

@@ -58,18 +58,35 @@ export interface LogCard {
   revision?: number;
 }
 
+interface OutputNotice {
+  seq: number;
+  uncertain: boolean;
+}
+
 /** The check recorded before a decision on the same version. */
 export type CheckBasis =
-  | { state: "found"; seq: number; outcome: string; round?: number; retrySeq?: number; findings?: number; newerWork: boolean; runtime?: string }
+  | {
+      state: "found";
+      seq: number;
+      outcome: string;
+      round?: number;
+      retrySeq?: number;
+      findings?: number;
+      newerWork: boolean;
+      runtime?: string;
+      mismatch?: OutputNotice;
+      uncertainOutput?: OutputNotice;
+      prior?: { seq: number; outcome: "pass" | "fail" };
+    }
   /** All of the history was read and holds none. */
-  | { state: "none" }
+  | { state: "none"; mismatch?: OutputNotice }
   | { state: "unknown-version" }
   /** None in the history read so far, and there is more. */
-  | { state: "not-read" };
+  | { state: "not-read"; mismatch?: OutputNotice };
 
 /** Whether the work changed after the decision, as far as the records show. */
 export interface Since {
-  state: "changed" | "same" | "unknown";
+  state: "changed" | "same" | "unknown" | "ended";
   text: string;
 }
 
@@ -143,7 +160,10 @@ export interface DecisionLog {
 type Data = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const int = (v: unknown): number | undefined => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined);
-const revisionOf = int;
+const revisionOf = (v: unknown) => {
+  const revision = int(v);
+  return revision !== undefined && revision <= 2147483647 ? revision : undefined;
+};
 export const policyVersionOf = (v: unknown) =>
   typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 2147483647 ? v : undefined;
 
@@ -195,15 +215,15 @@ const WORK_MOVED = new Map([
 /** Decisions that end the version they are made on, and with it what was decided on that version. */
 const ENDS_VERSION: ReadonlySet<EntryKind> = new Set(["return", "reject"]);
 
-const STEP_WORDS: Record<string, string> = { auto: "Control Rod does it", click: "a press", passkey: "a passkey" };
+const STEP_WORDS: Record<string, string> = { auto: "automatic", click: "a press", passkey: "a passkey" };
 
 function stepsText(steps: unknown): string | undefined {
   if (!steps || typeof steps !== "object") return undefined;
   const parts = Object.entries(steps as Data).flatMap(([step, mode]) => {
     const words = typeof mode === "string" ? (STEP_WORDS[mode] ?? mode) : undefined;
-    return words ? [`${step.replaceAll("-", " ").replaceAll("_", " ")}: ${words}`] : [];
+    return words ? [`${step.replaceAll("-", " ").replaceAll("_", " ")} (${words})`] : [];
   });
-  return parts.length ? parts.join("; ") : undefined;
+  return parts.length ? parts.join(", ") : undefined;
 }
 
 function optionsOf(raw: unknown, recommended: number | undefined, chosen: number | undefined): LogOption[] {
@@ -350,9 +370,10 @@ function actEntry(e: CrEvent): LogEntry | null {
         : str(d["credential_id"]) ? "A passkey credential is recorded." : "";
       const provenance = [str(d["policy"]), method].filter(Boolean).join(" · ");
       const isDefault = e.type === "settings.default-signing-policy-set";
-      const headline = isDefault ? "Set the organization’s signing default" : `Chose what needs a passkey, for project ${e.subject}`;
-      const why = isDefault ? ["Covers eligible routine work without a project policy. Excludes Nuclear-grade work."] : [];
-      if (steps) why.push(steps);
+      const headline = isDefault ? "Set the organization’s signing default" : `Set the signing policy for project ${e.subject}`;
+      const fallback = isDefault ? " without a project policy" : "";
+      const why = [`Only eligible routine work${fallback} on public or internal lanes. Excludes Nuclear-grade, safety and other high-consequence work.`];
+      if (steps) why.push(`Configured steps include ${steps}.`);
       return { ...base, kind: "signing-policy", headline, chose: `${capital(str(d["preset"]) ?? "own")} settings${v === undefined ? "" : `, version ${v}`}`, why, ...(provenance ? { provenance } : {}), who, ...bound };
     }
     case "project.autonomy-set": {
@@ -449,24 +470,57 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
   const at = lastSeq(e);
   const revision = e.card?.revision;
   if (revision === undefined) return { state: "unknown-version" };
-  const same = onCard.filter(x => x.seq < at && revisionOf(dataOf(x)["revision"]) === revision);
-  const latest = same.findLast(x => x.type === "package.pre-checked");
-  if (!latest) return { state: complete ? "none" : "not-read" };
-  // The event stream records the round, not the deliverable digest. Never cross an output boundary.
-  let check = latest;
-  const attempt = dataOf(latest);
-  const latestRound = int(attempt["round"]);
-  if (attempt["outcome"] === "inconclusive" && latestRound) {
-    for (let i = onCard.indexOf(latest) - 1; i >= 0; i--) {
-      const previous = onCard[i]!;
-      if (WORK_MOVED.has(previous.type)) break;
-      if (previous.type !== "package.pre-checked") continue;
-      const data = dataOf(previous);
-      if (data["revision"] !== revision || data["round"] !== latestRound) break;
-      if (data["outcome"] === "pass" || data["outcome"] === "fail") check = previous;
-      if (data["outcome"] !== "inconclusive") break;
+  // A mismatch identifies a stored file. The check event does not identify the files it covered.
+  // Keep the observation separate from a new output and from the historical verdict.
+  let latest: CrEvent | undefined;
+  let check: CrEvent | undefined;
+  let mismatch: OutputNotice | undefined;
+  let uncertainOutput: OutputNotice | undefined;
+  let prior: { seq: number; outcome: "pass" | "fail" } | undefined;
+  let newerWork = false;
+  let interrupted = false;
+  for (let i = onCard.length - 1; i >= 0; i--) {
+    const x = onCard[i]!;
+    if (x.seq >= at) continue;
+    const data = dataOf(x);
+    const rev = revisionOf(data["revision"]);
+    if (rev !== undefined && rev !== revision) {
+      if (latest && x.type === "package.pre-checked") break;
+      continue;
+    }
+    if (x.type === "output.mismatch") {
+      mismatch ??= { seq: x.seq, uncertain: rev === undefined };
+      interrupted = true;
+    } else if (x.type === "package.output") {
+      if (rev === undefined) uncertainOutput ??= { seq: x.seq, uncertain: true };
+      else if (!latest) newerWork = true;
+      interrupted = true;
+    } else if (WORK_MOVED.has(x.type)) {
+      interrupted = true;
+    } else if (x.type === "package.pre-checked") {
+      if (rev === undefined) {
+        if (latest) break;
+        continue;
+      }
+      const outcome = data["outcome"];
+      if (!latest) {
+        latest = x;
+        check = x;
+        if (outcome !== "inconclusive" || !int(data["round"])) break;
+        // Only events between attempts prevent using a prior result for this retry.
+        interrupted = false;
+      } else {
+        if (data["round"] !== dataOf(latest)["round"]) break;
+        if (outcome === "inconclusive") continue;
+        if (outcome === "pass" || outcome === "fail") {
+          if (!interrupted) check = x;
+          else if (mismatch || uncertainOutput) prior = { seq: x.seq, outcome };
+        }
+        break;
+      }
     }
   }
+  if (!check || !latest) return { state: complete ? "none" : "not-read", ...(mismatch ? { mismatch } : {}) };
   const d = dataOf(check);
   const round = int(d["round"]);
   const findings = int(d["findings"]);
@@ -488,7 +542,10 @@ function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean)
     ...(round !== undefined ? { round } : {}),
     ...(findings !== undefined ? { findings } : {}),
     ...(runtime ? { runtime } : {}),
-    newerWork: same.some((x) => x.type === "package.output" && x.seq > check.seq),
+    newerWork,
+    ...(mismatch ? { mismatch } : {}),
+    ...(uncertainOutput ? { uncertainOutput } : {}),
+    ...(prior ? { prior } : {}),
   };
 }
 
@@ -502,23 +559,33 @@ function sinceThen(e: LogEntry, onCard: readonly CrEvent[], packages: LogInput["
     return { state: "changed", text: `The card ${when} ${version(now)}. This was about ${version(revision)}.` };
   }
   // Recorded changes survive missing or stale card reads. Preparation has its own revision counter.
-  let uncertainMismatch = false;
+  let uncertainOutput = false;
   if (RESTS_ON_WORK.has(e.kind) || returned) {
+    // A file can be reported after its output. Keep the mismatch visible in that case.
+    let change: Since | undefined;
     for (const x of onCard) {
       if (x.seq <= lastSeq(e)) continue;
       const rev = revisionOf(dataOf(x)["revision"]);
-      if (x.type === "output.mismatch" && rev === undefined) uncertainMismatch = true;
-      if (x.type === "output.mismatch" && revision !== undefined && rev === revision && !returned)
+      if ((x.type === "output.mismatch" || x.type === "package.output") && rev === undefined) {
+        uncertainOutput = true;
+        continue;
+      }
+      if (x.type === "output.mismatch" && expected !== undefined && rev === expected)
         return { state: "changed", text: `A stored file stopped matching its recorded digest afterwards (entry ${x.seq}).` };
       if (rev !== undefined && expected !== undefined && rev < expected) continue;
       if (x.type === "decision.return")
-        return { state: "changed", text: `The work was sent back (entry ${x.seq}).` };
-      const change = WORK_MOVED.get(x.type);
-      if (change) return { state: "changed", text: `${change} afterwards (entry ${x.seq}).` };
+        change ??= { state: revision === undefined ? "unknown" : "ended", text: `The work was sent back (entry ${x.seq}).` };
+      const movement = WORK_MOVED.get(x.type);
+      if (movement) change ??= { state: "changed", text: `${movement} afterwards (entry ${x.seq}).` };
     }
+    if (change) return change;
   }
   if (revision === undefined) return { state: "unknown", text: "The entry does not record a version, so this cannot say whether the work changed." };
-  if (uncertainMismatch || !packagesCurrent || !eventsCurrent || now === undefined || now !== expected)
+  if (expected !== undefined) {
+    const rejected = onCard.find(x => x.seq > lastSeq(e) && x.type === "decision.reject" && revisionOf(dataOf(x)["revision"]) === expected);
+    if (rejected) return { state: "ended", text: `${capital(version(expected))} was rejected and closed (entry ${rejected.seq}).` };
+  }
+  if (uncertainOutput || !packagesCurrent || !eventsCurrent || now === undefined || now !== expected)
     return { state: "unknown", text: "The available records cannot confirm whether the work changed." };
   if (returned) return { state: "same", text: `Sending it back opened ${version(now)}, and the card is still on it.` };
   return { state: "same", text: RESTS_ON_WORK.has(e.kind)
@@ -587,7 +654,10 @@ function skippedSteps(packages: LogInput["packages"]) {
     }
     const skip = pending.get(id);
     if (!skip) return;
-    if (e.type === "output.mismatch" && revisionOf(d["revision"]) !== skip.revision) return;
+    if (e.type === "output.mismatch" || e.type === "package.output") {
+      const revision = revisionOf(d["revision"]);
+      if (revision !== undefined && revision !== skip.revision) return;
+    }
     if (e.type.startsWith("decision.")) {
       if (entry?.decisionId && entry.who?.hand === "person" && entry.kind === skip.step &&
           entry.card?.revision === skip.revision && (!entry.policyId || entry.policyId === skip.policy)) {

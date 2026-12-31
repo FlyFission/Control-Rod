@@ -105,7 +105,13 @@ export function DecisionLogPage() {
   const theirs = open.filter((e) => e.waitingOn);
 
   return (
-    <div className="place dl">
+    <div className="place dl" onFocusCapture={({ target }) => {
+      // Native focus scrolling can leave a control behind the sticky header or bottom bar.
+      if (!target.matches(":focus-visible") || !document.elementFromPoint) return;
+      const box = target.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      if (!target.contains(hit)) target.scrollIntoView({ block: "center" });
+    }}>
       <header className="place-head">
         <h1>Decisions</h1>
         <p className="muted">Across your organization. Open the source to respond or review a decision.</p>
@@ -374,11 +380,40 @@ const checkWords = (c: CheckBasis): string => {
   if (c.state === "none") return "No check is recorded on this version before it.";
   if (c.state === "not-read") return "No check is in the history read so far. Look further back to be sure.";
   const outcome = c.outcome === "pass" ? "passed" : c.outcome === "fail" ? "failed" : c.outcome;
-  const parts = [`${c.retrySeq ? "The decisive check" : "The last check before it"} ${c.outcome === "pass" || c.outcome === "fail" ? outcome : `came back ${outcome}`}`];
+  const label = c.retrySeq
+    ? (c.newerWork || c.mismatch || c.uncertainOutput ? "An earlier check" : "The decisive check")
+    : "The last check before it";
+  const parts = [`${label} ${c.outcome === "pass" || c.outcome === "fail" ? outcome : `came back ${outcome}`}`];
   if (c.findings !== undefined) parts.push(` with ${c.findings === 0 ? "no findings" : plural(c.findings, "finding")}`);
   if (c.round !== undefined) parts.push(`, in round ${c.round}`);
   return `${parts.join("")} (entry ${c.seq}).${c.retrySeq ? ` A later check was inconclusive (entry ${c.retrySeq}).` : ""}${c.newerWork ? " New output came after that check and before this decision, so the check did not cover it." : ""}`;
 };
+
+function CheckEvidence({ check }: { check: CheckBasis }) {
+  const found = check.state === "found" ? check : undefined;
+  const mismatch = check.state === "unknown-version" ? undefined : check.mismatch;
+  const prior = found?.prior;
+  const output = found?.uncertainOutput;
+  function timing(seq: number) {
+    if (!found) return "before the decision";
+    if (seq < found.seq) return prior ? "before the retry" : "before the check";
+    return "after the check and before the decision";
+  }
+  return (
+    <>
+      {prior && <p>An earlier check {prior.outcome === "pass" ? "passed" : "failed"} (entry {prior.seq}).</p>}
+      <p>{checkWords(check)}</p>
+      {found?.runtime && <p>{found.runtime}</p>}
+      {mismatch && (
+        <p>
+          A stored file did not match its recorded digest {timing(mismatch.seq)} (entry {mismatch.seq}).
+          {mismatch.uncertain ? " Its version is unknown." : found && " The record does not say whether the check covered that file."}
+        </p>
+      )}
+      {output && <p>Output was recorded {timing(output.seq)} (entry {output.seq}). Its version is unknown.</p>}
+    </>
+  );
+}
 
 function Refs({ refs, onGoTo }: { refs: EntryRef[]; onGoTo: (key: string) => void }) {
   return (
@@ -425,8 +460,7 @@ function Detail({ entry: e, names, onGoTo }: { entry: LogEntry; names: ReadonlyM
       )}
       {e.check && (
         <Row term="Check">
-          <p>{checkWords(e.check)}</p>
-          {e.check.state === "found" && e.check.runtime && <p>{e.check.runtime}</p>}
+          <CheckEvidence check={e.check} />
         </Row>
       )}
       {e.since && (
@@ -490,7 +524,19 @@ function GateRecord({ entry: e, cardId, decisionId }: { entry: LogEntry; cardId:
   return (
     <>
       {q.isRefetchError && (
-        <Row term="Status"><p role="status" className="error">Showing cached decision details. The refresh failed.</p></Row>
+        <Row term="Status">
+          <p role="status" className="error">Showing cached decision details. The refresh failed.</p>
+          <button type="button" className="btn small" aria-disabled={q.isFetching}
+            aria-label={`Retry decision details for ${cardId}, ${decisionId}`}
+            onClick={async event => {
+              if (q.isFetching) return;
+              const button = event.currentTarget;
+              const result = await q.refetch({ cancelRefetch: false });
+              if (result.isSuccess && document.activeElement === button) document.getElementById(domId(e.key))?.focus();
+            }}>
+            Retry decision details
+          </button>
+        </Row>
       )}
       <DecisionDetails entry={e} cardId={cardId} decision={d} />
     </>

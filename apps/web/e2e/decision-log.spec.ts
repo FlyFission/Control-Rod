@@ -1,7 +1,7 @@
 import { decisionTestView } from "../src/features/decisions/decisionTestView.js";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
-import { CARDS, CHAIN, INBOX } from "../src/test/decisionRecords.js";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { AGENT, CARDS, CHAIN, event, INBOX } from "../src/test/decisionRecords.js";
 import { json, mockApi } from "./mock-api.js";
 
 /** Decisions in a real browser, over made-up records. DECISION_SHOTS=<dir> also saves pictures. */
@@ -171,8 +171,17 @@ for (const width of [390, 1440]) test(`signing default and cached decision detai
   await page.clock.install();
   const policy = { ...CHAIN[0]!, type: "settings.default-signing-policy-set", subject: "org" };
   const accepted = CHAIN.find(e => e.seq === 7)!;
+  const evidence = [
+    accepted,
+    event(6, "package.pre-checked", accepted.subject, AGENT, { revision: 0, round: 1, outcome: "inconclusive" }),
+    event(5, "output.mismatch", accepted.subject, { kind: "system", id: "control-plane" }, { revision: 0, run: "R-8", name: "plan" }),
+    event(4, "package.pre-checked", accepted.subject, AGENT, { revision: 0, round: 1, outcome: "pass" }),
+    event(3, "package.output", accepted.subject, AGENT, { revision: 0, round: 1 }),
+    { ...CHAIN[0]!, seq: 2 },
+    policy,
+  ];
   let failing = false;
-  await page.route(/\/events\?/, r => r.fulfill(json(r.request().url().includes("after=") ? [] : [accepted, policy])));
+  await page.route(/\/events\?/, r => r.fulfill(json(r.request().url().includes("after=") ? [] : evidence)));
   await page.route(/\/inbox(\?|$)/, r => r.fulfill(json({ items: [], waiting_on_others: [] })));
   await page.route(/\/packages$/, r => r.fulfill(json(CARDS)));
   await page.route(/\/packages\/WP-0102$/, r => r.fulfill(failing ? { status: 503 } : json(decisionTestView("WP-0102"))));
@@ -183,29 +192,71 @@ for (const width of [390, 1440]) test(`signing default and cached decision detai
     expect(scan.violations.map(v => [v.id, v.nodes.map(n => [n.target, n.failureSummary])])).toEqual([]);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/${state}-${width}.png` });
   };
+  const exposed = async (target: Locator) => {
+    await expect.poll(() => target.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    })).toBe(true);
+  };
   const defaults = page.getByRole("button", { name: /organization.*signing default/ });
   await defaults.click();
-  const scope = page.getByText(/eligible routine work.*without a project policy.*Excludes Nuclear-grade work/);
+  const scope = page.getByText(/eligible routine work.*without a project policy.*public or internal.*Nuclear-grade.*safety.*high-consequence/);
   await expect(scope).toBeVisible();
   await defaults.evaluate(el => el.scrollIntoView({ block: "center" }));
   await expect(scope).toBeInViewport({ ratio: 1 });
+  // Walk back from the policy through the earlier disclosure and card to the filter.
+  for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
+  const filter = page.getByRole("combobox", { name: "Show" });
+  await expect(filter).toBeFocused();
+  await exposed(filter);
+  await inspect("filter-focus");
+  if (width === 390) {
+    await page.mouse.move(190, 510);
+    await page.mouse.wheel(0, 480);
+  }
+  await exposed(scope);
   await inspect("default");
   await defaults.click();
+  const project = page.getByRole("button", { name: /signing policy for project/ });
+  await project.click();
+  const limits = page.getByText(/eligible routine work on public or internal.*Nuclear-grade.*safety.*high-consequence/);
+  await project.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await expect(limits).toBeInViewport({ ratio: 1 });
+  await inspect("project");
+  await project.click();
 
   const decision = page.getByRole("button", { name: "Accepted version 1" });
   await decision.focus();
   await page.keyboard.press("Enter");
   const reason = page.getByText(/The route clears/);
   await expect(reason).toBeVisible();
+  const warning = page.getByText(/stored file.*digest before the retry.*entry 5/);
+  await expect(page.getByText(/earlier check passed.*entry 4/i)).toBeVisible();
+  await expect(page.getByText(/inconclusive.*entry 6/i)).toBeVisible();
+  await warning.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await expect(warning).toBeInViewport({ ratio: 1 });
+  await inspect("mismatch");
+
   const notice = page.getByText(/Showing cached decision details/);
-  for (const failure of [true, false]) {
-    failing = failure;
-    await page.clock.fastForward(6000);
-    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-    if (failure) await expect(notice).toBeVisible();
-    else await expect(notice).toHaveCount(0);
-    await expect(reason).toBeVisible();
-    await reason.evaluate(el => el.scrollIntoView({ block: "center" }));
-    await inspect(failure ? "cached" : "refreshed");
-  }
+  failing = true;
+  await page.clock.fastForward(6000);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(notice).toBeVisible();
+  await decision.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  const retry = page.getByRole("button", { name: /Retry decision details for WP-0102/ });
+  await expect(retry).toBeFocused();
+  await exposed(retry);
+  await expect(retry).toBeInViewport({ ratio: 1 });
+  await expect(reason).toBeVisible();
+  await inspect("cached");
+  failing = false;
+  await page.keyboard.press("Enter");
+  await expect(notice).toHaveCount(0);
+  await expect(decision).toBeFocused();
+  await exposed(decision);
+  await expect(decision).toBeInViewport({ ratio: 1 });
+  await expect(reason).toBeVisible();
+  await inspect("refreshed");
 });

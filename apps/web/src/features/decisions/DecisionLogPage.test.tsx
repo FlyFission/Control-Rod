@@ -239,7 +239,7 @@ describe("decision history evidence", () => {
   it("shows a recorded policy press without assuming the absence of a press is a signature", async () => {
     serve([event(1, "project.signing-policy-set", "general", person, { policy: "SP-1", version: 2, pressed: true })], { inbox: NOTHING });
     await renderPage(<DecisionLogPage />);
-    const detail = await open(/Chose what needs/);
+    const detail = await open(/Set the signing policy/);
     expect(detail.getByText(/SP-1/).textContent).toMatch(/press/i);
   });
 
@@ -259,7 +259,7 @@ describe("decision history evidence", () => {
       event(2, "project.signing-policy-set", "general", person, { policy: "SP-2", version: 1 })], { inbox: NOTHING });
     await renderPage(<DecisionLogPage />);
     const first = await open(/organization.*default/i);
-    expect(first.getByText(/eligible routine work.*without a project policy.*excludes Nuclear-grade work/i)).toBeTruthy();
+    expect(first.getByText(/eligible routine work.*without a project policy.*excludes Nuclear-grade.*high-consequence work/i)).toBeTruthy();
     expect(first.getByText(/passkey credential/i)).toBeTruthy();
     expect(first.queryByText(/private-id/)).toBeNull();
     const second = await open(/for project general/);
@@ -423,14 +423,23 @@ it("marks cached decision details during a failed refresh and clears the notice 
   const { qc } = await renderPage(<DecisionLogPage />);
   const detail = await open(/Accepted version/);
   await detail.findByText(/The route clears/);
-  server.use(http.get("*/packages/:id", down));
+  const requests: string[] = [];
+  server.use(http.get("*/packages/:id", ({ params }) => {
+    requests.push(String(params["id"]));
+    return down();
+  }));
   const refresh = () => qc.invalidateQueries({ queryKey: ["package", "WP-0102"] });
   await refresh();
   await detail.findByText(/Showing cached decision details/);
   expect(detail.getByText(/The route clears/)).toBeTruthy();
   expect(detail.getByText("Signed with a passkey.")).toBeTruthy();
+  const retry = detail.getByRole("button", { name: /Retry decision details for WP-0102/ });
+  await userEvent.click(retry);
+  await waitFor(() => expect(retry.getAttribute("aria-disabled")).toBe("false"));
+  expect(requests).toEqual(["WP-0102", "WP-0102"]);
+  expect(detail.getByText(/Showing cached decision details/)).toBeTruthy();
   server.use(http.get("*/packages/:id", () => HttpResponse.json(decisionTestView("WP-0102"))));
-  await refresh();
+  await userEvent.click(retry);
   await waitFor(() => expect(detail.queryByText(/Showing cached decision details/)).toBeNull());
   expect(detail.getByText(/The route clears/)).toBeTruthy();
 });
@@ -446,3 +455,27 @@ it.each([{ policy_version: 0 }, { subject_digest: "d".repeat(96) }])(
     expect(detail.queryByText(/version 0|sha384:|Automatic under/)).toBeNull();
   },
 );
+
+it.each([false, true])("dates a stored file mismatch separately from a check (retry %s)", async retry => {
+  const id = "WP-0102";
+  const events = [event(1, "package.output", id, AGENT, { revision: 0, round: 1 }),
+    event(2, "package.pre-checked", id, AGENT, { revision: 0, round: 1, outcome: "pass" }),
+    event(3, "output.mismatch", id, AGENT, { revision: 0 }),
+    ...(retry ? [event(4, "package.pre-checked", id, AGENT, { revision: 0, round: 1, outcome: "inconclusive" })] : []),
+    event(5, "decision.accept", id, { kind: "human", id: "Ada" }, { revision: 0 })];
+  serve(events, { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/Accepted version/);
+  expect(detail.getByText(/passed.*entry 2/i)).toBeTruthy();
+  expect(detail.getByText(/stored file.*digest.*entry 3/i).textContent).toMatch(retry ? /before the retry/i : /before the decision/i);
+  if (retry) expect(detail.getByText(/inconclusive.*entry 4/)).toBeTruthy();
+  expect(detail.queryByText(/new output|decisive check|deliverable changed/i)).toBeNull();
+});
+
+it.each(["project.signing-policy-set", "settings.default-signing-policy-set"])("qualifies the limits of %s", async type => {
+  serve([event(1, type, "general", { kind: "human", id: "Ada" }, { policy: "SP-1", version: 1 })], { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const detail = await open(/signing default|for project general/);
+  const scope = detail.getByText(/eligible routine work.*public or internal.*Nuclear-grade.*safety.*high-consequence/i);
+  expect(scope.textContent?.includes("without a project policy")).toBe(type.startsWith("settings."));
+});

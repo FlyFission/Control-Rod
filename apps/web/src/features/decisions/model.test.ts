@@ -448,3 +448,84 @@ describe("recorded policy and digest evidence", () => {
     expect(at(read({ events }), 1).subjectDigest).toBeUndefined();
   });
 });
+
+describe("output evidence at a decision", () => {
+  const id = "WP-0103";
+  const output = event(1, "package.output", id, AGENT, { revision: 0, round: 1 });
+  const check = (seq: number, outcome: string, round = 1) => event(seq, "package.pre-checked", id, AGENT, { revision: 0, round, outcome });
+  const pass = check(2, "pass");
+  const mismatch = event(3, "output.mismatch", id, POLICY, { revision: 0, run: "R-1", name: "plan" });
+  const retry = check(4, "inconclusive");
+  const accept = event(6, "decision.accept", id, ME, { revision: 0 });
+  const basis = (events: LogInput["events"], complete = true) => at(read({ events: [...events, accept], complete }), 6).check;
+
+  it("keeps the recorded pass and identifies a mismatch before acceptance", () => {
+    const events = [output, pass, mismatch, accept];
+    const entry = at(read({ events }), 6);
+    expect(entry.check).toMatchObject({ outcome: "pass", seq: 2, newerWork: false, mismatch: { seq: 3, uncertain: false } });
+    expect(entry.since?.state).toBe("same");
+  });
+
+  it("does not carry a pass across a mismatch into an inconclusive retry", () => {
+    expect(basis([output, pass, mismatch, retry])).toMatchObject({
+      outcome: "inconclusive", seq: 4, mismatch: { seq: 3 }, prior: { seq: 2, outcome: "pass" },
+    });
+    expect(basis([mismatch, retry], false)).toMatchObject({ outcome: "inconclusive", mismatch: { seq: 3 } });
+    expect(basis([pass, retry, { ...mismatch, seq: 5 }])).toMatchObject({ seq: 2, retrySeq: 4, mismatch: { seq: 5 } });
+  });
+
+  it.each([undefined, -1, "0", 0.5, 2147483648])("treats revision %s as uncertain for both output events", revision => {
+    for (const type of ["package.output", "output.mismatch"]) {
+      const boundary = event(3, type, id, AGENT, { revision });
+      const key = type === "package.output" ? "uncertainOutput" : "mismatch";
+      expect(basis([pass, boundary])).toMatchObject({ seq: 2, newerWork: false, [key]: { seq: 3, uncertain: true } });
+      expect(basis([pass, boundary, retry])).toMatchObject({ seq: 4, outcome: "inconclusive", [key]: { seq: 3, uncertain: true } });
+    }
+  });
+
+  it("keeps unrelated evidence separate and resets on a fresh check or round", () => {
+    for (const type of ["package.output", "output.mismatch"]) {
+      for (const other of [event(3, type, id, AGENT, { revision: 1 }), event(3, type, "other", AGENT)]) {
+        expect(basis([pass, other, retry])).toEqual(basis([pass, retry]));
+      }
+    }
+    expect(basis([pass, mismatch, check(4, "fail")])).toEqual(basis([check(4, "fail")]));
+    expect(basis([pass, mismatch, check(4, "inconclusive", 2)])).toMatchObject({ seq: 4, outcome: "inconclusive" });
+    expect(basis([pass, { ...mismatch, seq: 7 }])).toEqual(basis([pass]));
+    expect(basis([mismatch], false)).toMatchObject({ state: "not-read", mismatch: { seq: 3 } });
+  });
+
+  it("tracks the version a return opened, only after the return", () => {
+    const back = event(2, "decision.return", id, ME, { revision: 0 });
+    const since = (seq: number, revision: unknown) => at(read({
+      events: [back, event(seq, "output.mismatch", id, POLICY, { revision })], packages: [{ id, title: id, revision: 1 }],
+    }), 2).since;
+    expect(since(3, 1)).toMatchObject({ state: "changed", text: expect.stringMatching(/digest.*entry 3/) });
+    const later = [back, event(3, "package.output", id, AGENT, { revision: 1 }), event(4, "output.mismatch", id, POLICY, { revision: 1 })];
+    expect(at(read({ events: later, packages: [{ id, title: id, revision: 1 }] }), 2).since?.text).toMatch(/digest.*entry 4/);
+    expect(since(1, 1)?.state).toBe("same");
+    expect(since(3, 0)?.state).toBe("same");
+    expect(since(3, undefined)?.state).toBe("unknown");
+  });
+
+  it("distinguishes closing a version from editing it, including after a return", () => {
+    const release = event(1, "decision.release", id, ME, { revision: 0 });
+    const reject = event(3, "decision.reject", id, ME, { revision: 0 });
+    const log = read({ events: [release, reject] });
+    expect(at(log, 1).since).toMatchObject({ state: "ended", text: expect.stringMatching(/rejected.*entry 3/i) });
+    expect(searchLog(log.past, "", "changed")).toEqual([]);
+    const back = event(1, "decision.return", id, ME, { revision: 0 });
+    expect(at(read({ events: [back, { ...reject, data: { revision: 1 } }] }), 1).since?.state).toBe("ended");
+    const confirm = event(1, "preparation.confirmed", id, ME);
+    const earlier = at(read({ events: [confirm, reject] }), 1);
+    expect(earlier.setAsideBy).toBeUndefined();
+    expect(earlier.since?.state).toBe("unknown");
+  });
+});
+
+it("does not rewrite a recorded skip on unrelated workspace or authority events", () => {
+  for (const type of ["signer-qualification.recorded", "authenticator-credential.revoked", "project.workspace-updated"]) {
+    const change = event(26, type, "general", ME, { lane: "restricted", revoked: true });
+    expect(read({ events: [...CHAIN, change] }).open[0]!.why).toEqual(read().open[0]!.why);
+  }
+});

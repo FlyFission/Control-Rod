@@ -14,6 +14,8 @@ import { Chips, Files, FileView } from "../features/chat/Attachments.js";
 import { useVoice } from "../features/chat/Voice.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
+import { atWork } from "../features/chat/working.js";
+import { WorkingAtom } from "../components/WorkingAtom.js";
 import { cannotTake, chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, sizeOf, type Mode } from "../features/chat/seats.js";
 import { Answer, branch, CopyAnswer, Looked, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
@@ -441,7 +443,7 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly }: { tabOnly: 
             <Files files={t.files} open={f => { setFile(f); show("Attachment"); }} />
             <header className="chat-author"><span>{kind ? kind + " · " + t.model : t.model || "Assistant"}</span></header>
             <Answer text={t.answer} openPlace={openPlace} />
-            {!complete && <p className="chat-state" role="status">{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
+            {!complete && <p className="chat-state" role="status">{atWork(live) && <WorkingAtom size={24} />}{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
               t.state === "interrupted" ? "Interrupted" : t.state === "failed" ? live?.status || t.reason || "Failed" : live?.status || "Waiting for the answer"}{t.answer && !running(t) && " · Partial answer"}</p>}
             {live?.error && <p role="alert">{live.error}</p>}
             {t.state === "failed" && !live?.error && !t.lookup && <button className="link" onClick={() => show("Assistants")}>Check assistants</button>}

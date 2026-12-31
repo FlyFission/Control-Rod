@@ -6,7 +6,7 @@ import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { rememberThread, type Space, type Origin } from "./threads.js";
 import { pictureUrl } from "./attach.js";
 import type { Mode } from "./seats.js";
-import { chat, stream, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
+import { chat, resumeTurn, stream, type ChatEvent, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
 
 /** What the assistants may look into. */
 export type About = { id: string; name: string };
@@ -27,9 +27,31 @@ interface Run {
   stopping: boolean;
   error?: string;
   disconnected?: boolean;
+  /** Waiting for evidence of work after a stream break or the end of the last active reply. */
+  awaitingEvent?: boolean;
   /** What each assistant is doing right now. */
   steps?: Record<string, string>;
   retryDraft?: Draft;
+}
+
+// Only events since this connection's snapshot can confirm a seat is still working.
+function activity(r: Run, liveSeats: Set<string>, event: ChatEvent) {
+  if (event.kind !== "reply" && event.kind !== "stage" && event.kind !== "look" && event.kind !== "delta") return;
+  if (event.seat === undefined) {
+    r.awaitingEvent = false;
+    r.status = event.kind === "delta" ? "Writing" : event.text;
+    return;
+  }
+  const ended = event.kind === "reply" && event.state !== "running";
+  if (ended) liveSeats.delete(event.seat);
+  else liveSeats.add(event.seat);
+  const pending = r.turn.replies?.filter(reply => reply.state === "running") ?? [];
+  const active = pending.filter(reply => liveSeats.has(reply.seat));
+  r.awaitingEvent = ended && !active.length;
+  if (r.awaitingEvent) r.status = pending.length ? "Reconnecting" : "Waiting for the result";
+  else if (active.length) r.status = "Waiting for " + active.map(reply => reply.name).join(", ");
+  // A critique can look things up after the original answers have ended.
+  else r.status = event.kind === "delta" ? "Writing" : event.text;
 }
 
 // The observer lives above the route tree, so switching to Code leaves Stop available.
@@ -65,6 +87,7 @@ function useChatRun() {
         !running(r.turn) || running(saved)) return;
     reader.current?.abort();
     r.turn = saved;
+    r.status = saved.reason || "";
     r.stopping = false;
     delete r.disconnected;
     delete r.error;
@@ -98,7 +121,7 @@ function useChatRun() {
     }
   }
 
-  async function observe(r: Run) {
+  async function observe(r: Run, source: "start" | "resume" = "resume") {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -112,10 +135,31 @@ function useChatRun() {
     };
     delete r.disconnected;
     delete r.error;
-    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
+    const waiting = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
+    r.awaitingEvent = source === "resume";
+    r.status = r.awaitingEvent ? "Reconnecting" : waiting;
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
+        // A recovered ID and a previous stream cursor both precede possible replay.
+        // Take the saved content and cursor together before accepting new activity.
+        let canConfirm = source === "start" && attempt === 0;
+        if (!canConfirm) {
+          const saved = await resumeTurn(r.thread, r.turn, controller.signal);
+          if (!current()) return;
+          if (saved) {
+            if (!running(saved)) {
+              reconcile(r.thread, saved);
+              void qc.invalidateQueries({ queryKey: threadKey(r.thread) });
+              return;
+            }
+            r.turn = saved;
+            delete r.steps;
+            canConfirm = true;
+            flush();
+          }
+        }
+        const liveSeats = new Set<string>();
         await stream(r.turn.turnId, r.turn.seq, controller.signal, event => {
           if (!current()) return;
           const t = r.turn;
@@ -127,13 +171,13 @@ function useChatRun() {
             const next = { ...(known ?? { seat: event.seat, name: event.text, text: "" }), state: event.state, ...(failed ? { reason: event.text } : {}) };
             t.replies = known ? t.replies!.map(x => x === known ? next : x) : [...rest, next];
           }
+          if (canConfirm) activity(r, liveSeats, event);
           if (event.kind === "challenge") t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, challenge: event.text } : x);
           if (event.kind === "link" && !t.links?.some(l => l.url === event.link.url)) t.links = [...(t.links ?? []), event.link];
           if (event.kind === "look") {
             const name = event.seat === undefined ? undefined : t.replies?.find(x => x.seat === event.seat)?.name;
             t.looked = [...(t.looked ?? []), (name ? name + ": " : "") + event.text];
-            if (event.seat === undefined) r.status = event.text;
-            else r.steps = { ...r.steps, [event.seat]: event.text };
+            if (event.seat !== undefined) r.steps = { ...r.steps, [event.seat]: event.text };
           }
           if (event.kind === "delta" && event.seat !== undefined) {
             t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, text: x.text + event.text } : x);
@@ -143,12 +187,10 @@ function useChatRun() {
           if (event.kind === "delta") {
             const first = !t.answer;
             t.answer += event.text;
-            r.status = "Writing";
             if (first) flush();
             else frame ??= requestAnimationFrame(flush);
             return;
           }
-          if (event.kind === "stage" && event.seat === undefined) r.status = event.text;
           if (event.kind === "stage" && event.seat !== undefined) r.steps = { ...r.steps, [event.seat]: event.text };
           if (event.kind === "source" && !t.citations.some(c => c.id === event.citation.id)) t.citations = [...t.citations, event.citation];
           if (event.kind === "finished") {
@@ -171,6 +213,7 @@ function useChatRun() {
           qc.removeQueries({ queryKey: threadKey(r.thread) });
           return;
         }
+        r.awaitingEvent = true;
         r.disconnected = attempt >= 2;
         r.status = r.disconnected ? "Connection lost · Partial answer" : "Reconnecting";
         flush();
@@ -262,16 +305,18 @@ function useChatRun() {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
         }
       }
+      let recovered = false;
       const { turnId } = await chat.start(r.thread, { ...question, requestKey }).catch(error => {
         if (!current() || error instanceof ApiError && error.status < 500) throw error;
-        // A lost acknowledgement must never trigger a second generation.
+        // Recover the turn without resubmitting. Its ID alone says nothing about current activity.
+        recovered = true;
         return chat.attempt(r.thread, requestKey);
       });
       if (!current()) return;
       r.turn.turnId = turnId;
       if (r.stopping) void cancel(r);
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
-      void observe(r);
+      void observe(r, recovered ? "resume" : "start");
     } catch (error) {
       if (!current()) return;
       if (!r.thread && r.stopping) return restoreUnsent();

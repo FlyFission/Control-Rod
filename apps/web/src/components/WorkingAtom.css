@@ -1,0 +1,55 @@
+/* The working atom (WorkingAtom.tsx): the FlyFission mark in its own white. Only transform and opacity move. */
+.atom {
+  flex: none;
+  vertical-align: middle;
+  color: #fff;
+  fill: currentColor;
+}
+.chat-state .atom,
+.bd-next .atom {
+  margin: -4px 4px -4px 0;
+}
+.atom[data-small] .atom-lines {
+  stroke: currentColor;
+  stroke-width: 5;
+}
+/* Standing still, every line is lit and the mark is whole. At work the lines dim, so the light on them shows. */
+.atom[data-motion="still"] .atom-light {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .atom[data-motion="full"] .atom-lines {
+    animation: atom-dim 0.8s ease-out forwards;
+  }
+  .atom[data-motion="full"] .atom-glow {
+    animation: atom-breathe 2.4s ease-in-out infinite alternate;
+  }
+  .atom[data-motion="full"] .atom-electron {
+    animation: atom-lap var(--lap) linear var(--start) infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atom-light {
+    display: none;
+  }
+}
+@keyframes atom-dim {
+  to {
+    opacity: 0.45;
+  }
+}
+@keyframes atom-lap {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes atom-breathe {
+  from {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}

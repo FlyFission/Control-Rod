@@ -37,3 +37,19 @@ test("the line beside Send says when private answers above are left out", () => 
   expect(destination("chat", [cloud], false, true)).toBe("Goes to OpenAI on your plan, without the private answers above");
   expect(destination("chat", [local], false, true)).toBe("Stays on this computer");
 });
+
+test("the research preview distinguishes an outside reader, a self-check and search alone", () => {
+  const lead: Seat = { id: "claude", name: "Claude", by: "Anthropic", web: true, ready: true, place: "cloud" };
+  const search = { ...lead, id: "gemini", name: "Gemini", by: "Google" };
+  const other = { ...lead, id: "chatgpt", name: "ChatGPT", by: "OpenAI" };
+  expect(destination("deep", [lead, search], true)).toContain("Claude (self-check)");
+  expect(destination("deep", [lead, other], true)).toContain("Planned reviewer for Claude’s report: ChatGPT (different provider)");
+  expect(destination("deep", [search, { ...other, by: search.by }], true)).toContain("ChatGPT (same provider)");
+  expect(destination("deep", [search], true)).toContain("Gemini (self-check, search results only)");
+  expect(destination("deep", [lead, search, other], true)).toContain("ChatGPT (different provider)");
+  const selected = chosen("deep", { deep: ["claude", "chatgpt"], web: true, challenge: false }, [lead, { ...other, ready: false }]);
+  expect(destination("deep", selected, true)).toContain("Claude (self-check)");
+  expect(destination("deep", selected, true)).not.toContain("ChatGPT");
+  const unavailable = chosen("deep", { deep: ["chatgpt"], web: true, challenge: false }, [lead, { ...other, ready: false }]);
+  expect(destination("deep", unavailable, true)).toBe("");
+});

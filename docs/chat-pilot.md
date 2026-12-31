@@ -29,7 +29,9 @@ For a device check, try an ordinary question, interrupt playback, reopen the cha
 |---|---|---|
 | **Chat** | One assistant answers. Switch between cloud assistants to continue with recent cloud history. Local answers and table lookups stay private and are left out. | Seconds |
 | **Council** | Two to four assistants answer on their own, side by side. With **Second round** on, each then tests the others' answers with the names hidden. One of them sets out what they agree on, where they differ and what the evidence supports. | One to two minutes |
-| **Deep research** | One assistant plans, several research separate parts, one looks for gaps, and an assistant from another company checks the main claims against their sources. You get a cited report. | About five to ten minutes |
+| **Deep research** | The lead plans a cited report. Assistants research its parts and look for gaps. Before you send, the composer shows the planned check. The report tells you who checked the claims or why the check was incomplete. | About five to ten minutes |
+
+Deep research prefers a reader from another company. With fewer readers, the lead may check its own report or another assistant from the same company may check it. The preview assumes Gemini can only search. The report uses the assistants’ actual capabilities and names any replacement for the planned reviewer. A search-only check relies on search results. These checks apply to the report and do not count as a Code pre-check.
 
 Every answer stays under the name that wrote it. If an assistant fails or reaches its plan limit, its place says so and the others carry on. A council or deep research uses more of your plans than one question does.
 

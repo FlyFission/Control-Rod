@@ -30,6 +30,7 @@ export type WorkSource = {
 /** How far back "finished" looks, and how many repositories' pull requests are read. */
 const RECENT_MS = 24 * 60 * 60 * 1000;
 const PULL_REPOS = 8;
+const PULLS_PER_REPO = 20;
 const ROLE: Record<string, string> = { author: "Writing", "pre-check": "Checking", intake: "Planning" };
 const role = (r: unknown) => ROLE[String(r)] ?? String(r);
 
@@ -49,7 +50,7 @@ export async function workStatus(db: Db, source: WorkSource, who: { orgId: strin
          join object_owners o on o.object_kind = 'run' and o.object_id = r.id and o.org_id = $1
          left join packages p on p.id = r.package_id and p.revision = r.package_revision
         where r.status not in ('queued', 'running') and (r.body->>'finished_at')::timestamptz > $2
-        order by (r.body->>'finished_at')::timestamptz desc limit 40`,
+        order by (r.body->>'finished_at')::timestamptz desc, r.id limit 40`,
       [who.orgId, new Date(now.getTime() - RECENT_MS)],
     ),
     only ? [only] : source.repos(who.orgId),
@@ -63,7 +64,7 @@ export async function workStatus(db: Db, source: WorkSource, who: { orgId: strin
       const github = parseGithubOwnerRepoFromUrl(await getOriginRemoteUrl(r.path, r.folder_path));
       if (!github) return;
       try {
-        pulls.push(...(await openPulls({ github }, 20)).map((p) => ({ ...p, repo: r.name })));
+        pulls.push(...(await openPulls({ github }, PULLS_PER_REPO)).map((p) => ({ ...p, repo: r.name })));
         read.push(r.name);
       } catch {
         unread.push(r.name);
@@ -86,7 +87,7 @@ export async function workStatus(db: Db, source: WorkSource, who: { orgId: strin
       ...(r.role === "intake" ? {} : { card: r.package_id }),
       run: r.id,
     })),
-    pulls: pulls.sort((a, b) => b.updated.localeCompare(a.updated)),
+    pulls: pulls.sort((a, b) => b.updated.localeCompare(a.updated) || a.repo.localeCompare(b.repo) || a.number - b.number || a.url.localeCompare(b.url)),
     read: read.sort(),
     unread: unread.sort(),
   };
@@ -106,12 +107,16 @@ export function statusText(s: WorkStatus): string {
     items.map((i) => `- ${i.title} | ${i.detail}${i.at ? ` | ${i.at}` : ""}${i.card ? ` | card ${i.card}` : ""}${i.run ? ` | run ${i.run}` : ""}`).join("\n") || "- nothing";
   return [
     `Control Rod's own record at ${s.readAt}.`,
+    // Desk clips long replies from the end. Keep scope and gaps above the rows.
+    "Inbox items are personal. Runs span the organization.",
+    "Up to 200 queued or running and 40 finished runs. Pull requests cover up to " +
+      `${PULL_REPOS} recent repositories, ${PULLS_PER_REPO} per repository. Repositories without a readable GitHub origin are skipped.`,
+    (s.unread.length ? `Could not read pull requests for ${s.unread.join(", ")}. ` : "") +
+      (s.read.length ? `Read pull requests for ${s.read.join(", ")}.` : "No pull request list was read."),
     "Needs the person:\n" + list(s.needsYou),
     "Running or next in line:\n" + list(s.running),
     "Finished in the last 24 hours:\n" + list(s.finished),
-    "Open pull requests:\n" + (s.pulls.map((p) => `- ${p.repo} #${p.number} ${p.title} | ${p.draft ? "draft" : "ready"} | checks ${p.checks} | ${p.updated} | ${p.url}`).join("\n") || "- none in the repositories read") +
-      `\nRepositories read for this: ${s.read.join(", ") || "none"}. Say so when it matters: others were not looked at.` +
-      (s.unread.length ? `\nCould not be read just now: ${s.unread.join(", ")}` : ""),
+    "Open pull requests:\n" + (s.pulls.map((p) => `- ${p.repo} #${p.number} ${p.title} | ${p.draft ? "draft" : "ready"} | checks ${p.checks} | ${p.updated} | ${p.url}`).join("\n") || (s.read.length ? "- none in the repositories read" : "- unknown")),
   ].join("\n\n");
 }
 

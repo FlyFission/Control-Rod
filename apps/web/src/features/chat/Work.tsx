@@ -52,18 +52,21 @@ function Items({ title, items, empty }: { title: string; items: WorkStatus["need
 export function Status({ ask }: { ask: () => void }) {
   const status = useQuery({ queryKey: ["chat", "status"], queryFn: chat.status, retry: false, staleTime: 0, gcTime: 0, refetchInterval: 60_000 });
   const s = status.data;
-  if (!s) return status.isError ? <p role="alert">{explain(status.error, "Could not read the status.")} <button className="link" onClick={() => void status.refetch()}>Retry</button></p> : <p role="status">Reading…</p>;
+  if (!s || status.isError) return status.isError ? <p role="alert">{explain(status.error, "Could not read the status.")} <button className="link" onClick={() => void status.refetch()}>Retry</button></p> : <p role="status">Reading…</p>;
   return <div className="chat-status">
     <Items title="Needs you" items={s.needsYou} empty="Nothing is waiting on you." />
+    {s.running.length >= 200 && <p><small>Showing the first 200 queued or running jobs.</small></p>}
     <Items title="Running" items={s.running} empty="No agent is running." />
     <section aria-label="Open pull requests"><h3>Open pull requests{s.pulls.length ? " · " + s.pulls.length : ""}</h3>
+      <p><small>Up to 8 recent repositories, 20 requests each. Repositories without a readable GitHub origin are skipped.</small></p>
       {s.pulls.length ? <><ul>{s.pulls.map(p => <li key={p.url}>
         <a href={p.url} target="_blank" rel="noopener noreferrer">{p.title}</a>
         <p>{p.repo} #{p.number} · {p.checks === "none" ? "no checks" : "checks " + p.checks}{p.draft && " · draft"}{p.review === "CHANGES_REQUESTED" && " · changes requested"}</p>
       </li>)}</ul><p><small>From {s.read.join(", ")}.</small></p></> : !!s.read.length && <p>None in {s.read.join(", ")}.</p>}
-      {!s.read.length && !s.unread.length && <p>None of your repositories is on GitHub yet.</p>}
-      {!!s.unread.length && <p>GitHub did not answer for {s.unread.join(", ")}.</p>}
+      {!s.read.length && <p>No pull request list was read.</p>}
+      {!!s.unread.length && <p>Could not read pull requests for {s.unread.join(", ")}.</p>}
     </section>
+    {s.finished.length >= 40 && <p><small>Showing the latest 40 finished runs.</small></p>}
     <Items title="Finished in the last day" items={s.finished} empty="Nothing finished in the last day." />
     <p><button className="btn" onClick={ask}>Ask about this</button> <small>As of {when(s.readAt)}</small></p>
   </div>;

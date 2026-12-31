@@ -107,7 +107,8 @@ test("status shows what needs the person, on a phone too, and leads into a quest
   const panel = page.locator(".chat-status");
   await expect(panel.getByRole("region", { name: "Needs you" }).getByRole("link", { name: "Raise the pump limit" })).toHaveAttribute("href", "/packages/WP-1");
   await expect(panel).toContainText("pump-tools #12 · checks failing · draft");
-  await expect(panel).toContainText("GitHub did not answer for old-tools.");
+  await expect(panel).toContainText("Could not read pull requests for old-tools.");
+  await expect(panel).toContainText("Up to 8 recent repositories, 20 requests each.");
   await shot(page, "phone-status");
   await page.getByRole("button", { name: "Ask about this" }).click();
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue("What needs me now, and what should I look at first?");
@@ -132,4 +133,24 @@ test("Status opens with a mouse on a computer, on a new chat and beside an answe
   await expect(page.getByText("The limit is 4")).toBeVisible();
   await page.setViewportSize({ width: 1000, height: 800 });
   await shot(page, "computer-answer");
+});
+
+test("a failed refresh hides old work until retry and no origin means unknown", async ({ page }) => {
+  await open(page);
+  let failing = false;
+  await page.route("**/chat/status", route => failing
+    ? route.fulfill({ status: 503, body: "{}" })
+    : route.fulfill(json({ ...status, read: [], unread: [], pulls: [] })));
+  await page.getByRole("button", { name: "Status" }).click();
+  const panel = page.locator(".chat-status");
+  await expect(panel).toContainText("No pull request list was read.");
+  await expect(panel).toContainText("Raise the pump limit");
+  failing = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  failing = false;
+  await retry.click();
+  await expect(panel).toContainText("Raise the pump limit");
 });

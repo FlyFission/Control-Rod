@@ -427,8 +427,26 @@ function sinceThen(e: LogEntry, onCard: readonly CrEvent[], packages: LogInput["
 /** Why Control Rod left a step to a person that the signing policy might have taken. */
 function leftToPerson(card: LogCard, step: "release" | "accept", before: number, onCard: readonly CrEvent[]): string | undefined {
   const skip = onCard.filter((x) => x.type === "decision.auto-skipped" && x.seq < before && int(dataOf(x)["revision"]) === card.revision && str(dataOf(x)["kind"]) === step).at(-1);
-  const detail = skip ? str(dataOf(skip)["detail"]) : undefined;
-  return detail ? `Control Rod left this to a person: ${detail}` : undefined;
+  return skip ? str(dataOf(skip)["detail"]) : undefined;
+}
+
+/** Compare only the check summary. Keep the original wording, counts and any additional context. */
+function checkSummary(text: string): string {
+  return text.toLowerCase().replace(/\.$/, "").replace(/^the check /, "pre-check ").replace(/ with a finding$/, " with one finding");
+}
+
+function addReason(entry: LogEntry, detail: string): void {
+  const summary = checkSummary(detail.replace(/, so a person decides\.$/, ""));
+  const reasons = entry.why.filter((line) => {
+    if (line === detail) return false;
+    if (entry.item?.kind !== "accept" || line !== entry.item.detail) return true;
+    if (line === "Pre-check passed. Review and accept.") return !/^pre-check passed( with |$)/.test(summary);
+    return checkSummary(line) !== summary;
+  });
+  // Keep the decision owner explicit even when the event gives only a reason.
+  const explicit = /\ba person (?:decides|accepts)\b|\bwaits for a person\b/i.test(detail);
+  reasons.push(explicit ? detail : `Control Rod left this to a person: ${detail}`);
+  entry.why = reasons;
 }
 
 export function decisionLog({ events, complete, waiting, packages }: LogInput): DecisionLog {
@@ -464,7 +482,7 @@ export function decisionLog({ events, complete, waiting, packages }: LogInput): 
       const e = waitingEntry(item, key ? asked.get(key) : undefined, theirs);
       const step = item.kind === "release" ? "release" : item.kind === "accept" ? "accept" : undefined;
       const left = step && e.card ? leftToPerson(e.card, step, Number.POSITIVE_INFINITY, byCard.get(e.card.id) ?? []) : undefined;
-      if (left) e.why.push(left);
+      if (left) addReason(e, left);
       open.push(e);
     }
 
@@ -488,7 +506,7 @@ export function decisionLog({ events, complete, waiting, packages }: LogInput): 
     e.since = sinceThen(e, onCard, packages);
     if (e.decisionId && e.who?.hand === "person") {
       const left = leftToPerson(e.card, e.kind === "release" ? "release" : "accept", lastSeq(e), onCard);
-      if (left) e.why.push(left);
+      if (left) addReason(e, left);
     }
   }
   entries.sort((a, b) => lastSeq(b) - lastSeq(a));

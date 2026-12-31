@@ -26,8 +26,35 @@ describe("the decision log", () => {
     expect(at(log, 25)).toBeUndefined();
   });
 
-  it("says why the policy left a step to a person", () => {
-    expect(read().open[0]!.why).toContain("Control Rod left this to a person: The check passed with a finding, so a person decides.");
+  it("keeps the reason and the decision owner once when the Inbox repeats the check", () => {
+    for (const detail of [ACCEPT_ITEM.detail, "Pre-check passed. Review and accept."]) {
+      const log = read({ waiting: { mine: [{ ...ACCEPT_ITEM, detail }], others: [] } });
+      expect(log.open[0]!.why).toEqual(["The check passed with a finding, so a person decides."]);
+    }
+  });
+
+  it("keeps distinct check details and the reason another reviewer must decide", () => {
+    const item = { ...ACCEPT_ITEM, detail: "The check passed with two findings.", waiting_on: "a reviewer", reason: "You wrote it." };
+    const entry = read({ waiting: { mine: [], others: [item] } }).open[0]!;
+    expect(entry.waitingOn).toBe("a reviewer");
+    expect(entry.why).toEqual([item.detail, item.reason, "The check passed with a finding, so a person decides."]);
+  });
+
+  it("keeps an unrelated policy reason and falls back to the Inbox without a matching record", () => {
+    const skip = event(1, "decision.auto-skipped", ACCEPT_ITEM.package_id!, POLICY, { kind: "accept", revision: 0, detail: "The policy changed." });
+    expect(read({ events: [skip] }).open[0]!.why).toEqual([ACCEPT_ITEM.detail, "Control Rod left this to a person: The policy changed."]);
+    expect(read({ events: [] }).open[0]!.why).toEqual([ACCEPT_ITEM.detail]);
+  });
+
+  it("distinguishes a person mentioned in a reason from the person making the decision", () => {
+    const release = event(2, "decision.release", "WP-0104", ME, { revision: 0, decision: "DEC-1" });
+    const reason = (detail: string) => {
+      const skip = event(1, "decision.auto-skipped", release.subject, POLICY, { kind: "release", revision: 0, detail });
+      return at(read({ events: [skip, release] }), 2).why;
+    };
+    const busy = "An administrative change was in progress; the card waits for a person.";
+    expect(reason(busy)).toEqual([busy]);
+    expect(reason("A person edited the draft.")).toEqual(["Control Rod left this to a person: A person edited the draft."]);
   });
 
   it("lists past decisions newest first, whatever order the events arrive in, once each", () => {

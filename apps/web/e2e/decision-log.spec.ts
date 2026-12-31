@@ -25,6 +25,9 @@ for (const [name, size] of [["desktop", { width: 1440, height: 1100 }], ["phone"
   test(`reads, opens and searches at ${name} width without sideways scroll`, async ({ page }) => {
     await page.setViewportSize(size);
     await open(page);
+    const first = page.getByRole("article", { name: "Accept this work?" });
+    await expect(first.locator(".dl-text")).toHaveText(["The check passed with a finding, so a person decides."]);
+    await expect(first.getByRole("link", { name: "Open and decide" })).toBeInViewport();
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && [...document.querySelectorAll(".dl *")].every((el) => el.getBoundingClientRect().right <= window.innerWidth + 1));
     expect(await fits()).toBe(true);
     const checkAccessibility = async () => {

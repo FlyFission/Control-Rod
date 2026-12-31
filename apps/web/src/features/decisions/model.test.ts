@@ -220,3 +220,88 @@ describe("search", () => {
     expect(performance.now() - start).toBeLessThan(5000);
   });
 });
+
+describe("the evidence for a skipped automatic decision", () => {
+  const card = "WP-0104";
+  const skip = (over: Record<string, unknown> = {}) =>
+    event(10, "decision.auto-skipped", card, POLICY, { kind: "accept", revision: 0, policy: "SP-4", detail: "Manual review required.", ...over });
+  const act = (kind: string, over: Record<string, unknown> = {}) =>
+    event(12, "decision." + kind, card, ME, { revision: 0, decision: "D-12", ...over });
+  const why = (events: LogInput["events"]) => at(read({ events }), 12).why.join(" ");
+  const reason = "Manual review required.";
+
+  it.each(["return", "reject", "accept-with-findings", "release"])("does not apply an accept skip to %s", (kind) => {
+    expect(why([skip(), act(kind)])).not.toContain(reason);
+  });
+  it.each([
+    ["package.output", card, { revision: 0, round: 2 }],
+    ["package.pre-checked", card, { revision: 0, round: 1, outcome: "pass" }],
+    ["package.revising", card, { revision: 0, round: 2 }],
+    ["package.recheck-override", card, { revision: 0 }],
+    ["package.edited", card, {}],
+    ["run.queued", "R-2", { package: card, role: "pre-check", round: 2 }],
+    ["run.started", "R-2", { package: card, role: "author", round: 2 }],
+    ["project.signing-policy-set", "general", { policy: "SP-4", version: 2 }],
+    ["project.signing-policy-set", "general", { policy: "SP-new" }],
+    ["settings.default-signing-policy-set", "org", { policy: "SP-4" }],
+    ["decision.return", card, { revision: 0 }],
+    ["decision.auto-skipped", card, { kind: "accept" }],
+  ] as const)("expires an open or historical reason after %s", (type, subject, data) => {
+    const events = [skip(), event(11, type, subject, POLICY, data)];
+    expect(read({ events }).open[0]!.why.join(" ")).not.toContain(reason);
+    expect(why([...events, act("accept")])).not.toContain(reason);
+  });
+  it("keeps contemporaneous history across later changes and unrelated projects", () => {
+    const events = [skip(), event(11, "project.signing-policy-set", "elsewhere", ME, { policy: "SP-other" }), act("accept"), event(13, "package.output", card, AGENT)];
+    const log = read({ events, complete: false });
+    expect(at(log, 12).why.join(" ")).toContain(reason);
+    expect(log.open[0]!.why.join(" ")).not.toContain(reason);
+    expect(why([act("accept")])).not.toContain(reason);
+    expect(why([skip(), act("accept", { signing_policy: "SP-new" })])).not.toContain(reason);
+  });
+  it("preserves a release across its own first queued author run", () => {
+    const queued = event(11, "run.queued", "R-1", POLICY, { package: card, role: "author", round: 1 });
+    expect(why([skip({ kind: "release" }), queued, act("release")])).toContain(reason);
+    expect(why([skip({ kind: "release" }), event(11, "package.edited", card, ME), act("release")])).not.toContain(reason);
+  });
+  it("never matches unknown or invalid revisions, or an empty card", () => {
+    for (const revision of [undefined, -1, "0", 0.5]) expect(why([skip({ revision }), act("accept", { revision })])).not.toContain(reason);
+    expect(why([skip(), act("accept")].map(e => ({ ...e, subject: "" })))).not.toContain(reason);
+    expect(why([skip({ revision: 1 }), act("accept")])).not.toContain(reason);
+    expect(why([skip({ detail: {} }), act("accept")])).not.toContain(reason);
+    expect(why([skip(), act("accept")].map(e => e.seq === 10 ? { ...e, subject: "other" } : e))).not.toContain(reason);
+  });
+  it("does not reuse a skip for a stale Inbox revision or malformed actor", () => {
+    const packages = [pkg({ id: card, revision: 1 })];
+    expect(read({ events: [skip()], packages }).open[0]!.why.join(" ")).not.toContain(reason);
+    expect(why([{ ...skip(), actor: null } as never, act("accept")])).not.toContain(reason);
+    expect(why([skip(), act("accept", { decision: undefined })])).not.toContain(reason);
+    expect(why([skip({ policy: {} }), act("accept")])).not.toContain(reason);
+  });
+
+  it("retains a known project policy when only the organization default changes", () => {
+    const own = event(8, "project.signing-policy-set", "general", ME, { policy: "SP-4" });
+    const change = event(11, "settings.default-signing-policy-set", "org", ME, { policy: "SP-other" });
+    expect(why([own, skip(), change, act("accept")])).toContain(reason);
+    expect(why([skip(), change, act("accept")])).not.toContain(reason);
+  });
+
+  it("uses only the newest eligible skip, even at a page boundary", () => {
+    const latest = { ...skip({ detail: "New reason." }), seq: 11 };
+    const log = read({ events: [skip(), latest], complete: false });
+    expect(log.open[0]!.why.join(" ")).toContain("New reason.");
+    expect(log.open[0]!.why.join(" ")).not.toContain(reason);
+    expect(why([skip(), latest, act("accept")])).not.toContain(reason);
+  });
+
+  it("does not treat a malformed answer marker as a policy answer", () => {
+    const answer = event(12, "package.answer", card, ME, { run: "R", text: "Okay", by_policy: null });
+    expect(at(read({ events: [answer] }), 12).who?.hand).toBe("person");
+  });
+
+  it("does not invent a check basis or a dangling colon for an unversioned decision", () => {
+    const log = read({ events: [event(1, "package.pre-checked", card, AGENT), act("accept-with-findings", { revision: undefined })] });
+    expect(at(log, 12).headline).toBe("Accepted with findings");
+    expect(at(log, 12).check?.state).not.toBe("found");
+  });
+});

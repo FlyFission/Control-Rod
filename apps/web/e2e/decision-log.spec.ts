@@ -63,3 +63,64 @@ test("a set aside decision leads to the one that replaced it", async ({ page }) 
   await expect(target).toBeFocused();
   await expect(target).toHaveAttribute("aria-expanded", "true");
 });
+
+test("the actor and clock do not toggle the decision", async ({ page }) => {
+  await open(page);
+  const button = page.getByRole("button", { name: "Accepted version 1" }).last();
+  const who = page.getByRole("article", { name: "Accepted version 1" }).last().locator(".dl-who");
+  await who.locator("time").click({ timeout: 2000 });
+  await who.locator("span").click({ timeout: 2000 });
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+});
+
+for (const width of [390, 1440]) test(`newest read failure at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await mockApi(page);
+  let failing = true;
+  await page.route(/\/events\?/, r => r.fulfill({ ...json([]), status: failing && r.request().url().includes("after=") ? 503 : 200 }));
+  await page.goto("/decisions");
+  await expect(page.getByText(/newest entries could not be read/)).toBeVisible({ timeout: 20000 });
+  await expect(page.locator(".dl")).not.toContainText(/No decision is recorded yet|record is empty|whole record/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).include(".dl").withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/failure-${width}.png` });
+  failing = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("The record is empty.")).toBeVisible();
+  await expect(page.getByText(/newest entries could not be read/)).toHaveCount(0);
+});
+
+test("phone links and disclosures have room for touch", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const small = await page.locator(".dl-card a, .dl-go a, .dl-open, .dl-ref").evaluateAll(nodes =>
+    nodes.filter(el => el.getBoundingClientRect().height < 24).map(el => el.className));
+  expect(small).toEqual([]);
+});
+
+for (const width of [390, 1440]) test(`policy and check details at ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 844 });
+  await mockApi(page);
+  const events = CHAIN.filter(e => e.seq === 13 || e.seq === 14).map(e => e.seq === 13
+    ? { ...e, data: { ...e.data, shared_runtime: true, owner_override: true } } : e);
+  await page.route(/\/events\?/, r => r.fulfill(json(r.request().url().includes("after=") ? [] : events.slice().reverse())));
+  await page.route(/\/inbox(\?|$)/, r => r.fulfill(json({ items: [], waiting_on_others: [] })));
+  await page.route(/\/packages$/, r => r.fulfill(json(CARDS)));
+  const view = cardView("WP-0103");
+  await page.route(/\/packages\/WP-0103$/, r => r.fulfill(json({
+    ...view, decisions: view.decisions.map(d => ({ ...d, assertion: { signature: "example" },
+      signing_policy: { ...d.signing_policy, signed_by: "Sam" } })),
+  })));
+  await page.goto("/decisions");
+  await page.getByRole("button", { name: "Accepted version 1" }).click();
+  await expect(page.getByText(/Automatic under .*Policy signature recorded for Sam/)).toBeVisible();
+  await expect(page.getByText(/Shared runtime.*owner override/)).toBeVisible();
+  await expect(page.getByText("Signed with a passkey.")).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const scan = await new AxeBuilder({ page }).include(".dl").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(scan.violations.map(v => v.id)).toEqual([]);
+  if (SHOTS) {
+    if (width === 390) await page.locator(".dl-detail").evaluate(el => el.scrollIntoView({ block: "center" }));
+    await page.screenshot({ path: `${SHOTS}/policy-${width}.png` });
+  }
+});

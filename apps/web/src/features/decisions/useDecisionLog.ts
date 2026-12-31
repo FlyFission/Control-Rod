@@ -29,8 +29,10 @@ export interface DecisionLogRead {
   problems: string[];
   /** When the oldest entry read so far was recorded; undefined for an empty history. */
   oldest: string | undefined;
-  /** The whole history was read. */
+  /** Backward pagination has reached the beginning. Freshness is tracked separately. */
   complete: boolean;
+  newestUnavailable: boolean;
+  hasEvents: boolean;
   reading: boolean;
   lookFurther: () => void;
   retry: () => void;
@@ -75,10 +77,11 @@ export function useDecisionLog(): DecisionLogRead {
       decisionLog({
         events,
         complete,
+        current: !fresh.isError && !inbox.isError,
         waiting: inbox.data && { mine: inbox.data.items, others: inbox.data.waiting_on_others },
         packages: packages.data,
       }),
-    [events, complete, inbox.data, packages.data],
+    [events, complete, fresh.isError, inbox.isError, inbox.data, packages.data],
   );
 
   const problems = [
@@ -100,7 +103,9 @@ export function useDecisionLog(): DecisionLogRead {
     loading: (pages === undefined && !history.isError) || inbox.isLoading || packages.isLoading || (head !== undefined && fresh.isLoading),
     failed: history.isError && !pages,
     problems,
-    oldest: pages?.at(-1)?.at(-1)?.at ?? fresh.data?.[0]?.at,
+    oldest: (pages?.findLast((page) => page.length > 0)?.at(-1) ?? fresh.data?.[0])?.at,
+    newestUnavailable: fresh.isError,
+    hasEvents: events.length > 0,
     complete,
     reading: history.isFetching,
     lookFurther,

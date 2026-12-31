@@ -187,3 +187,129 @@ describe("Decisions", () => {
     expect(screen.queryByText(/No decision/)).toBeNull();
   });
 });
+
+describe("decision history evidence", () => {
+  const person = { kind: "human", id: "MEM-1" };
+  const id = "WP-0102";
+  const gate = (data = {}, actor = person) => event(3, "decision.accept", id, actor, { revision: 0, decision: "DEC-0002", ...data });
+
+  it("does not claim completeness when the newest read fails", async () => {
+    serve([], { inbox: NOTHING });
+    server.use(http.get("*/events", ({ request }) => new URL(request.url).searchParams.has("after") ? down() : HttpResponse.json([])));
+    await renderPage(<DecisionLogPage />);
+    await screen.findByText(/newest entries could not be read/);
+    expect(screen.queryByText(/No decision is recorded yet|record is empty|whole record/)).toBeNull();
+    expect(screen.queryByText("Look further back")).toBeNull();
+  });
+
+  it("keeps undated entries and guards invalid ages and times", async () => {
+    serve([{ ...gate(), at: "" }, event(4, "decision.release", id, person, {}, "not-a-date")], { inbox: { ...NOTHING, items: [{ ...INBOX.items[0], since: "bad" }] } });
+    await renderPage(<DecisionLogPage />);
+    await screen.findByRole("button", { name: "Accepted version 1" });
+    expect(document.body.textContent).not.toMatch(/Invalid Date|NaN|record is empty|not-a-date/);
+    expect(document.querySelectorAll("time[datetime='bad'],time[datetime='']")).toHaveLength(0);
+  });
+
+  it("finds a displayed member by name and original id", async () => {
+    serve([gate()], { inbox: NOTHING });
+    server.use(http.get("*/admin", () => HttpResponse.json({ members: [{ id: "MEM-1", user_name: "Ada Review" }] })));
+    await renderPage(<DecisionLogPage />);
+    await screen.findByText("Ada Review");
+    await userEvent.type(screen.getByRole("searchbox"), "ada MEM-1");
+    expect(screen.getByText("1 of 1 decision match.")).toBeTruthy();
+  });
+
+  it("keeps separate question controls for names that previously collided", async () => {
+    serve(["r.x", "r-x"].map((run, i) => event(i + 1, "package.question", id, AGENT, { ...PUMP_QUESTION, run })), { inbox: NOTHING });
+    await renderPage(<DecisionLogPage />);
+    const buttons = await screen.findAllByRole("button", { name: PUMP_QUESTION.question });
+    expect(new Set(buttons.map(b => b.id)).size).toBe(2);
+    for (const b of buttons) expect(document.getElementById(b.getAttribute("aria-controls")!)?.closest("article")).toBe(b.closest("article"));
+  });
+
+  it.each([true, false])("identifies a shared runtime and its recorded permission (override %s)", async (override) => {
+    serve([event(2, "package.pre-checked", id, AGENT, { revision: 0, shared_runtime: true, owner_override: override,
+      ...(override ? {} : { shared_runtime_policy: { id: "SP-check", version: 3 } }) }), gate()], { inbox: NOTHING });
+    await renderPage(<DecisionLogPage />);
+    const detail = await open(/Accepted version/);
+    expect(detail.getByText(/shared runtime/i).textContent).toContain(override ? "owner override" : "SP-check");
+  });
+
+  it("shows a recorded policy press without assuming the absence of a press is a signature", async () => {
+    serve([event(1, "project.signing-policy-set", "general", person, { policy: "SP-1", version: 2, pressed: true })], { inbox: NOTHING });
+    await renderPage(<DecisionLogPage />);
+    const detail = await open(/Chose what needs/);
+    expect(detail.getByText(/SP-1/).textContent).toMatch(/press/i);
+  });
+
+  it("shows a policy with no signature without attributing a passkey to the owner", async () => {
+    serve([gate({ signing_policy: "SP-demo", policy_version: 2 })], { inbox: NOTHING });
+    const view = cardView(id);
+    server.use(http.get("*/packages/:id", () => HttpResponse.json({ ...view, decisions: view.decisions.map(d => ({
+      ...d, assertion: { signature: "" }, signing_policy: { id: "SP-demo", version: 2, signed_by: "Owner" },
+    })) })));
+    await renderPage(<DecisionLogPage />);
+    const detail = await open(/Accepted version/);
+    expect((await detail.findByText(/No policy signature/)).textContent).not.toMatch(/signed by|signed with/i);
+  });
+
+  it("shows a default credential without exposing its id or inferring a signature from missing fields", async () => {
+    serve([event(1, "settings.default-signing-policy-set", "org", person, { policy: "SP-1", version: 3, credential_id: "private-id" }),
+      event(2, "project.signing-policy-set", "general", person, { policy: "SP-2", version: 1 })], { inbox: NOTHING });
+    await renderPage(<DecisionLogPage />);
+    const first = await open(/every project/);
+    expect(first.getByText(/passkey credential/i)).toBeTruthy();
+    expect(first.queryByText(/private-id/)).toBeNull();
+    const second = await open(/for project general/);
+    expect(second.queryByText(/signed with|chosen with a press/i)).toBeNull();
+  });
+
+  it("discloses only recorded evidence of an override signature", async () => {
+    serve([event(1, "run.independence-override", "R-1", person, { package: id, revision: 0, assertion: { signature: "example" } }),
+      event(2, "package.recheck-override", id, person, { revision: 0 })], { inbox: NOTHING });
+    await renderPage(<DecisionLogPage />);
+    expect((await open(/author's own agent/)).getByText(/signature is recorded for this override/i)).toBeTruthy();
+    expect((await open(/one more check/)).queryByText(/passkey/i)).toBeNull();
+  });
+
+  it.each(["human", "system"])("distinguishes the policy assertion from a %s decision", async (kind) => {
+    const actor = { kind, id: kind === "system" ? "policy:SP-test" : "Ada" };
+    const ref = { id: "SP-test", version: 4, signed_by: "Owner" };
+    serve([gate({ signing_policy: ref.id, policy_version: 4 }, actor)], { inbox: NOTHING });
+    const view = cardView(id);
+    server.use(http.get("*/packages/:id", () => HttpResponse.json({ ...view, decisions: view.decisions.map(d => ({ ...d, actor, kind: "accept", signing_policy: ref })) })));
+    await renderPage(<DecisionLogPage />);
+    const detail = await open(/Accepted version/);
+    const provenance = await detail.findByText(/policy signature/i);
+    expect(provenance.textContent).toContain("SP-test");
+    expect(provenance.textContent).toContain("Owner");
+    expect(provenance.textContent).toContain(kind === "human" ? "Pressed" : "Automatic");
+    expect(detail.queryByText("Signed with a passkey.")).toBeNull();
+  });
+});
+
+it("does not carry a previously skipped reason into an open decision if the newest read failed", async () => {
+  server.use(http.get("*/events", ({ request }) => new URL(request.url).searchParams.has("after") ? down() : HttpResponse.json([...CHAIN].reverse())));
+  await renderPage(<DecisionLogPage />);
+  await screen.findByText(/newest entries could not be read/);
+  expect(screen.queryByText(/whole record|so a person decides/)).toBeNull();
+  expect(screen.getByText("The check passed with one finding.")).toBeTruthy();
+});
+
+it("uses distinct keys for repeated days and same-run questions on different cards", async () => {
+  const events = ["A", "B", "C"].map((id, i) => event(i + 1, "package.question", id, AGENT, PUMP_QUESTION, i === 1 ? "bad" : "2026-12-01T09:00:00Z"));
+  serve(events, { inbox: NOTHING });
+  await renderPage(<DecisionLogPage />);
+  const questions = await screen.findAllByRole("button", { name: PUMP_QUESTION.question });
+  expect(new Set(questions.map(b => b.id)).size).toBe(3);
+});
+
+it("does not infer an individual signature or press from a missing assertion", async () => {
+  const view = cardView("WP-0102");
+  server.use(http.get("*/packages/:id", () => HttpResponse.json({ ...view, decisions: view.decisions.map(d => ({ ...d, assertion: {} })) })));
+  await renderPage(<DecisionLogPage />);
+  const b = (await screen.findAllByRole("button", { name: "Accepted version 1" })).at(-1)!;
+  await userEvent.click(b);
+  await screen.findByText(/The route clears/);
+  expect(screen.queryByText(/Signed with a passkey|Pressed\./)).toBeNull();
+});

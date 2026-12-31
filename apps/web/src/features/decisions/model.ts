@@ -60,9 +60,10 @@ export interface LogCard {
 
 /** The check recorded before a decision on the same version. */
 export type CheckBasis =
-  | { state: "found"; seq: number; outcome: string; round?: number; findings?: number; newerWork: boolean }
+  | { state: "found"; seq: number; outcome: string; round?: number; findings?: number; newerWork: boolean; runtime?: string }
   /** All of the history was read and holds none. */
   | { state: "none" }
+  | { state: "unknown-version" }
   /** None in the history read so far, and there is more. */
   | { state: "not-read" };
 
@@ -94,8 +95,10 @@ export interface LogEntry {
   missing: string[];
   options?: LogOption[];
   who?: Who;
-  /** Present when a person pressed under a signing policy that asked for no passkey on this step. */
+  /** Policy covering the step, whether a person pressed or the system acted. */
   underPolicyVersion?: number;
+  policyId?: string;
+  provenance?: string;
   /** When it was decided; for an open or lapsed entry, when it was asked. */
   at: string;
   askedAt?: string;
@@ -121,10 +124,12 @@ export interface LogInput {
   events: readonly CrEvent[];
   /** Whether `events` reaches the first entry of the chain. */
   complete: boolean;
+  /** False when a refresh failed and later evidence may be missing. */
+  current?: boolean;
   /** Undefined while the Inbox could not be read. */
   waiting?: { mine: readonly AttentionItem[]; others: readonly AttentionItem[] } | undefined;
   /** Undefined while the cards could not be read. */
-  packages?: readonly Pick<WorkPackage, "id" | "title" | "revision">[] | undefined;
+  packages?: readonly (Pick<WorkPackage, "id" | "title" | "revision"> & Partial<Pick<WorkPackage, "project">>)[] | undefined;
 }
 
 export interface DecisionLog {
@@ -135,6 +140,7 @@ export interface DecisionLog {
 type Data = Record<string, unknown>;
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 const int = (v: unknown): number | undefined => (typeof v === "number" && Number.isInteger(v) ? v : undefined);
+const revisionOf = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
 const dataOf = (e: CrEvent): Data => ((e as { data?: unknown }).data ?? {}) as Data;
 /** Revision 0 is version 1, as the Board counts them. */
 const version = (revision: number) => `version ${revision + 1}`;
@@ -151,7 +157,7 @@ export function whoOf(e: Pick<CrEvent, "actor">, byPolicy: boolean): Who {
 const GATES: Record<string, { kind: EntryKind; done: string }> = {
   "decision.release": { kind: "release", done: "Released" },
   "decision.accept": { kind: "accept", done: "Accepted" },
-  "decision.accept-with-findings": { kind: "accept-with-findings", done: "Accepted with findings:" },
+  "decision.accept-with-findings": { kind: "accept-with-findings", done: "Accepted with findings" },
   "decision.return": { kind: "return", done: "Sent back" },
   "decision.reject": { kind: "reject", done: "Rejected" },
 };
@@ -199,7 +205,11 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
   const options = optionsOf(q?.["options"], recommended, choice);
   const revision = int(q?.["revision"]) ?? int(a?.["revision"]);
   const runId = str(q?.["run"]) ?? str(a?.["run"]);
-  const policy = a?.["by_policy"] as Data | undefined;
+  const marker = a?.["by_policy"] as Data | undefined;
+  const policy = marker?.["rule"] === "recommended-after-timeout" || marker?.["rule"] === "question-timeout" ? marker : undefined;
+  const ref = policy?.["policy"] as Data | undefined;
+  const policyId = str(ref?.["id"]) ?? str(ref);
+  const policyVersion = int(ref?.["version"]);
   const why: string[] = [];
   const missing: string[] = [];
   const reason = str(q?.["reason"]);
@@ -214,7 +224,7 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
   const wrote = str(a?.["text"]);
   if (answer && chosen === undefined && !wrote) missing.push("What was answered was not recorded.");
   return {
-    key: `question:${runId ?? asked?.seq ?? answer?.seq}`,
+    key: `question:${answer?.seq ?? asked?.seq}`,
     kind: "question",
     state: answer ? "decided" : "lapsed",
     headline: str(q?.["question"]) ?? "An agent's question (its words are not in the history read)",
@@ -223,6 +233,8 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
     why,
     missing,
     ...(options.length ? { options } : {}),
+    ...(policyId ? { policyId } : {}),
+    ...(policyVersion !== undefined ? { underPolicyVersion: policyVersion } : {}),
     ...(answer ? { who: whoOf(answer, policy !== undefined) } : {}),
     at: answer?.at ?? asked?.at ?? since ?? "",
     ...(asked ? { askedAt: asked.at } : {}),
@@ -233,17 +245,22 @@ function questionEntry(card: string, q: Data | undefined, asked: CrEvent | undef
   };
 }
 
+function overrideEvidence(data: Data): { provenance?: string } {
+  const assertion = data["assertion"] as Data | undefined;
+  return str(assertion?.["signature"]) ? { provenance: "A passkey signature is recorded for this override." } : {};
+}
+
 /** One recorded act as an entry, or null for an event that is not a decision. */
 function actEntry(e: CrEvent): LogEntry | null {
   const d = dataOf(e);
-  const revision = int(d["revision"]);
+  const revision = revisionOf(d["revision"]);
   const reason = str(d["reason"]);
   const base = { key: `entry:${e.seq}`, state: "decided" as const, why: [] as string[], missing: [] as string[], at: e.at, seqs: [e.seq], setsAside: [] };
   const digest = str(d["subject_digest"]);
   const bound = digest ? { subjectDigest: digest } : {};
   const card = (id: string | undefined): { card?: LogCard } => (id ? { card: { id, ...(revision !== undefined ? { revision } : {}) } } : {});
 
-  const gate = GATES[e.type];
+  const gate = Object.hasOwn(GATES, e.type) ? GATES[e.type] : undefined;
   if (gate) {
     const policy = str(d["signing_policy"]);
     const policyVersion = int(d["policy_version"]);
@@ -253,10 +270,11 @@ function actEntry(e: CrEvent): LogEntry | null {
       ...base,
       kind: gate.kind,
       headline: `${gate.done}${onVersion(revision)}`,
-      why: who.hand === "policy" ? [`Your signing policy${policyVersion === undefined ? "" : ` (version ${policyVersion})`} lets Control Rod take this step. No person pressed or signed it.`] : [],
+      why: who.hand === "policy" ? ["Control Rod took this step under the signing policy. No person pressed or signed it."] : [],
       missing: who.hand === "system" ? ["The entry names no policy that let Control Rod do this."] : [],
       who,
-      ...(who.hand === "person" && policyVersion !== undefined ? { underPolicyVersion: policyVersion } : {}),
+      ...(policy ? { policyId: policy } : {}),
+      ...(policy && policyVersion !== undefined ? { underPolicyVersion: policyVersion } : {}),
       ...card(e.subject),
       ...(decisionId ? { decisionId } : {}),
       ...bound,
@@ -270,9 +288,9 @@ function actEntry(e: CrEvent): LogEntry | null {
   const noReason = reason ? [] : ["No reason was recorded."];
   switch (e.type) {
     case "run.independence-override":
-      return { ...base, kind: "independence-override", headline: "Let the check run on the author's own agent", why: because, missing: noReason, who, ...card(str(d["package"])), runId: e.subject, ...bound };
+      return { ...base, kind: "independence-override", headline: "Let the check run on the author's own agent", why: because, missing: noReason, who, ...overrideEvidence(d), ...card(str(d["package"])), runId: e.subject, ...bound };
     case "package.recheck-override":
-      return { ...base, kind: "recheck-override", headline: "Allowed one more check after a failed one", why: because, missing: noReason, who, ...card(e.subject), ...bound };
+      return { ...base, kind: "recheck-override", headline: "Allowed one more check after a failed one", why: because, missing: noReason, who, ...overrideEvidence(d), ...card(e.subject), ...bound };
     case "run.reconciled": {
       const how = str(d["disposition"])?.replaceAll("-", " ");
       return { ...base, kind: "reconcile", headline: "Settled a run whose outcome was unknown", ...(how ? { chose: how } : {}), missing: ["The entry does not hold the evidence given; the run does."], who, ...card(str(d["package"])), runId: e.subject };
@@ -295,8 +313,11 @@ function actEntry(e: CrEvent): LogEntry | null {
     case "settings.default-signing-policy-set": {
       const v = int(d["version"]);
       const steps = stepsText(d["steps"]);
+      const method = d["pressed"] === true ? "Chosen with a press."
+        : str(d["credential_id"]) ? "A passkey credential is recorded." : "";
+      const provenance = [str(d["policy"]), method].filter(Boolean).join(" · ");
       const where = e.type === "project.signing-policy-set" ? `project ${e.subject}` : "every project without its own";
-      return { ...base, kind: "signing-policy", headline: `Chose what needs a passkey, for ${where}`, chose: `${capital(str(d["preset"]) ?? "own")} settings${v === undefined ? "" : `, version ${v}`}`, why: steps ? [steps] : [], who, ...bound };
+      return { ...base, kind: "signing-policy", headline: `Chose what needs a passkey, for ${where}`, chose: `${capital(str(d["preset"]) ?? "own")} settings${v === undefined ? "" : `, version ${v}`}`, why: steps ? [steps] : [], ...(provenance ? { provenance } : {}), who, ...bound };
     }
     case "project.autonomy-set": {
       const to = int(d["to"]);
@@ -341,7 +362,7 @@ function waitingEntry(item: AttentionItem, asked: CrEvent | undefined, theirs: b
   };
   if (item.kind === "question" && q) {
     const e = questionEntry(q.package_id, q as unknown as Data, asked, undefined, item.since);
-    return { ...e, ...common, key: `question:${q.run_id}`, runId: q.run_id, card: { id: q.package_id, title: item.title, revision: q.revision }, why: [...e.why, ...(theirs && item.reason ? [item.reason] : [])] };
+    return { ...e, ...common, key: JSON.stringify(["question", q.package_id, q.run_id]), runId: q.run_id, card: { id: q.package_id, title: item.title, revision: q.revision }, why: [...e.why, ...(theirs && item.reason ? [item.reason] : [])] };
   }
   const offered = (item.decisions ?? []).flatMap((c) => (OFFERED[c] ? [{ label: OFFERED[c], recommended: false, chosen: false }] : []));
   return {
@@ -388,18 +409,31 @@ function linkSetAside(entries: LogEntry[]): void {
 
 function checkBefore(e: LogEntry, onCard: readonly CrEvent[], complete: boolean): CheckBasis {
   const at = lastSeq(e);
-  const same = onCard.filter((x) => x.seq < at && int(dataOf(x)["revision"]) === e.card?.revision);
+  const revision = e.card?.revision;
+  if (revision === undefined) return { state: "unknown-version" };
+  const same = onCard.filter((x) => x.seq < at && revisionOf(dataOf(x)["revision"]) === revision);
   const check = same.filter((x) => x.type === "package.pre-checked").at(-1);
   if (!check) return { state: complete ? "none" : "not-read" };
   const d = dataOf(check);
   const round = int(d["round"]);
   const findings = int(d["findings"]);
+  const ref = d["shared_runtime_policy"] as Data | undefined;
+  const policy = str(ref?.["id"]);
+  const version = int(ref?.["version"]);
+  const evidence = [
+    d["owner_override"] === true ? "owner override" : "",
+    policy ? `policy ${policy}${version !== undefined ? ` version ${version}` : ""}` : "",
+  ].filter(Boolean);
+  const runtime = d["shared_runtime"] === true
+    ? `Shared runtime${evidence.length ? " · " + evidence.join(", ") : ""}.`
+    : d["shared_runtime"] === false ? "Separate runtimes." : undefined;
   return {
     state: "found",
     seq: check.seq,
     outcome: str(d["outcome"]) ?? "outcome not recorded",
     ...(round !== undefined ? { round } : {}),
     ...(findings !== undefined ? { findings } : {}),
+    ...(runtime ? { runtime } : {}),
     newerWork: same.some((x) => x.type === "package.output" && x.seq > check.seq),
   };
 }
@@ -424,10 +458,76 @@ function sinceThen(e: LogEntry, onCard: readonly CrEvent[], packages: LogInput["
   return { state: "same", text: `The card is still ${version(revision!)}.` };
 }
 
-/** Why Control Rod left a step to a person that the signing policy might have taken. */
-function leftToPerson(card: LogCard, step: "release" | "accept", before: number, onCard: readonly CrEvent[]): string | undefined {
-  const skip = onCard.filter((x) => x.type === "decision.auto-skipped" && x.seq < before && int(dataOf(x)["revision"]) === card.revision && str(dataOf(x)["kind"]) === step).at(-1);
-  return skip ? str(dataOf(skip)["detail"]) : undefined;
+const INVALIDATES_SKIP = new Set([
+  ...WORK_MOVED, "output.mismatch", "package.pre-checked", "package.revising", "package.recheck-override",
+  "package.claimed", "package.tests", "run.queued", "run.requeued", "run.started", "run.independence-override",
+]);
+
+interface SkippedStep {
+  step: "release" | "accept";
+  revision: number;
+  detail: string;
+  policy?: string;
+}
+
+/** Track only evidence still in force at this position in the chain. A later change cannot
+ * rewrite a reason already attached to a past decision. */
+function skippedSteps(packages: LogInput["packages"]) {
+  const pending = new Map<string, SkippedStep>();
+  const cards = new Map(packages?.map((p) => [p.id, p]));
+  const ownPolicy = new Map<string, string>();
+
+  function observe(e: CrEvent, entry: LogEntry | null) {
+    const d = dataOf(e);
+    const policy = str(d["policy"]);
+    if (e.type === "project.signing-policy-set" || e.type === "settings.default-signing-policy-set") {
+      const projectChange = e.type === "project.signing-policy-set";
+      for (const [id, skip] of pending) {
+        const project = cards.get(id)?.project;
+        const knownOwn = project && skip.policy && ownPolicy.get(project) === skip.policy;
+        const affected = projectChange ? !project || !str(e.subject) || project === e.subject : !knownOwn;
+        if (affected || (policy && skip.policy === policy)) pending.delete(id);
+      }
+      if (projectChange && policy) ownPolicy.set(e.subject, policy);
+      return;
+    }
+
+    const id = e.type.startsWith("run.") ? str(d["package"]) : e.subject;
+    if (typeof id !== "string" || !id.trim()) return;
+    if (e.type === "decision.auto-skipped") {
+      pending.delete(id);
+      const step = d["kind"];
+      const revision = revisionOf(d["revision"]);
+      const detail = str(d["detail"]);
+      if (e.actor?.kind === "system" && (step === "release" || step === "accept") &&
+          revision !== undefined && detail && (d["policy"] === undefined || policy)) {
+        pending.set(id, { step, revision, detail, ...(policy ? { policy } : {}) });
+      }
+      return;
+    }
+    const skip = pending.get(id);
+    if (!skip) return;
+    if (e.type.startsWith("decision.")) {
+      if (entry?.decisionId && entry.who?.hand === "person" && entry.kind === skip.step &&
+          entry.card?.revision === skip.revision && (!entry.policyId || entry.policyId === skip.policy)) {
+        addReason(entry, skip.detail);
+      }
+      pending.delete(id);
+      return;
+    }
+    // decideTx queues the first author run just before emitting decision.release.
+    if (skip.step === "release" && e.type === "run.queued" && d["role"] === "author" && d["round"] === 1) return;
+    if (INVALIDATES_SKIP.has(e.type) || e.type.startsWith("preparation.")) pending.delete(id);
+  }
+
+  function attachOpen(entry: LogEntry) {
+    if (!entry.card) return;
+    const card = cards.get(entry.card.id);
+    if (card && card.revision !== entry.card.revision) return;
+    const skip = pending.get(entry.card.id);
+    if (skip && entry.item?.kind === skip.step && entry.card.revision === skip.revision) addReason(entry, skip.detail);
+  }
+  return { observe, attachOpen };
 }
 
 /** Compare only the check summary. Keep the original wording, counts and any additional context. */
@@ -449,13 +549,15 @@ function addReason(entry: LogEntry, detail: string): void {
   entry.why = reasons;
 }
 
-export function decisionLog({ events, complete, waiting, packages }: LogInput): DecisionLog {
-  const chain = [...new Map(events.map((e) => [e.seq, e])).values()].sort((a, b) => a.seq - b.seq);
+export function decisionLog({ events, complete, current = true, waiting, packages }: LogInput): DecisionLog {
+  const valid = events.filter((e) => Number.isSafeInteger(e?.seq) && e.seq > 0 && typeof e.type === "string");
+  const chain = [...new Map(valid.map((e) => [e.seq, e])).values()].sort((a, b) => a.seq - b.seq);
   const byCard = new Map<string, CrEvent[]>();
   const asked = new Map<string, CrEvent>();
   const answered = new Map<string, CrEvent>();
   const entries: LogEntry[] = [];
-  const runKey = (e: CrEvent) => `${e.subject} ${str(dataOf(e)["run"]) ?? `entry ${e.seq}`}`;
+  const skipped = skippedSteps(packages);
+  const runKey = (e: CrEvent) => JSON.stringify([e.subject, str(dataOf(e)["run"]) ?? e.seq]);
   for (const e of chain) {
     if (/^(package|decision|preparation)\.|^output\.mismatch$/.test(e.type)) {
       const list = byCard.get(e.subject);
@@ -463,9 +565,10 @@ export function decisionLog({ events, complete, waiting, packages }: LogInput): 
       else byCard.set(e.subject, [e]);
     }
     if (e.type === "package.question") asked.set(runKey(e), e);
-    else if (e.type === "package.answer") answered.set(runKey(e), e);
+    else if (e.type === "package.answer" && e.actor?.kind) answered.set(runKey(e), e);
     else {
-      const act = actEntry(e);
+      const act = e.actor?.kind ? actEntry(e) : null;
+      skipped.observe(e, act);
       if (act) entries.push(act);
     }
   }
@@ -475,14 +578,12 @@ export function decisionLog({ events, complete, waiting, packages }: LogInput): 
   for (const [items, theirs] of [[waiting?.mine ?? [], false], [waiting?.others ?? [], true]] as const)
     for (const item of items) {
       const q = item.question;
-      const key = q ? `${q.package_id} ${q.run_id}` : undefined;
+      const key = q ? JSON.stringify([q.package_id, q.run_id]) : undefined;
       // The chain is the record: an answer on it settles the question even if this Inbox read is older.
       if (key && answered.has(key)) continue;
       if (key) waitingRuns.add(key);
       const e = waitingEntry(item, key ? asked.get(key) : undefined, theirs);
-      const step = item.kind === "release" ? "release" : item.kind === "accept" ? "accept" : undefined;
-      const left = step && e.card ? leftToPerson(e.card, step, Number.POSITIVE_INFINITY, byCard.get(e.card.id) ?? []) : undefined;
-      if (left) addReason(e, left);
+      if (current) skipped.attachOpen(e);
       open.push(e);
     }
 
@@ -504,10 +605,6 @@ export function decisionLog({ events, complete, waiting, packages }: LogInput): 
     if (title) e.card.title = title;
     if (RESTS_ON_CHECK.has(e.kind)) e.check = checkBefore(e, onCard, complete);
     e.since = sinceThen(e, onCard, packages);
-    if (e.decisionId && e.who?.hand === "person") {
-      const left = leftToPerson(e.card, e.kind === "release" ? "release" : "accept", lastSeq(e), onCard);
-      if (left) addReason(e, left);
-    }
   }
   entries.sort((a, b) => lastSeq(b) - lastSeq(a));
   return { open, past: entries };
@@ -516,22 +613,22 @@ export function decisionLog({ events, complete, waiting, packages }: LogInput): 
 /** Which past entries to show. */
 export type LogFilter = "all" | "person" | "policy" | "changed" | "set-aside";
 
-export function searchText(e: LogEntry): string {
-  return [e.headline, e.chose, e.wrote, ...e.why, ...(e.options ?? []).flatMap((o) => [o.label, o.consequence]), e.card?.id, e.card?.title, e.who?.id, e.who?.hand, e.runId, e.decisionId]
+export function searchText(e: LogEntry, names?: ReadonlyMap<string, string>): string {
+  return [e.headline, e.chose, e.wrote, ...e.why, ...(e.options ?? []).flatMap((o) => [o.label, o.consequence]), e.card?.id, e.card?.title, e.who?.id, e.who && names?.get(e.who.id), e.who?.hand, e.policyId, e.provenance, e.runId, e.decisionId]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
 }
 
 /** Entries that match the filter and hold every word of the query. */
-export function searchLog(entries: readonly LogEntry[], query: string, filter: LogFilter): LogEntry[] {
+export function searchLog(entries: readonly LogEntry[], query: string, filter: LogFilter, names?: ReadonlyMap<string, string>): LogEntry[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   return entries.filter((e) => {
     if ((filter === "person" || filter === "policy") && e.who?.hand !== filter) return false;
     if (filter === "changed" && e.since?.state !== "changed") return false;
     if (filter === "set-aside" && !e.setAsideBy) return false;
     if (words.length === 0) return true;
-    const text = searchText(e);
+    const text = searchText(e, names);
     return words.every((w) => text.includes(w));
   });
 }

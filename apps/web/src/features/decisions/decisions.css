@@ -111,13 +111,6 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
-/* The whole row opens it; links and buttons inside stay above. */
-.dl-open::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 34px;
-  height: 44px;
-}
 .dl-open:hover,
 .dl-ref:hover {
   text-decoration: underline;
@@ -280,8 +273,13 @@
   .dl-detail > div {
     grid-template-columns: minmax(0, 1fr);
   }
+  .dl-card a {
+    display: inline-block;
+    max-width: 100%;
+    min-height: 24px;
+  }
   .dl-open,
   .dl-ref {
-    min-height: 32px;
+    min-height: 44px;
   }
 }

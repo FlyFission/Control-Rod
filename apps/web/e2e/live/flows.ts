@@ -19,6 +19,21 @@ export async function showBoard(page: Page): Promise<void> {
   if (await hide.isVisible()) await hide.click();
 }
 
+/** A document request for / launches Chat. The router maps /board back to / without launching Chat. */
+export async function openBoard(page: Page, stack: Stack): Promise<void> {
+  await page.goto(`${stack.url}/board`);
+  await expect(page).toHaveURL(`${stack.url}/`);
+  await showBoard(page);
+}
+
+/** Follow the Code link only after the default launch has finished. */
+export async function switchFromChatToBoard(page: Page, stack: Stack): Promise<void> {
+  await expect(page).toHaveURL(`${stack.url}/chat`);
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "Destination" }).getByRole("link", { name: "Code", exact: true }).click();
+  await expect(page).toHaveURL(`${stack.url}/`);
+}
+
 export async function addCard(page: Page, text: string): Promise<void> {
   await showBoard(page);
   await page.getByRole("button", { name: "+ Quick add" }).click();

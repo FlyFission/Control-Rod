@@ -7,7 +7,7 @@
  * accept (passkey) -> Accepted. Then the dependent package becomes releasable.
  */
 import { expect, test } from "./fixtures.js";
-import { addCard, card, column, decisionsOf, drawer, openCase, SCOPE_REQUEST, signOverride, waitForText, packages } from "./flows.js";
+import { addCard, card, column, decisionsOf, drawer, openBoard, openCase, SCOPE_REQUEST, showBoard, signOverride, switchFromChatToBoard, waitForText, packages } from "./flows.js";
 
 test.describe("@functional card lifecycle", () => {
   test("a request goes from a typed line to an accepted package", async ({ page, journal, stack, owner }) => {
@@ -56,13 +56,21 @@ test.describe("@functional card lifecycle", () => {
     await expect(page.getByRole("region", { name: "Decisions" }).getByRole("listitem").filter({ hasText: /Accept, version 1, by/ })).toBeVisible({ timeout: 30000 });
     await journal.step("accepted-case");
 
-    await page.goto(stack.url + "/");
+    await openBoard(page, stack);
     await expect(column(page, "Accepted").locator(".bd-card", { hasText: survey })).toBeVisible({ timeout: 30000 });
     await journal.step("board-accepted");
 
     // The dependent package now has its input accepted: releasing it must be open.
     await card(page, sow).locator(".bd-title").click();
     await expect(drawer(page).getByRole("button", { name: "Yes, start it", exact: true })).toBeEnabled();
+    expect(journal.pageErrors).toEqual([]);
+  });
+
+  test("normal launch opens Chat even without a model, and Code opens the Board", async ({ page, journal, stack }) => {
+    await page.goto(stack.url + "/");
+    await switchFromChatToBoard(page, stack);
+    await showBoard(page);
+    await expect(page.getByRole("button", { name: "+ Quick add" })).toBeVisible();
     expect(journal.pageErrors).toEqual([]);
   });
 });

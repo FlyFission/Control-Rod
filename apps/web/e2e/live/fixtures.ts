@@ -83,9 +83,10 @@ export async function setUpMachine(page: Page, stack: Stack, name = "Owner"): Pr
   await expect(page.getByRole("heading", { name: "Accept your invitation" })).toBeHidden({ timeout: 30000 });
 }
 
-/** Signs in with an existing passkey (a fresh browser context has no session). */
+/** Signs in with an existing passkey on the explicit board route (a fresh browser context has no session). */
 export async function signIn(page: Page, stack: Stack): Promise<void> {
-  await page.goto(stack.url + "/");
+  // Use /board so the server does not redirect GET / to /?launch=1 and move the page to Chat mid-test.
+  await page.goto(stack.url + "/board");
   const button = page.getByRole("button", { name: /sign in with passkey/i });
   // Board is always in the menu; the places under More are folded away at first.
   // On a phone the places are the bottom bar, a navigation named Primary (a9c0634a); elsewhere the rail's Places.
@@ -97,6 +98,7 @@ export async function signIn(page: Page, stack: Stack): Promise<void> {
     const r = await page.context().request.get(`${stack.url}/auth/session`);
     return r.ok() ? ((await r.json()) as { signed_in?: boolean }).signed_in === true : false;
   }, { timeout: 30000 }).toBe(true);
+  await expect(page).toHaveURL(`${stack.url}/`);
   await expect(signedIn).toBeVisible({ timeout: 30000 });
 }
 

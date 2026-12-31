@@ -4,7 +4,7 @@
  * regression guard. Tests share one stack per worker, so each makes its own packages.
  */
 import { expect, signIn, test } from "./fixtures.js";
-import { addCard, showBoard, captureCard, card, decisionsOf, drawer, draftPair, openCase, packages, releaseFromBoard } from "./flows.js";
+import { addCard, showBoard, captureCard, card, decisionsOf, drawer, draftPair, openBoard, openCase, packages, releaseFromBoard } from "./flows.js";
 
 const PWNED = "window.__pwned";
 /** Captures whose text contains `needle` (GET /captures lists the newest 200, so count by a unique tag). */
@@ -17,6 +17,10 @@ async function capturesWith(page: import("@playwright/test").Page, url: string, 
 const pwned = (page: import("@playwright/test").Page) => page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned ?? 0);
 
 test.describe("@break inputs", () => {
+  test.beforeEach(async ({ page }) => {
+    await showBoard(page);
+  });
+
   const nasty: [string, string][] = [
     ["html", `<img src=x onerror="${PWNED}=1">Pump <b>bold</b>`],
     ["script", `</textarea><script>${PWNED}=1</script>`],
@@ -93,7 +97,7 @@ test.describe("@break double actions", () => {
     // (the web source, as an issue brought in from GitHub is) still does, and that is the card Classify is for.
     const posted = await page.context().request.post(`${stack.url}/captures`, { data: { text: request }, headers: { origin: stack.url } });
     expect(posted.status(), await posted.text()).toBe(201);
-    await page.reload();
+    await openBoard(page, stack);
     const cap = captureCard(page, request);
     await cap.getByLabel("Data lane").selectOption("internal");
     // exact: the capture's title is a button named by the request text, which here contains the word "classify".
@@ -125,7 +129,7 @@ test.describe("@break two tabs", () => {
   test("a stale tab cannot release twice and learns what happened", async ({ page, journal, stack, context }) => {
     const { survey } = await draftPair(page, stack, "stale");
     const stale = await context.newPage();
-    await stale.goto(stack.url + "/");
+    await openBoard(stale, stack);
     await card(stale, survey).locator(".bd-title").click();
     await expect(drawer(stale).getByRole("button", { name: "Yes, start it", exact: true })).toBeVisible();
 
@@ -149,6 +153,7 @@ test.describe("@break two tabs", () => {
 
 test.describe("@break outages", () => {
   test("the network drops while adding a card: the line is kept and nothing is lost or doubled", async ({ page, stack, context }) => {
+    await showBoard(page);
     const text = `Offline line ${Date.now()}`;
     const count = () => capturesWith(page, stack.url, text);
     await page.getByRole("button", { name: "+ Quick add" }).click();
@@ -266,6 +271,7 @@ test.describe("@break hostile agent output", () => {
 test.describe("@break sessions and links", () => {
   test("a lost session sends the person to sign in instead of failing silently", async ({ page, journal, stack, context }) => {
     journal.allow(/./);
+    await showBoard(page);
     await context.clearCookies();
     const signInShown = page.getByRole("button", { name: /sign in with passkey/i });
     // The page may notice the lost session on its own before the person types (a poll or the click's own request), and then the

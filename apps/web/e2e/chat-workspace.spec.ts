@@ -64,6 +64,7 @@ for (const width of [1440, 390]) {
     const task = home.getByRole("link", { name: /WP-0007/ });
     await expect(task.getByText("Pump skid P-101 datasheet")).toBeInViewport({ ratio: 1 });
     await expect(task.getByText("Needs approval")).toBeInViewport({ ratio: 1 });
+    await expect(task.getByText(/Waiting on you since/)).toBeVisible();
     await expect(task.getByText("Pre-check passed. Inspect the evidence before deciding.")).toBeInViewport({ ratio: 1 });
     await expect(task.getByText(/Review work/)).toBeInViewport({ ratio: 1 });
     await expect(home.getByRole("button", { name: /Continue chat · WP-0007/ })).toBeInViewport({ ratio: 1 });
@@ -167,3 +168,33 @@ for (const width of [1440, 390, 320]) test("the linked task warns on changed evi
   }
   expect(writes).toEqual([]);
 });
+
+for (const width of [320, 390, 1440]) {
+  test("inspect sample evidence from the keyboard without a provider at " + width, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 844 });
+    const writes = await prepare(page, false);
+    await page.route("**/chat/capabilities", route => route.fulfill(json({ enabled: true, model: "", seats: [], challenge: false })));
+    await page.route("**/packages", route => route.fulfill(json([])));
+    await page.goto("/?launch=1");
+    await expect(page.getByText(/No assistant is ready yet/)).toBeVisible();
+    const sample = page.getByText("Explore a sample review");
+    await expect(sample).toBeInViewport({ ratio: 1 });
+    await context.setOffline(true);
+    await sample.focus();
+    await page.keyboard.press("Enter");
+    const review = page.getByRole("region", { name: "Sample review" });
+    await expect(review).toContainText("Read only");
+    await expect(review.locator("a, button, input, form")).toHaveCount(0);
+    await page.keyboard.press("Tab");
+    const evidence = review.getByText("Inspect the evidence");
+    await expect(evidence).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(review.getByText(/current file says/)).toBeVisible();
+    expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ animations: "disabled", path: test.info().outputPath("sample-" + width + ".png") });
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    await expect(review).toBeHidden();
+    expect(writes).toEqual([]);
+  });
+}

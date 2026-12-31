@@ -55,15 +55,33 @@ function useObservation(scope: string | undefined, row?: NextWork) {
 function WorkRow({ row, last, scope }: { row: NextWork; last: boolean; scope: string }) {
   const { note, record } = useObservation(scope, row);
   const { task, state, agents, run, item } = row;
+  const since = item && new Date(item.since);
   const target = item?.href.to === "/packages/$id" ? item.href.hash : !item && run ? "run-" + run.id : "";
   return <CardLink id={task.id} className="work-row" onOpen={record} {...(target ? { hash: target } : {})}>
     <small><b data-state={state}>{row.label}</b> · {task.id}{state !== "stale" && " · Rev " + task.revision}{last && " · Last opened"}</small>
     {note && <strong className="work-change">{note} since you opened this task</strong>}
     <strong>{task.title}</strong>
     <span className="work-reason">{row.detail}</span>
+    {since && Number.isFinite(since.getTime()) && <small>Waiting on you since <time dateTime={since.toISOString()}>{since.toLocaleString()}</time></small>}
     {!!agents.length && <small>{run ? "Agent" : "Assigned"} · {agents.join(", ")}</small>}
     <span className="work-action">{row.action} →</span>
   </CardLink>;
+}
+
+// This example has no task identity, event handler or provider connection.
+function SampleReview() {
+  return <details className="work-sample">
+    <summary>Explore a sample review</summary>
+    <section aria-label="Sample review">
+      <small>Sample · Read only · No assistant needed</small>
+      <strong>Keep older catalog files readable</strong>
+      <p>The client now reads both file formats. A reviewer found that the catalog changed after the tests ran.</p>
+      <details>
+        <summary>Inspect the evidence</summary>
+        <p>The test used “fern”. The current file says “moss”. Ask for another check against the current file before approving.</p>
+      </details>
+    </section>
+  </details>;
 }
 
 export function ContinueWork({ children, open, ready }: { ready: boolean; children: ReactNode; open: (id: string) => void }) {
@@ -82,7 +100,8 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
   const rows = nextWork({ packages: tasks, mode, project, lastId: last?.id,
     inbox: inbox.isSuccess ? inbox.data : undefined, stale: status === "unknown" || !fresh(list.dataUpdatedAt) || !fresh(inbox.dataUpdatedAt),
     runs: runs.isSuccess && fresh(runs.dataUpdatedAt) && Array.isArray(runs.data) ? runs.data : undefined });
-  if (!key) return children;
+  const empty = <>{children}{!ready && <SampleReview />}</>;
+  if (!key) return empty;
   const paired = thread && tasks.find(t => t.id === readString(key + ":" + thread.id));
   const picker = projects.length > 0 && <select className="work-project" aria-label="Workspace project"
     value={project?.id ?? ""} onChange={e => selectProject(user, e.target.value || null)}>
@@ -90,7 +109,7 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
     {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
   </select>;
   const problem = list.isError && <p role="status">Tasks unavailable. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>;
-  if (!thread && !rows.length) return <>{picker}{problem}{children}</>;
+  if (!thread && !rows.length) return <>{picker}{problem}{empty}</>;
   const links = rows.map(row => <WorkRow key={row.task.id} scope={key} row={row} last={last?.id === row.task.id} />);
   return <section className="work-resume" aria-label="Continue working">
     {picker}

@@ -53,3 +53,9 @@
 }
 .work-observation strong { color: var(--text); }
 .work-observation .work-change, .work-resume .work-row strong.work-change { color: var(--accent); font-size: var(--fs-small); }
+
+.work-sample { text-align: left; margin-top: 8px; border-top: 1px solid var(--line); }
+.work-sample summary { cursor: pointer; padding: 12px 0; color: var(--accent); font-weight: 600; }
+.work-sample summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.work-sample small { display: block; color: var(--text-2); margin-bottom: 6px; }
+.work-sample p { margin: 6px 0; line-height: 1.5; }

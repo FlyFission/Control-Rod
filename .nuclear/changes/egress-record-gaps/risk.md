@@ -6,6 +6,7 @@
 |---|---|---|
 | R-01 | "Not recorded" is read as "nothing left". | Every such line ends by saying it does not show that. Tests refuse a zero count or "no host" in those lines. |
 | R-02 | A run on the restricted lane fails that would have passed. | That is the intent. It applies to that lane only, and a test pins that a run that tried nothing still passes. The error says how many connections were refused. |
+| R-05 | A program that calls `127.0.0.1` is refused too, because the daemon removes `NO_PROXY`, and the run fails though nothing would have left. | Not controlled here. That lane admits only the test and practice runtimes today. It is stated in the question to the owner. |
 | R-03 | The receipt is handed over before the records were read. | Download and Print are off until every read has ended. A read that failed is said on the receipt. |
 | R-04 | The receipt is read as covering every revision. | It says which revision it covers. |
 

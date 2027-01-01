@@ -81,3 +81,16 @@ $ python tools/check_redteam.py
 38 red-team cases (9 active, 29 pending)
 $ ng.py validate --strict-custody .nuclear/changes/egress-record-gaps
 OK: .nuclear/changes/egress-record-gaps
+
+After the independent review (connections past the 1000 itemised ones)
+
+BEFORE
+$ cd apps/web && npx vitest run src/lib/egress.test.ts
+     x never says no host when connections past the itemised ones were only counted
+      Tests  1 failed | 16 passed (17)
+
+AFTER
+$ cd apps/web && npx vitest run
+      Tests  2458 passed (2458)
+$ pnpm --filter @control-rod/web run typecheck
+(no errors)

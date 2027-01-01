@@ -102,6 +102,18 @@ describe("package drawer line", () => {
     expect(earlierClause(["failed"], 1, "author")).toBe("An earlier author run's record could not be read. 1 older author run was not read. The case page lists every run.");
   });
 
+  it("never says no host when connections past the itemised ones were only counted", () => {
+    const capped = summarizeEgress(rec(Array.from({ length: 1000 }, () => conn("x.example.net", "refused")), { not_itemised: 5 }));
+    const said = egressSentences(capped);
+    expect(said.join(" ")).not.toContain("no host");
+    expect(said[0]).toBe("Connected to: not known, because 5 connections were counted but not itemised.");
+    expect(said[1]).toBe("Refused: 1000 connections.");
+    expect(earlierClause([capped], 0, "author")).toBe("An earlier author run may also have connected out. The case page lists every run.");
+    const receipt = receiptEgressLines([{ id: "a", role: "author", status: "succeeded" } as Run], new Map([["a", rec([conn("x.example.net", "refused")], { not_itemised: 5 })]]));
+    expect(receipt[0]).toContain("Connected to: not known, because 5 connections were counted but not itemised.");
+    expect(receipt.join(" ")).not.toContain("no host");
+  });
+
   it("shows hosts that are cut or carry an IPv6 zone as plain text", () => {
     const s = egressSentences(summarizeEgress(rec([conn("fe80::1%en0"), conn("averyveryverylonghost.example.com...[truncated]")])));
     expect(s[0]).toContain("fe80::1%en0 (1 connection)");

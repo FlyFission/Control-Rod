@@ -70,7 +70,9 @@ export function egressSentences(s: EgressSummary, full = false, finished = true)
   if (s.state === "filter-off") return [EGRESS_FILTER_OFF];
   const out: string[] = [];
   const more = (n: number) => (n > 0 ? ` and ${n} more ${n === 1 ? "host" : "hosts"}` : "");
-  out.push(s.connected.length === 0 ? "Connected to: no host." : `Connected to: ${hostList(s.connectedShown)}${more(s.connectedMore)}.`);
+  // Connections past the itemised ones are only counted, allowed or not, so "no host" would be a guess.
+  if (s.connected.length === 0 && s.notItemised > 0) out.push(`Connected to: not known, because ${count(s.notItemised, "connection was", "connections were")} counted but not itemised.`);
+  else out.push(s.connected.length === 0 ? "Connected to: no host." : `Connected to: ${hostList(s.connectedShown)}${more(s.connectedMore)}.`);
   if (s.unreachedCount > 0) out.push(`Allowed but not reached: ${count(s.unreachedCount, "connection", "connections")}.`);
   out.push(`Refused: ${count(s.refusedCount, "connection", "connections")}.`);
   if (full && s.refused.length > 0) out.push(`Refused hosts: ${hostList(s.refusedShown)}${more(s.refusedMore)}.`);
@@ -106,6 +108,7 @@ export function earlierClause(earlier: (EgressSummary | "failed")[], unread: num
   const words = EGRESS_ROLE_WORDS[role];
   const parts: string[] = [];
   if (earlier.some((e) => e !== "failed" && e.state === "watched" && e.connected.length > 0)) parts.push(`${words.earlier} also connected out.`);
+  if (earlier.some((e) => e !== "failed" && e.state === "watched" && e.connected.length === 0 && e.notItemised > 0)) parts.push(`${words.earlier} may also have connected out.`);
   if (earlier.some((e) => e !== "failed" && e.state === "none")) parts.push(`${words.earlier} has no record.`);
   if (earlier.some((e) => e !== "failed" && e.state === "filter-off")) parts.push(`${words.earlier} ran with the filter off.`);
   if (earlier.some((e) => e === "failed")) parts.push(`${words.earlier}'s record could not be read.`);

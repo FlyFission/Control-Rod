@@ -22,6 +22,8 @@ With the pull request's number and head filled in at the time of asking:
 
 > PR (number), head (sha), changes one trust surface, `daemon/internal/runner/`. On the restricted lane every connection through the filter is already refused and recorded. With this change, a run that tried one also fails, and a check that tried one gives no verdict. Before, such a run could still succeed. A package with no readable lane is treated as restricted, so the rule covers it too. Other lanes are unchanged.
 >
+> The rule counts a connection to this computer too. The daemon removes `NO_PROXY`, so a program such as `curl` or Python that calls `127.0.0.1` goes through the filter, is refused, and the run fails as having "tried to connect out" although nothing would have left. Today that lane admits only the test and practice runtimes (`fake`, `practice`, `practice-check`), so no real agent run is affected. A local model runtime, or work that calls a server of its own on this computer, would need its own rule first.
+>
 > Do you approve merging it?
 
 The rule is in a commit of its own. If the owner prefers the old behaviour, that commit can be reverted, with the one sentence on it in `docs/daemon.md` and `docs/threat-model.md`, and the rest stands.
@@ -31,6 +33,7 @@ The rule is in a commit of its own. If the owner prefers the old behaviour, that
 - The record lists only connections made through the filter by programs that honour the proxy settings. It is not everything that left the machine.
 - "Not recorded" is not evidence in either direction. The chain does not say why a record is missing.
 - The daemon reports the record. It is tamper-evident after it arrives, not proof of what the daemon did.
+- A run that failed for having "tried to connect out" may only have called this computer. Its record names the host.
 - No attestation says `enforced`. No real agent CLI was run.
 - This is not a compliance certification.
 

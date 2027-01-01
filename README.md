@@ -38,7 +38,7 @@ Control Rod is a free, open-source app for your own computer. It drives the codi
 2. **Sign in two or more agents** from different companies: Claude Code, Codex, Antigravity, Grok or OpenCode. Setup shows which ones it found.
 3. **Type a task** on the Board, such as "fix the login redirect loop". The card goes from plan to build to blind check to accepted. Turn on **Stop for me** on a column to approve each change yourself.
 
-More: [your first card](https://flyfission.github.io/Control-Rod/docs/first-card/) · [install from source](#install-from-source) · [try local model setup from source](tools/rig-lab/README.md)
+More: [your first card](https://flyfission.github.io/Control-Rod/docs/first-card/) · [install from source](#install-from-source) · [optimize local models in Setup](tools/rig-lab/README.md)
 
 ---
 

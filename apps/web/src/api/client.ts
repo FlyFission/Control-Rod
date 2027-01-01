@@ -468,6 +468,7 @@ export const api = {
   metrics: () => call<Metrics>("GET", "/metrics"),
   /** One page of the chain, newest first: up to 500 entries below `before` (0 reads the newest page). */
   eventsBefore: (before = 0) => call<CrEvent[]>("GET", `/events?before=${before}`),
+  /** Up to 500 entries after a sequence, oldest first. */
   eventsAfter: (after: number) => call<CrEvent[]>("GET", `/events?after=${after}`),
   verifyRecords: () => call<RecordsVerification>("GET", "/records/verify"),
   recordsHead: () => call<{ head: ChainHead | null }>("GET", "/records/head"),

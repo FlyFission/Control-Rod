@@ -57,7 +57,7 @@ export function summarizeEgress(rec: RunEgressEvent | null | undefined): EgressS
 
 export const EGRESS_NONE = "Not recorded for this run.";
 export const EGRESS_PENDING = "Recorded when the run ends.";
-export const EGRESS_FILTER_OFF = "The filter was off for this run, so nothing was watched.";
+export const EGRESS_FILTER_OFF = "Not recorded: the filter was off for this run, so nothing was watched. This does not mean nothing left the machine.";
 /** Same meaning as the offline verifier's wording (services/api/src/verify-egress.ts). */
 export const EGRESS_COVERAGE = "This list covers only programs that honour the proxy settings. It is not everything that left the machine.";
 
@@ -101,14 +101,62 @@ export const EGRESS_ROLE_WORDS: Record<EgressRole, { latest: string; earlier: st
   "pre-check": { latest: "Latest check", earlier: "An earlier check", older: "older check" },
 };
 
-/** What the earlier runs add to the drawer line: nothing when all were clean or unrecorded. "failed" is a record that could not be read. */
+/** What the earlier runs add to the drawer line: nothing when all were recorded and clean. "failed" is a record that could not be read. */
 export function earlierClause(earlier: (EgressSummary | "failed")[], unread: number, role: EgressRole): string {
   const words = EGRESS_ROLE_WORDS[role];
   const parts: string[] = [];
   if (earlier.some((e) => e !== "failed" && e.state === "watched" && e.connected.length > 0)) parts.push(`${words.earlier} also connected out.`);
+  if (earlier.some((e) => e !== "failed" && e.state === "none")) parts.push(`${words.earlier} has no record.`);
   if (earlier.some((e) => e !== "failed" && e.state === "filter-off")) parts.push(`${words.earlier} ran with the filter off.`);
   if (earlier.some((e) => e === "failed")) parts.push(`${words.earlier}'s record could not be read.`);
   if (unread > 0) parts.push(`${count(unread, `${words.older} was`, `${words.older}s were`)} not read.`);
   if (parts.length > 0) parts.push("The case page lists every run.");
   return parts.join(" ");
+}
+
+/** What was read for one run: its record, null when it has none, or "failed" when it could not be read. */
+export type EgressRead = RunEgressEvent | null | "failed";
+
+/** Whether a daemon ever took the run. One stopped or failed while it waited started nothing, so it has nothing to record. */
+const wasClaimed = (run: Run): boolean => run.started_at !== undefined || !["queued", "stopped", "failed"].includes(run.status);
+
+/**
+ * What left the machine over all the given runs, as lines for the acceptance receipt: one line for
+ * each data lane, then every run nothing was recorded for. The same runs and reads give the same
+ * lines whatever order they come in. A run missing from `reads` counts as having no record.
+ */
+export function receiptEgressLines(runs: Run[], reads: ReadonlyMap<string, EgressRead>): string[] {
+  const claimed = runs.filter(wasClaimed);
+  if (claimed.length === 0) return ["Not recorded. No Control Rod run that started is on record for this revision."];
+  const byLane = new Map<string, RunEgressEvent[]>();
+  let filterOff = 0;
+  let none = 0;
+  let failed = 0;
+  for (const run of claimed) {
+    const read = reads.get(run.id) ?? null;
+    if (read === "failed") failed++;
+    else if (read === null) none++;
+    else if (read.coverage === "filter-off") filterOff++;
+    else {
+      // The package's own lane is the one in force; a daemon that read another one gets its own line.
+      const key = `${read.package_lane ?? read.lane} ${read.lane}`;
+      byLane.set(key, [...(byLane.get(key) ?? []), read]);
+    }
+  }
+  const lines = [...byLane].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, recs]) => {
+    const merged: RunEgressEvent = { ...recs[0]!, connections: recs.flatMap((r) => r.connections), not_itemised: recs.reduce((n, r) => n + r.not_itemised, 0) };
+    const said = egressSentences(summarizeEgress(merged), true).filter((x) => x !== EGRESS_COVERAGE);
+    return `Data lane ${merged.package_lane ?? merged.lane}, ${count(recs.length, "run", "runs")} recorded. ${said.join(" ")}`;
+  });
+  if (lines.length > 0) lines.push(EGRESS_COVERAGE);
+  const missing = filterOff + none + failed;
+  if (missing > 0) {
+    const why = [
+      ...(filterOff > 0 ? [`the filter was off for ${filterOff}`] : []),
+      ...(none > 0 ? [`${none} ${none === 1 ? "has" : "have"} no record`] : []),
+      ...(failed > 0 ? [`the record of ${failed} could not be read when this receipt was made`] : []),
+    ];
+    lines.push(`Not recorded for ${missing} of ${count(claimed.length, "run", "runs")}: ${why.join("; ")}. This does not mean nothing left the machine.`);
+  }
+  return lines;
 }

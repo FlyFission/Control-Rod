@@ -1,15 +1,18 @@
+import { useQueries } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CloseX } from "../../components/CloseX.js";
+import { egressQuery } from "../../components/EgressNote.js";
 import type { PackageView } from "../../api/types.js";
+import { type EgressRead, hasEgressRecord } from "../../lib/egress.js";
 import { REMOVABLE_FIELDS, REMOVABLE_FIELD_IDS } from "../../lib/receipt/fields.js";
 import { buildReceiptModel, type ReceiptModel } from "../../lib/receipt/model.js";
 import { renderReceiptHtml } from "../../lib/receipt/render.js";
 
 /** The receipt model for an accepted package, or null when the package is not accepted. */
-function receiptFor(view: PackageView): ReceiptModel | null {
+function receiptFor(view: PackageView, egress?: ReadonlyMap<string, EgressRead>): ReceiptModel | null {
   try {
     // No proof is passed: this view does not load one, so the receipt says it cannot be verified offline here.
-    return buildReceiptModel({ view });
+    return buildReceiptModel({ view, ...(egress ? { egress } : {}) });
   } catch {
     return null;
   }
@@ -69,14 +72,29 @@ export function AcceptanceReceiptAction({ view }: { view: PackageView }) {
       <button ref={button} type="button" className="bd-link" aria-haspopup="dialog" onClick={() => setOpen(true)}>
         Acceptance receipt
       </button>
-      {open && <ReceiptDialog model={model} onClose={close} />}
+      {open && <ReceiptDialog view={view} plain={model} onClose={close} />}
     </>
   );
 }
 
-function ReceiptDialog({ model, onClose }: { model: ReceiptModel; onClose: () => void }) {
+/** The receipt with what its runs' egress records say. `settled` is false until every record was read or failed to be. */
+function useReceiptWithEgress(view: PackageView, plain: ReceiptModel): { model: ReceiptModel; settled: boolean } {
+  const recorded = view.runs.filter(hasEgressRecord);
+  const reads = useQueries({ queries: recorded.map((r) => egressQuery(view.package.id, r)) });
+  if (!reads.every((r) => r.data || r.isError)) return { model: plain, settled: false };
+  const egress = new Map<string, EgressRead>(
+    recorded.map((run, i) => {
+      const d = reads[i]!.data;
+      return [run.id, d ? (d.recorded && d.egress ? d.egress : null) : "failed"];
+    }),
+  );
+  return { model: receiptFor(view, egress) ?? plain, settled: true };
+}
+
+function ReceiptDialog({ view, plain, onClose }: { view: PackageView; plain: ReceiptModel; onClose: () => void }) {
   const [included, setIncluded] = useState<readonly string[]>(REMOVABLE_FIELD_IDS);
-  const html = useMemo(() => renderReceiptHtml(model, included), [model, included]);
+  const { model, settled } = useReceiptWithEgress(view, plain);
+  const html = renderReceiptHtml(model, included);
   const box = useRef<HTMLDivElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -150,12 +168,13 @@ function ReceiptDialog({ model, onClose }: { model: ReceiptModel; onClose: () =>
           <iframe ref={frame} tabIndex={-1} className="ar-preview" title="Receipt preview" sandbox="" srcDoc={html} />
         </div>
         <div className="ar-actions">
-          <button type="button" className="btn primary" onClick={download}>
+          <button type="button" className="btn primary" disabled={!settled} onClick={download}>
             Download HTML
           </button>
-          <button type="button" className="btn" onClick={() => printHtml(html)}>
+          <button type="button" className="btn" disabled={!settled} onClick={() => printHtml(html)}>
             Print
           </button>
+          {!settled && <span className="small muted" role="status">Reading what the runs connected to</span>}
         </div>
       </div>
     </div>

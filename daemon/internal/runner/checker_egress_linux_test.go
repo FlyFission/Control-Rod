@@ -185,16 +185,23 @@ func TestCheckerRunOnTheRestrictedLaneReachesNothing(t *testing.T) {
 	t.Setenv("CONTROLROD_EGRESS_FILTER", "")
 	api := newEgressAPI(t, nil)
 	comp := runEgressChecker(t, api.srv.URL, "chk-restricted", "restricted", []string{"docs.example.org"}, "api.anthropic.com:443", "docs.example.org:443")
-	if got, want := checkerReport(comp), "leak=\napi.anthropic.com:443 403\ndocs.example.org:443 403\n"; got != want {
-		t.Fatalf("the checker saw %q, want %q (status=%q err=%q)", got, want, comp.Status, comp.Error)
+	// The checker passed the work, but it tried to leave: the check fails closed and gives no verdict.
+	if comp.Status != "failed" || comp.Verification != nil || comp.Attestation != nil || !strings.Contains(comp.Error, "keeps its work on this computer") {
+		t.Fatalf("status=%q err=%q verification=%s attested=%v", comp.Status, comp.Error, comp.Verification, comp.Attestation != nil)
 	}
 	posts := api.got()
 	if len(posts) != 1 {
 		t.Fatalf("posts = %d", len(posts))
 	}
 	_, rec := parseEgress(t, posts[0])
-	if rec.Lane != "restricted" || len(rec.Connections) != 2 || rec.Connections[0].Decision != EgressRefused || rec.Connections[1].Decision != EgressRefused {
+	if rec.Lane != "restricted" || len(rec.Connections) != 2 {
 		t.Fatalf("record = %+v", rec)
+	}
+	// A failed check uploads no evidence of its own, so the record is what shows both hosts were refused.
+	for i, host := range []string{"api.anthropic.com", "docs.example.org"} {
+		if c := rec.Connections[i]; c.Host != host || c.Port != 443 || c.Decision != EgressRefused || c.End != EgressEndRefused || c.BytesSent != 0 || c.BytesReceived != 0 {
+			t.Fatalf("connection %d = %+v", i, c)
+		}
 	}
 }
 

@@ -1302,7 +1302,7 @@ const egressProxyEnv = "CONTROLROD_EGRESS_PROXY"
 // it finds, so one that did not come from here still voids the check.
 //
 // A run on the local-only lane gets a filter with an empty allowlist: every connection is
-// refused and recorded. If that filter cannot start, or is switched off for a runtime that
+// refused and recorded, and a run that tried one fails. If that filter cannot start, or is switched off for a runtime that
 // reaches the network, the run does not start.
 func wireEgressFilter(runtime, lane string, cmd *exec.Cmd, ws *Workspace, sandbox *SandboxPolicy) (*EgressFilter, error) {
 	if cmd == nil || ws == nil {
@@ -2408,10 +2408,14 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// no command (a routine inside the daemon) has no process and sends none. The record says
 	// filter-off when the process ran with the filter switched off by configuration.
 	var egressErr error
+	triedToLeave := 0 // connections refused on the lane whose work stays on this computer
 	if recordsEgress(job.Run.Role) && cmd != nil && cmd.Process != nil {
 		rec := EgressLedger{}.WireRecord(EgressCoverageFilterOff, egressLane)
 		if ef != nil {
 			rec = ef.Stop().WireRecord(EgressCoverageProxyHonouring, egressLane)
+			if egressLane == laneLocalOnly {
+				triedToLeave = len(rec.Connections) + int(rec.NotItemised) // its allowlist is empty, so every one was refused
+			}
 		}
 		// Bounded like the final log upload: an unresponsive control plane must not hold the
 		// completion back, tries and pauses together.
@@ -2443,6 +2447,16 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	// that fails here gives no verdict and is not attested (below).
 	if egressErr != nil {
 		msg := "the record of what the run connected to could not be delivered to the control plane: " + egressErr.Error()
+		if comp.Status == "succeeded" {
+			comp.Status, comp.Error = "failed", msg
+		} else {
+			comp.Error = strings.TrimSpace(comp.Error + "; " + msg)
+		}
+	}
+	// Work on the local-only lane stays on this computer. The filter refused the connection, and a run
+	// that tried one fails closed: it is not accepted as work that stayed. A check gives no verdict.
+	if triedToLeave > 0 {
+		msg := fmt.Sprintf("this run's data lane keeps its work on this computer, and the run tried to connect out %d time(s); each was refused and is in its egress record", triedToLeave)
 		if comp.Status == "succeeded" {
 			comp.Status, comp.Error = "failed", msg
 		} else {

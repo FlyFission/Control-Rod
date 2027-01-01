@@ -6,7 +6,7 @@ import { digest } from "../src/kernel.js";
 import { currentPackage } from "../src/package-read.js";
 import { PUBLISH_SEND_BY_MS } from "../src/publish-claim.js";
 import { subjectOf } from "../src/subject-read.js";
-import { LAND_UNDONE, type PublishTesting, publishAccepted, resumePublishing, undoLanded } from "../src/work.js";
+import { LAND_UNDONE, type PublishTesting, publishAccepted, resumePublishing, undoLanded } from "../src/work-publish.js";
 import { type Harness, startHarness } from "./harness.js";
 
 /**

@@ -24,6 +24,7 @@ import { WORKFLOW_SPECS_DOWN_SQL } from "../src/db/migrations/029-workflow-specs
 import { CONTROL_ROOM_V2_DOWN_SQL } from "../src/db/migrations/030-control-room-v2.js";
 import { EVENT_SUBJECT_INDEX_DOWN_SQL } from "../src/db/migrations/031-event-subject-index.js";
 import { CHAT_DOWN_SQL } from "../src/db/migrations/033-chat.js";
+import { RUN_LOG_CHUNKS_DOWN_SQL } from "../src/db/migrations/035-run-log-chunks.js";
 import { CHAT_FILES_DOWN_SQL } from "../src/db/migrations/034-chat-files.js";
 import { RUN_LOG_TOTAL_DOWN_SQL } from "../src/db/migrations/032-run-log-total.js";
 import { verifyChain } from "../src/events.js";
@@ -31,7 +32,7 @@ import { TEST_ROLE_SECRETS } from "./harness.js";
 
 /** Tables that existed before migrations 009 and 010, except the event log, compared separately. */
 async function legacyTables(db: Db): Promise<string[]> {
-  const added = new Set<string>(["chat_threads","chat_turns","chat_holds","chat_files", ...TENANCY_TABLES, ...WORKBENCH_TABLES.map((t) => t.name), "delegation_revocations", "member_invitations", "package_dependencies", "run_events", "scram_restarts", "quarantine_reviews", "scram_quarantine", "scram_quarantine_batches", "scram_runs", "chain_seals", "checker_attempts", "checker_recheck_overrides", "checker_recheck_uses", "checker_queued_digests", "daemon_signing_keys", "attestation_nonces", "workflow_specs", "workflow_custom_packs", "usage_limit_snapshots", "provider_pauses", "schema_migrations", "events"]);
+  const added = new Set<string>(["run_log_chunks","chat_threads","chat_turns","chat_holds","chat_files", ...TENANCY_TABLES, ...WORKBENCH_TABLES.map((t) => t.name), "delegation_revocations", "member_invitations", "package_dependencies", "run_events", "scram_restarts", "quarantine_reviews", "scram_quarantine", "scram_quarantine_batches", "scram_runs", "chain_seals", "checker_attempts", "checker_recheck_overrides", "checker_recheck_uses", "checker_queued_digests", "daemon_signing_keys", "attestation_nonces", "workflow_specs", "workflow_custom_packs", "usage_limit_snapshots", "provider_pauses", "schema_migrations", "events"]);
   const r = await db.query<{ t: string }>(
     "select table_name as t from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name",
   );
@@ -42,14 +43,16 @@ async function legacyTables(db: Db): Promise<string[]> {
  * Columns later migrations add to legacy tables. They are not legacy history: reversing their
  * migration drops them, so the comparison leaves them out (018 adds the passkey a session names, 032 a run's log line count).
  */
-const ADDED_COLUMNS: Record<string, string[]> = { sessions: ["credential_id"], runs: ["log_total"] };
+const ADDED_COLUMNS: Record<string, string[]> = { sessions: ["credential_id"], runs: ["log_total", "log_state"] };
 
 /** Every row of every legacy table, byte for byte, plus the event log. */
-async function snapshot(db: Db, tables: string[]) {
+async function snapshot(db: Db, tables: string[], chunked = true) {
   const out: Record<string, string[]> = {};
   for (const t of tables) {
     const added = (ADDED_COLUMNS[t] ?? []).map((c) => ` - '${c}'`).join("");
-    out[t] = (await db.query<{ r: string }>(`select (to_jsonb(x)${added})::text as r from ${t} x order by 1`)).rows.map((x) => x.r);
+    const visibleLog = chunked && t === "runs"
+      ? " || jsonb_build_object('log', (select log from run_log_snapshots where id = x.id))" : "";
+    out[t] = (await db.query<{ r: string }>(`select (to_jsonb(x)${added}${visibleLog})::text as r from ${t} x order by 1`)).rows.map((x) => x.r);
   }
   out.events = (await db.query<{ r: string }>("select to_jsonb(x)::text as r from events x order by seq")).rows.map((x) => x.r);
   return out;
@@ -65,6 +68,7 @@ export async function assertMigrationsPreserveHistory(db: Db, nonEmpty: string[]
   const before = await snapshot(db, tables);
   for (const t of [...nonEmpty, "events"]) expect(before[t]?.length ?? 0, `${t} must hold history`).toBeGreaterThan(0);
   expect((await verifyChain(db)).ok).toBe(true);
+  await db.query(RUN_LOG_CHUNKS_DOWN_SQL);
   await db.query(CHAT_FILES_DOWN_SQL);
   await db.query(CHAT_DOWN_SQL);
   await db.query(RUN_LOG_TOTAL_DOWN_SQL);
@@ -91,7 +95,7 @@ export async function assertMigrationsPreserveHistory(db: Db, nonEmpty: string[]
   await db.query(ROLES_DOWN_SQL);
   await db.query(WORKBENCH_DOWN_SQL);
   await db.query(TENANCY_DOWN_SQL);
-  expect(await snapshot(db, tables)).toEqual(before);
+  expect(await snapshot(db, tables, false)).toEqual(before);
   // Upgrade through the real startup path: provision logins, migrate, verify, then the backfill command.
   const upgraded = await openDb(db.options.connectionString as string, { secrets: TEST_ROLE_SECRETS });
   await closeDb(upgraded);

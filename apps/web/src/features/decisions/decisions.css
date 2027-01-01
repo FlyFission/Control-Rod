@@ -1,0 +1,288 @@
+/*
+ * Decisions (features/decisions). One line runs down the ledger and every decision sits on it, marked by
+ * whose hand made it: solid for a person, a dashed ring for the policy. Amber is only for what waits on you.
+ */
+.dl {
+  max-width: 940px;
+}
+.dl > section {
+  margin-bottom: 32px;
+}
+.dl h2 {
+  font-size: var(--fs-title);
+  margin: 0 0 12px;
+}
+.dl-day h3 {
+  font-size: var(--fs-small);
+  font-weight: 600;
+  color: var(--muted);
+  margin: 20px 0 4px;
+}
+.dl-line {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dl-entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 0 10px;
+}
+/* The line itself, drawn behind the marks from one entry to the next. */
+.dl-entry::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--line-2);
+}
+.dl-line > .dl-entry:first-child::before {
+  top: 20px;
+}
+.dl-line > .dl-entry:last-child::before {
+  bottom: calc(100% - 20px);
+}
+.dl-mark {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  margin-top: 10px;
+  background: var(--ground);
+}
+.dl-hand {
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 2;
+}
+.dl-hand[data-hand="person"] {
+  fill: var(--text-2);
+}
+.dl-hand[data-hand="none"] {
+  stroke: var(--idle);
+}
+.dl-entry > article {
+  min-width: 0;
+  padding: 10px 0 14px;
+  overflow-wrap: anywhere;
+}
+.dl-entry p {
+  margin: 4px 0 0;
+}
+.dl-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 20px;
+}
+.dl-top > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.dl-top > :last-child {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+}
+.dl-top h3,
+.dl-top h4 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+}
+.dl-who {
+  color: var(--text-2);
+}
+.dl-open {
+  min-height: 28px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.dl-open:hover,
+.dl-ref:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dl-open:focus-visible,
+.dl-ref:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 3px;
+}
+.dl-chose {
+  color: var(--text-2);
+}
+.dl-card {
+  position: relative;
+}
+.dl-entry .dl-go {
+  margin-top: 10px;
+}
+.dl-text {
+  max-width: var(--measure);
+  color: var(--text-2);
+}
+.dl-entry[data-state="set-aside"] h4,
+.dl-entry[data-state="set-aside"] .dl-chose,
+.dl-entry[data-state="lapsed"] h4 {
+  color: var(--muted);
+  font-weight: 500;
+}
+.dl-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  color: var(--changed);
+}
+.dl-options,
+.dl-refs {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-width: var(--measure);
+}
+.dl-options li {
+  padding: 6px 0 6px 12px;
+  border-left: 2px solid var(--line-2);
+}
+.dl-options li + li {
+  margin-top: 4px;
+}
+.dl-options li[data-chosen] {
+  border-left-color: var(--text);
+}
+.dl-options strong {
+  font-weight: 500;
+}
+.dl-options li[data-chosen] strong {
+  font-weight: 700;
+}
+.dl-options p {
+  margin: 2px 0 0;
+}
+.dl-note {
+  margin-left: 10px;
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.dl-options li[data-chosen] .dl-note {
+  color: var(--text-2);
+}
+.dl-detail {
+  margin: 12px 0 4px;
+}
+.dl-detail > div {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr);
+  gap: 2px 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.dl-detail dt {
+  font-size: var(--fs-small);
+  color: var(--muted);
+}
+.dl-detail dd {
+  margin: 0;
+  font-size: var(--fs-ui);
+  color: var(--text-2);
+  max-width: var(--measure);
+}
+.dl-detail .dl-retry {
+  margin-top: 8px;
+}
+.dl-detail dd > :first-child {
+  margin-top: 0;
+}
+.dl-detail dd > .dl-options > li:first-child {
+  padding-top: 0;
+}
+.dl-wrote {
+  white-space: pre-wrap;
+}
+.dl-digest {
+  overflow-wrap: anywhere;
+}
+.dl-ref {
+  font: inherit;
+  color: var(--accent);
+  text-align: left;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  min-height: 24px;
+  cursor: pointer;
+}
+.dl-find {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  gap: 0 12px;
+}
+.dl-find > p {
+  grid-column: 1 / -1;
+  max-width: var(--measure);
+}
+.dl-find select {
+  width: 100%;
+  min-height: 44px;
+}
+.dl-count:empty {
+  display: none;
+}
+.dl-reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 20px 0 12px;
+}
+.dl-reach p {
+  margin: 0;
+}
+.dl-theirs > summary,
+.dl-scope > summary {
+  cursor: pointer;
+  padding: 8px 0;
+  color: var(--text-2);
+}
+.dl-scope p {
+  max-width: var(--measure);
+}
+.dl-problem {
+  margin-bottom: 20px;
+}
+@media (max-width: 640px) {
+  .dl-top {
+    flex-direction: column;
+  }
+  .dl-top > :last-child {
+    max-width: none;
+    text-align: left;
+  }
+  .dl-find,
+  .dl-detail > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dl-card a {
+    display: inline-block;
+    max-width: 100%;
+    min-height: 24px;
+  }
+  .dl-open,
+  .dl-ref {
+    min-height: 44px;
+  }
+}

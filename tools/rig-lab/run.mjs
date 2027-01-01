@@ -91,7 +91,7 @@ async function main() {
     if (result.failed) break;
   }
   const ok = reports.every(r=>!r.failed);
-  const benchSha256 = createHash("sha256").update(await readFile(new URL("bench.mjs",import.meta.url))).digest("hex");
+  const benchSha256 = createHash("sha256").update(await readFile(new URL("../../services/api/src/optimizer/rig/bench.mjs",import.meta.url))).digest("hex");
   print({version:1,started,benchSha256,destination:dest.kind,label:v.label,model:v.model,contexts,parallel,repeats,ok,reports});
   if (!ok) process.exitCode = 1;
 }

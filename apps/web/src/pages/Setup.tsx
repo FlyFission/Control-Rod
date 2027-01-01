@@ -68,6 +68,8 @@ export function Setup() {
         <p className="muted">Which agents sit at the table, when we check with you, how they write to you, and what needs your passkey. You can change these any time.</p>
       </header>
 
+      <LocalModelGuide />
+
       <section className="panel" aria-labelledby="setup-practice-title">
         <h2 id="setup-practice-title">New here? Try a practice run</h2>
         <p className="muted small">
@@ -103,8 +105,6 @@ export function Setup() {
           </InstrumentFrame>
         )}
       </section>
-
-      <LocalModelGuide />
 
       <section className="panel" aria-labelledby="setup-checkin-title">
         <h2 id="setup-checkin-title">2. When should we check with you?</h2>

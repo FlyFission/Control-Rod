@@ -1,6 +1,22 @@
-# Find a local model
+# Optimize my setup
 
-In **Setup → Find a local model**, choose your hardware and memory, then **Fast replies**, **Balanced** or **Long context**. You can also select up to eight hardware reports together. Each computer gets its own estimate. Reports stay in the browser for this view.
+In the desktop app, sign in as the person who set up Control Rod. Open **Setup → Optimize my setup**. No terminal or source checkout is needed for the app flow.
+
+1. Check the detected computer. Switch between **Fast replies**, **Balanced** and **Long context**. The fit estimate is independent of what you already have running.
+2. Choose an available model. If none is listed, open the LM Studio walkthrough. Use a trusted server, load a model, turn on its local server and choose **Scan again**. You control downloads and model licenses.
+3. Choose **Test model** to send two synthetic requests. Only a passing test enables **Save connection**. First-text delay and repeated generation rate reflect that test. Missing usage data gives no rate.
+4. Pick a saved connection to send a question. You can return through **Chat → Assistants → Ask a saved model**. Each request sends just the text you type to the selected model. Regular Chat, its history, project files, subscription defaults and agent assignments stay separate.
+5. Select **Forget** and confirm to remove a connection. Saved connections persist across restarts in the installation data directory. The setup service saves device identity and model ID, with no questions or replies in the settings file.
+
+The scan only checks loopback ports 8000, 8080 and 1234. It uses the machine running Control Rod. Open **Advanced** to compare hardware reports or enter memory manually. Each computer gets its own estimate. A remote model list cannot reveal the device's RAM.
+
+**Find my Tailscale devices** reads local Tailscale status only when requested. Select a device to contact its existing HTTPS service. This requires a configured tailnet with MagicDNS, certificate verification and an access-restricted endpoint on port 443 serving the OpenAI-compatible paths. The app never turns on network sharing. A model server can forward prompts even on loopback. Use only servers you control and trust. Check the [private network requirements](#check-another-computer-privately).
+
+Testing a model won't authorize real prompts. Confirm saving, then choose the named recipient when sending. Saved connections are limited to six. If the device changes or goes away, refresh the list and test it again. The app won't substitute another computer. An emergency stop interrupts work but cannot recall transmitted text.
+
+## Optional developer tools
+
+The command-line pilot has separate settings. Its local setup command writes a new Chat configuration file only on confirmation. The app uses separate saved connections and does not overwrite that file.
 
 For the guided check, run this in the Control Rod source folder using Node 22.23.4 or newer. No packages to install.
 
@@ -91,4 +107,4 @@ node --test tools/rig-lab/*.test.mjs
 | [LiteLLM](https://github.com/BerriAI/litellm/blob/main/LICENSE) 1.116.0, MIT core with separately licensed enterprise code | Alias checks passed. Offline A failed and B remained usable. Tested with an ephemeral key only. Existing Chat has no gateway credential path. |
 | llama.cpp b13885 Linux CPU, [Qwen2.5 0.5B Instruct Q4_0](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67) | Discovery and streaming worked. At target 512 all four replies failed exact matching. The 2048 step was skipped and the report earned no ranking. |
 
-The CPU run used `--offline -ngl 0 -c 4096 -np 1 -t 4 --no-warmup` with a loopback alias, three repeats and one slot. Archive SHA-256 `8f9a337b5a83e8f018519db79dca2c10980569e0e622df1da090932753d0fd37`, model SHA-256 `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed`. No physical Mac, CUDA, WSL or tailnet performance has been established. The web guide is optional and the scan and configuration commands run from source. This pilot does not add background installer discovery or remote Chat routing.
+The CPU run used `--offline -ngl 0 -c 4096 -np 1 -t 4 --no-warmup` with a loopback alias, three repeats and one slot. Archive SHA-256 `8f9a337b5a83e8f018519db79dca2c10980569e0e622df1da090932753d0fd37`, model SHA-256 `7671c0c304e6ce5a7fc577bcb12aba01e2c155cc2efd29b2213c95b18edaf6ed`. No physical Mac, CUDA, WSL or tailnet performance has been established. The desktop guide is opt-in. No scan runs at install time.

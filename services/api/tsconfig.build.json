@@ -1,5 +1,10 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "rootDir": "src" },
+  "compilerOptions": { "rootDir": "src", "allowJs": true },
+  "files": [
+    "src/optimizer/rig/bench.mjs",
+    "src/optimizer/rig/endpoint.mjs",
+    "src/optimizer/rig/inventory.mjs"
+  ],
   "include": ["src"]
 }

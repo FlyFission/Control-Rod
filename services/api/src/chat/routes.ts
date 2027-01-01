@@ -1,3 +1,5 @@
+import { optimizationHandler } from "../optimizer/route.js";
+import type { Optimize } from "../optimizer/types.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { EventEmitter } from "node:events";
@@ -51,6 +53,7 @@ type Turn = {
 };
 type Body = Record<string, unknown>;
 export type ChatOptions = {
+  optimize?: Optimize;
   model: string;
   challenger?: string;
   provider?: Provider;
@@ -331,6 +334,16 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     devices.clear();
     pairing.clear();
   });
+  const optimizer = optimizationHandler(options.optimize, async req => {
+    const a = await actor(req, true);
+    if (await terminalOwner(db) !== a.userName)
+      throw new Refusal(403, "forbidden", "Only the owner of this computer can set up or use private model connections.");
+    if (await stopped(db, a)) conflict("SCRAM is active.");
+    return a.memberId;
+  });
+  app.addHook("preClose", async () => optimizer.stop());
+  app.post("/optimize", { bodyLimit: 32768 }, optimizer.run);
+
   app.get("/capabilities", async (req) => {
     const a = await actor(req);
     if (table.length) {

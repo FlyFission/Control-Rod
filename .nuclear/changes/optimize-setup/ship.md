@@ -1,6 +1,6 @@
 # Release decision
 
-Hold for implementation, review and owner verification. No release or migration authorized. Roll back to #659 and keep existing Chat configuration. No inference traffic is needed for rollback.
+Hold for the protected contract, review and owner verification. The new POST /chat/optimize handler must remain in draft pending the matching browser-only TypeSpec and regenerated bindings. Roll back to #659 and keep existing Chat configuration. No inference traffic is needed for rollback.
 
 Monitoring covers device changes, refusal messages and failed tests without retaining prompts.
 

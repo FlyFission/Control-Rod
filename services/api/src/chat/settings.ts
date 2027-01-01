@@ -1,3 +1,4 @@
+import { createOptimizer } from "../optimizer/engine.js";
 import { existsSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -66,6 +67,7 @@ export function chatSettings(home: string, env: NodeJS.ProcessEnv): ChatOptions 
   const pictures = saved.pictures === true;
   const first = async (named?: string) => named ?? (model || (await firstModel(server)));
   return {
+    ...(seats.local === false ? {} : { optimize: createOptimizer(home) }),
     model,
     challenger,
     provider,

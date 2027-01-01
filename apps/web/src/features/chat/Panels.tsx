@@ -4,6 +4,7 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { explain } from "../../api/client.js";
+import { SavedModelChat } from "../../pages/LocalModelGuide.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { MAX_FILES, MAX_TEXT } from "./attach.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
@@ -175,7 +176,8 @@ export function Assistants({ seats, check, checking }: { seats: Seat[]; check: (
       <p>{s.ready ? [s.by, s.place === "cloud" && s.model ? modelName(s.model) : s.model].filter(Boolean).join(" · ") : s.note}</p>
     </div>)}
     <button className="btn" disabled={checking} onClick={check}>{checking ? "Checking…" : "Check again"}</button>
-    <details><summary>Choose models</summary>
+    <SavedModelChat />
+    <details><summary>Advanced model settings</summary>
       <p>Save this as <code>chat.json</code> in the Control Rod data folder (<code>~/.controlrod</code>) and restart Control Rod. Every line is optional.</p>
       <pre>{`{
   "seats": {

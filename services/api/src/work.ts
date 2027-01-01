@@ -1,5 +1,6 @@
 import { latestAuthorRun, latestVerification, subjectOf } from "./subject-read.js";
 import { currentPackage } from "./package-read.js";
+import { appendRunLog, LOG_TRIMMED, type LogState } from "./run-log.js";
 import { MAX_RUN_EVENTS } from "./run-limits.js";
 import type { Json, PackageRow, WorkConfig } from "./work-types.js";
 import { draftEtag, fixScope, modelMismatch, outsideScope, commitTrailers, prBody, publishBranchOf, ranAs, splitFindings, writerSentence } from "./work-contracts.js";
@@ -38,7 +39,7 @@ import { strictBase64 } from "./base64.js";
 import { bindCheckout } from "./repos.js";
 import { type PublishResult, publishCheckout, readPullRequestHead } from "./repo-publish.js";
 import { type LandResult, landCheckout, undoLanding } from "./repo-land.js";
-import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep, openKeyAfter } from "./secret-mask.js";
+import { environmentSecrets, maskLines, maskSecrets, maskSecretsDeep } from "./secret-mask.js";
 import { leftoverPaths, stoppedAttemptBefore, stoppedAttemptSection } from "./stopped-attempt.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { verifyRecordedOutput } from "./run-outputs.js";
@@ -111,6 +112,7 @@ import {
   validate,
 } from "./work/capture-helpers.js";
 
+export { MAX_RUN_LOG_LINES, MAX_RUN_LOG_BYTES, MAX_RUN_LOG_LINE_BYTES, LOG_TRIMMED_PREFIX, LOG_TRIMMED, cutLogLine } from "./run-log.js";
 export {
   currentPackage,
   latestAuthorRun,
@@ -2429,31 +2431,6 @@ export function withoutNul<T>(v: T): T {
   return v;
 }
 
-/** At most this many raw log lines are kept for a run; past it, the oldest go and a marker says so. */
-export const MAX_RUN_LOG_LINES = 5000;
-/** One log line keeps at most this many UTF-8 bytes (256 KiB); the rest of the line is cut at a character boundary. */
-export const MAX_RUN_LOG_LINE_BYTES = 256 * 1024;
-/** A run's stored log (every line, the marker included) holds at most this many UTF-8 bytes (16 MiB); past it, the oldest lines go. */
-export const MAX_RUN_LOG_BYTES = 16 * 1024 * 1024;
-/** What every marker line starts with. Logs stored before the wording changed start with it too. */
-export const LOG_TRIMMED_PREFIX = "[Control Rod kept only the last ";
-/** The first line of a run log that went past MAX_RUN_LOG_LINES or MAX_RUN_LOG_BYTES. */
-export const LOG_TRIMMED = `${LOG_TRIMMED_PREFIX}part of this log: at most ${MAX_RUN_LOG_LINES - 1} lines and ${MAX_RUN_LOG_BYTES / (1024 * 1024)} MiB, so the earliest lines are gone. The run's events are all kept.]`;
-
-/**
- * A log line cut to MAX_RUN_LOG_LINE_BYTES of UTF-8. The cut falls between characters: it backs up
- * past any continuation bytes, so a multi-byte character or a surrogate pair is kept whole or not at all.
- */
-export function cutLogLine(line: string, max = MAX_RUN_LOG_LINE_BYTES): string {
-  // A UTF-16 unit is at most 3 bytes, so a line this short cannot be over.
-  if (line.length * 3 <= max) return line;
-  const bytes = Buffer.from(line, "utf8");
-  if (bytes.length <= max) return line;
-  let end = max;
-  while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end--;
-  return bytes.subarray(0, end).toString("utf8");
-}
-
 async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown, from?: unknown, known?: string[], stored: { seq: number; event: unknown }[] = []): Promise<number | undefined> {
   raw = maskSecretsDeep(withoutNul(raw), { known });
   if (!Array.isArray(raw)) throw new Refusal(400, "invalid", "events must be a list");
@@ -2513,23 +2490,6 @@ async function recordRunEvents(c: Tx, cfg: WorkConfig, row: RunRow, raw: unknown
       await appendEvent(c, "run.breaker", row.id, agent, { package: row.package_id, role: row.role, text: e.text });
   }
   return seq > last.n ? seq : undefined;
-}
-
-/**
- * Whether the stored log ends inside a private key that began in an earlier batch (its BEGIN line
- * is kept, masked, so it is still found). Only the last lines that name a key are read.
- */
-async function keyOpenInLog(c: Tx, runId: string): Promise<boolean> {
-  const r = await c.query<{ e: string }>(
-    `select e from unnest((select log from runs where id = $1)) with ordinality as t(e, ord)
-      where e like '%PRIVATE KEY%-----%' order by ord desc limit 1`, [runId]);
-  const last = r.rows[0]?.e;
-  if (last === undefined || !openKeyAfter([last])) return false;
-  // Open only if every line after that BEGIN line could still be key body.
-  const after = await c.query<{ e: string }>(
-    `with l as (select e, ord from unnest((select log from runs where id = $1)) with ordinality as t(e, ord))
-     select e from l where ord > (select max(ord) from l where e like '%PRIVATE KEY%-----%') order by ord`, [runId]);
-  return openKeyAfter(after.rows.map((x) => x.e), true);
 }
 
 /** At most this many lease renewals without a heartbeat; a heartbeat resets the count. */
@@ -2864,7 +2824,7 @@ async function startRun(c: Tx, cfg: WorkConfig, row: Json, runtime: string, base
 }
 
 /** Every column of runs but the log, which a run's own code never reads and which can be 16 MiB. */
-export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt, log_total";
+export const RUN_ROW_COLUMNS = "id, package_id, package_revision, role, round, status, body, created_at, claim_token_hash, lease_expires_at, completion_key, receipt, log_total, log_state";
 
 type RunRow = {
   id: string;
@@ -2878,7 +2838,8 @@ type RunRow = {
   completion_key: string | null;
   receipt: Json | null;
   /** Lines ever stored in the log (a bigint, so a string); the cursor of live log views. */
-  log_total?: string;
+  log_total: string;
+  log_state: LogState | null;
 };
 
 async function lockRun(c: Tx, runId: string): Promise<RunRow> {
@@ -2999,42 +2960,7 @@ export async function runLog(db: Db, cfg: WorkConfig, runId: string, token: unkn
     // A heartbeat with no lines leaves the log alone: it is not rewritten, so a long log costs nothing per beat.
     let appended: { lines: string[]; total: number; stored: number; marked: boolean } | undefined;
     if (lines.length > 0) {
-      // Read from the stored log under the row lock on every batch, never remembered between batches:
-      // a second batch can take the lock before the first one's after-commit work has run.
-      const open = await keyOpenInLog(c, runId);
-      const masked = maskLines(lines.map((l) => withoutNul(l)), { known, open }).map((l) => cutLogLine(l));
-      // Bounded by lines and by bytes: past either, the oldest lines go and the first line says so (review API-10).
-      // One statement under the row lock lockRun took, so two beats never interleave; the trim reads
-      // the stored lines in the database, so a long log never travels to this process. The same
-      // statement renews the lease and counts the lines (log_total), the cursor live views hold.
-      const r = await c.query<{ total: string; stored: number; marked: boolean }>(`update runs set log = x.log, log_total = runs.log_total + cardinality($2::text[]), body = $7, lease_expires_at = $8 from (
-          with joined as (select e, ord from unnest((select log from runs where id = $1) || $2::text[]) with ordinality as t(e, ord)),
-          had as (select coalesce((select left(e, length($5::text)) = $5::text from joined where ord = 1), false) as marked),
-          kept_all as (select e, ord, octet_length(e) as n from joined where not (ord = 1 and (select marked from had))),
-          total as (select count(*) as lines, coalesce(sum(n), 0) as bytes from kept_all),
-          tail as (
-            select e, ord from (
-              select e, ord, row_number() over (order by ord desc) as rn, sum(n) over (order by ord desc) as acc from kept_all
-            ) s where rn <= $3::int - 1 and acc <= $6::bigint - octet_length($4::text)
-          )
-          select case
-            when not (select marked from had) and (select lines from total) <= $3::int and (select bytes from total) <= $6::bigint
-              then (select coalesce(array_agg(e order by ord), '{}') from kept_all)
-            else array[$4::text] || coalesce((select array_agg(e order by ord) from tail), '{}')
-          end as log
-        ) x where runs.id = $1
-        returning runs.log_total::text as total, cardinality(runs.log) as stored, coalesce(left(runs.log[1], length($5::text)) = $5::text, false) as marked`, [
-        runId,
-        masked,
-        MAX_RUN_LOG_LINES,
-        LOG_TRIMMED,
-        LOG_TRIMMED_PREFIX,
-        MAX_RUN_LOG_BYTES,
-        body,
-        lease,
-      ]);
-      const out = r.rows[0]!;
-      appended = { lines: masked, total: Number(out.total), stored: out.stored, marked: out.marked };
+      appended = await appendRunLog(c, row, lines.map(l => withoutNul(l)), known, body, lease);
     } else {
       await c.query("update runs set body = $2, lease_expires_at = $3 where id = $1", [runId, body, lease]);
     }

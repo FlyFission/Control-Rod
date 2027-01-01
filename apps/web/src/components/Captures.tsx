@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { captureSummaryText } from "../features/board/CaptureCard.js";
 import { CardLink } from "./CardPanel.js";
-import { Link } from "@tanstack/react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useRouterState } from "@tanstack/react-router";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Markdown from "react-markdown";
 import { api } from "../api/client.js";
 import type { CaptureView, DataLane } from "../api/types.js";
@@ -30,8 +30,34 @@ export function RecentCaptures() {
   // Opens itself once when a request waits on the person; after that the person's toggle owns it, so
   // it never collapses under them when the count drops, nor pops open on a later load.
   const needsYou = waiting > 0;
-  const [open, setOpen] = useState(needsYou);
-  const openedForYou = useRef(needsYou);
+  const linked = useRouterState({ select: (s) => s.location.hash === "captures-title" });
+  const loadingCards = useIsFetching({ queryKey: ["packages"], exact: true }) > 0;
+  const summary = useRef<HTMLElement>(null);
+  const [open, setOpen] = useState(needsYou || linked);
+  const openedForYou = useRef(needsYou || linked);
+  const followed = useRef(false);
+  useEffect(() => {
+    followed.current = false;
+    if (linked) {
+      openedForYou.current = true;
+      setOpen(true);
+    }
+  }, [linked]);
+  // The cards above this section can still be loading when the router
+  // follows the fragment. Position once, after both lists settle.
+  useEffect(() => {
+    if (!linked || followed.current || loadingCards || q.isLoading) return;
+    const frame = requestAnimationFrame(() => {
+      followed.current = true;
+      const target = summary.current;
+      if (!target?.closest("details")?.open) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && active.id !== "main" && active !== target) return;
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [linked, loadingCards, q.isLoading]);
   useEffect(() => {
     if (!needsYou || openedForYou.current) return;
     openedForYou.current = true;
@@ -39,7 +65,7 @@ export function RecentCaptures() {
   }, [needsYou]);
   return (
     <details className="panel captures-panel" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>
+      <summary ref={summary}>
         <h2 id="captures-title">Recent requests</h2>
         <span className="muted small">{waiting > 0 ? `${waiting} ${waiting === 1 ? "needs" : "need"} you` : items.length}</span>
       </summary>

@@ -1,8 +1,10 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { WorkspaceProjectUser } from "../../lib/projects.js";
+import { rememberThread, stillSelected, useThreadSpace, type Space, type Origin } from "./threads.js";
 import { pictureUrl } from "./attach.js";
 import type { Mode } from "./seats.js";
 import { chat, resumeTurn, stream, type ChatEvent, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
@@ -16,9 +18,18 @@ const modeOf = (depth: Depth): Mode => depth === "council" || depth === "deep" ?
 export const running = (t: Turn) => t.state === "running" || t.state === "pending";
 export const threadKey = (id: string) => ["chat", "thread", id];
 
+// A focus refresh can replace the viewer. Wait for it before sending a saved ID.
+export function sessionRefresh(qc: QueryClient) {
+  const session = qc.getQueryCache().find({ queryKey: ["session"], exact: true });
+  return session?.state.fetchStatus === "fetching" ? session.promise : undefined;
+}
+
 interface Run {
   readback?: { consumed: boolean };
   thread: string;
+  projectScope: string | undefined;
+  draftScope?: string;
+  unsavedLink?: boolean;
   turn: Turn;
   status: string;
   stopping: boolean;
@@ -56,6 +67,9 @@ function activity(r: Run, liveSeats: Set<string>, event: ChatEvent) {
 function useChatRun() {
   const qc = useQueryClient();
   const router = useRouter();
+  const { space } = useThreadSpace();
+  const selected = useRef(space);
+  useLayoutEffect(() => { selected.current = space; }, [space]);
   const [view, setView] = useState<Run>();
   const active = useRef<Run | undefined>(undefined);
   const reader = useRef<AbortController | undefined>(undefined);
@@ -142,6 +156,9 @@ function useChatRun() {
         // Take the saved content and cursor together before accepting new activity.
         let canConfirm = source === "start" && attempt === 0;
         if (!canConfirm) {
+          const refresh = sessionRefresh(qc);
+          if (refresh) await refresh;
+          if (!current()) return;
           const saved = await resumeTurn(r.thread, r.turn, controller.signal);
           if (!current()) return;
           if (saved) {
@@ -156,6 +173,10 @@ function useChatRun() {
             flush();
           }
         }
+        // The session may also have started refreshing during the snapshot read.
+        const refresh = sessionRefresh(qc);
+        if (refresh) await refresh;
+        if (!current()) return;
         const liveSeats = new Set<string>();
         await stream(r.turn.turnId, r.turn.seq, controller.signal, event => {
           if (!current()) return;
@@ -254,17 +275,18 @@ function useChatRun() {
 
   function resume(thread: string, turn: Turn) {
     if (sending() || active.current?.turn.turnId === turn.turnId) return;
-    const r = { thread, turn: { ...turn }, status: "Reconnecting", stopping: false };
+    const r = { thread, projectScope: space?.scope, turn: { ...turn }, status: "Reconnecting", stopping: false };
     active.current = r;
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string, about?: About, read = false) {
+  async function submit(thread: string, question: Question, model: string, about?: About, read = false, location?: Space & { origin: Origin | undefined; draftScope: string; restoreDraft: () => void }) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
     const r: Run = {
-      thread, stopping: false, status: "Sending",
+      thread, projectScope: space?.scope, stopping: false, status: "Sending",
+      ...(!thread && location ? { draftScope: location.draftScope } : {}),
       ...(read ? { readback: { consumed: false } } : {}),
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
         answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
@@ -278,23 +300,31 @@ function useChatRun() {
     };
     active.current = r;
     const current = () => stillCurrent(generation) && active.current === r;
+    // Creation alone submits nothing. Stop must leave this draft in its
+    // original scope, even when creation fails or its response is lost.
+    function leftWorkspace() {
+      return location && (selected.current?.user !== location.user ||
+        selected.current.scope !== location.scope || !stillSelected(location));
+    }
+    function restoreUnsent() {
+      location?.restoreDraft();
+      active.current = undefined;
+      setView(undefined);
+    }
     paint(r);
     try {
       const requestKey = crypto.randomUUID();
       if (!thread) {
+        const start = router.state.location;
         const { id } = await chat.create();
         if (!current()) return;
+        if (r.stopping || leftWorkspace()) return restoreUnsent();
+        if (location && !rememberThread(location, id, location.origin)) r.unsavedLink = true;
         r.thread = id;
         // The conversation's own page opens next and must find this answer already on it.
         paint(r);
-        if (router.state.location.pathname === "/chat") {
+        if (start.pathname === "/chat" && router.state.location === start) {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
-        }
-        if (r.stopping) {
-          r.turn.state = "cancelled";
-          r.stopping = false;
-          paint(r);
-          return;
         }
       }
       let recovered = false;
@@ -311,6 +341,7 @@ function useChatRun() {
       void observe(r, recovered ? "resume" : "start");
     } catch (error) {
       if (!current()) return;
+      if (!r.thread && (r.stopping || leftWorkspace())) return restoreUnsent();
       r.turn.state = "failed";
       r.stopping = false;
       if (!question.challengeOf) {
@@ -337,8 +368,10 @@ function useChatRun() {
 function useSession() {
   // The boot marker only permits a capability probe. The authenticated API still
   // decides which operations are available. Unmarked production pages stay silent.
-  const [probe] = useState(() => document.head.querySelector('meta[name="controlrod-chat"][content="enabled"]') !== null ||
+  const viewer = useContext(WorkspaceProjectUser);
+  const [marked] = useState(() => document.head.querySelector('meta[name="controlrod-chat"][content="enabled"]') !== null ||
     (import.meta.env.DEV && import.meta.env.VITE_CONTROLROD_CHAT === "1"));
+  const probe = !!viewer && marked;
   const caps = useQuery({
     queryKey: ["chat", "capabilities"], queryFn: chat.capabilities, retry: false,
     enabled: probe, staleTime: 60000,
@@ -354,16 +387,18 @@ function useSession() {
     [probe, refused, caps.data, caps.isPending, memory]);
 }
 const DestinationContext = createContext<ReturnType<typeof useSession> | null>(null);
-const Context = createContext<(ReturnType<typeof useSession> & { run: ReturnType<typeof useChatRun> }) | null>(null);
+const Context = createContext<(ReturnType<typeof useSession> & { run: ReturnType<typeof useChatRun>; setDeleted: (deleted: boolean) => void }) | null>(null);
 export const useDestinationMemory = () => useContext(DestinationContext);
 export const useChat = () => useContext(Context);
 
 export function ChatSession({ children }: { children: ReactNode }) {
   const value = useSession();
   const run = useChatRun();
+  const [deleted, setDeleted] = useState(false);
   // Avoid repainting the entire workspace and Code views for each answer fragment.
   return <DestinationContext.Provider value={value}>
-    <Context.Provider value={{ ...value, run }}>{children}</Context.Provider>
+    <Context.Provider value={{ ...value, run, setDeleted }}>{children}</Context.Provider>
+    {value.caps && <span className="sr-only" role="status">{deleted && "Chat deleted."}</span>}
   </DestinationContext.Provider>;
 }
 

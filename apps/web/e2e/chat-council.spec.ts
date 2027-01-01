@@ -119,6 +119,19 @@ test("a running council says what each one does, and leaves room to ask somethin
   const live = { ...council, state: "running", answer: "", links: [], seq: 1, replies: [
     { seat: "chatgpt", name: "ChatGPT", state: "running", text: "" },
     { seat: "claude", name: "Claude", state: "running", text: "" }] };
+  // A fulfilled route ends at EOF, which puts the reader into reconnect.
+  // Keep these synthetic stage frames on an open stream for the live banner.
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await request(input, init);
+      if (new URL(response.url).pathname !== "/chat/turns/c/events") return response;
+      const frames = await response.arrayBuffer();
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array(frames)); },
+      }), { headers: response.headers });
+    };
+  });
   await open(page, [live], "/chat/t", [
     { kind: "stage", text: "Each assistant is answering on its own" },
     { kind: "stage", seat: "claude", text: "Reading a page" },

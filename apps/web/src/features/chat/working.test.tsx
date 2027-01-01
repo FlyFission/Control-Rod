@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { http, HttpResponse } from "msw/http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WorkspaceProjectUser } from "../../lib/projects.js";
 import { adoptSession } from "../../lib/session.js";
 import { Chat } from "../../pages/Chat.js";
 import { server } from "../../test/server.js";
@@ -19,9 +20,12 @@ async function mount(turns: Turn[] = [], thread = "t") {
   server.use(
     http.get("*/chat/capabilities", () => HttpResponse.json({ enabled: true, model: "ChatGPT", cost: "subscription",
       seats: [{ id: "chatgpt", name: "ChatGPT", by: "OpenAI", place: "cloud", ready: true, web: true }] })),
+    http.get("*/chat/threads", () => HttpResponse.json({ threads: [] })),
     http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", turns, proposals: [] })),
   );
-  const root = createRootRoute({ component: () => <ChatSession><Outlet /></ChatSession> });
+  const root = createRootRoute({ component: () => <WorkspaceProjectUser value="reader">
+    <ChatSession><Outlet /></ChatSession>
+  </WorkspaceProjectUser> });
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: ["/chat/" + thread] }),
     routeTree: root.addChildren([createRoute({ getParentRoute: () => root, path: "/chat/$threadId", component: Chat })]),
@@ -206,6 +210,50 @@ describe("the atom in a conversation", () => {
     );
     return { posted, snapshot, ...observeEvents() };
   }
+
+  it.each([true, false])("a scheduled retry respects Stop confirmation (%s)", async confirmed => {
+    const snapshot = vi.fn(() => HttpResponse.json(saved));
+    const posted = vi.fn(() => HttpResponse.json({ turnId: "a" }));
+    server.use(
+      http.post("*/chat/threads/t/turns", posted),
+      http.get("*/chat/turns/a", snapshot),
+      http.post("*/chat/turns/a/cancel", () => confirmed
+        ? HttpResponse.json({ state: "cancelled" }) : new HttpResponse(null, { status: 503 })),
+    );
+    const { cursors, send } = observeEvents();
+    await submitQuestion();
+    await waitFor(() => expect(cursors).toEqual(["0"]));
+    const schedule = globalThis.setTimeout;
+    let retry: (() => void) | undefined;
+    vi.stubGlobal("setTimeout", (callback: () => void, delay?: number, ...args: unknown[]) => {
+      if (delay !== 500) return schedule(callback, delay, ...args);
+      retry = callback;
+    });
+    try {
+      send({ turnId: "different", kind: "delta", seq: 1, text: "Other turn" });
+      await waitFor(() => expect(retry).toBeDefined());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await screen.findByText("Reconnecting");
+    expect(screen.queryByText("Other turn")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    if (confirmed) await screen.findByText("Stopped");
+    else await waitFor(() => expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(false));
+    await act(async () => { retry!(); });
+    if (confirmed) {
+      expect(snapshot).not.toHaveBeenCalled();
+      expect(cursors).toEqual(["0"]);
+    } else {
+      await waitFor(() => expect(cursors).toEqual(["0", "1"]));
+      expectIdle("Reconnecting");
+      send({ kind: "delta", seq: 2, text: " continued" });
+      await screen.findByText("Already saved continued");
+      send({ kind: "finished", seq: 3, state: "completed", text: "" });
+      await waitFor(() => expect(document.querySelector(".chat-state")).toBeNull());
+    }
+    expect(posted).toHaveBeenCalledTimes(1);
+  });
 
   it("starts immediately on a fresh acknowledgement and stays active through sources", async () => {
     server.use(http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "a" })));

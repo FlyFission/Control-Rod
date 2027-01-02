@@ -1,0 +1,89 @@
+{
+  "observed_utc": "2026-12-31T02:33:28Z/2026-12-31T02:33:37Z",
+  "repository": {
+    "default_branch": "main",
+    "allow_merge_commit": true,
+    "allow_rebase_merge": true,
+    "allow_squash_merge": true,
+    "allow_auto_merge": false,
+    "delete_branch_on_merge": false,
+    "allow_update_branch": false,
+    "web_commit_signoff_required": false,
+    "squash_merge_commit_title": "COMMIT_OR_PR_TITLE",
+    "squash_merge_commit_message": "COMMIT_MESSAGES",
+    "merge_commit_title": "MERGE_MESSAGE",
+    "merge_commit_message": "PR_TITLE",
+    "use_squash_pr_title_as_default": false
+  },
+  "main_sha": "4f3cb0d953510555c339bac0a7b38158eeb1429d",
+  "rulesets_including_parents": [
+    {
+      "id": 25645703,
+      "source_type": "Repository",
+      "source": "FlyFission/Control-Rod",
+      "name": "Protect default branch",
+      "target": "branch",
+      "enforcement": "active",
+      "updated_at": "2026-11-06T16:50:41.019-05:00"
+    }
+  ],
+  "writable_ruleset": {
+    "name": "Protect default branch",
+    "target": "branch",
+    "enforcement": "active",
+    "conditions": {
+      "ref_name": {
+        "exclude": [],
+        "include": [
+          "~DEFAULT_BRANCH"
+        ]
+      }
+    },
+    "bypass_actors": [],
+    "rules": [
+      {
+        "type": "deletion"
+      },
+      {
+        "type": "non_fast_forward"
+      },
+      {
+        "type": "pull_request",
+        "parameters": {
+          "required_approving_review_count": 0,
+          "dismiss_stale_reviews_on_push": false,
+          "required_reviewers": [],
+          "require_code_owner_review": false,
+          "require_last_push_approval": false,
+          "required_review_thread_resolution": true,
+          "require_extra_approval_for_unattributed_changes": true,
+          "allowed_merge_methods": [
+            "merge",
+            "squash",
+            "rebase"
+          ]
+        }
+      }
+    ]
+  },
+  "effective_main": {
+    "source_id": 25645703,
+    "rules_equal": "writable_ruleset.rules"
+  },
+  "classic_main": {
+    "status": 404,
+    "message": "Branch not protected"
+  },
+  "actions_permissions": {
+    "enabled": true,
+    "allowed_actions": "all",
+    "sha_pinning_required": false
+  },
+  "workflow": {
+    "name": "ci",
+    "id": 392961129,
+    "state": "active",
+    "path": ".github/workflows/ci.yml",
+    "sha256": "ed6bec4e9705c559e4574f26c18611346e590f356c67d3d2728d227c3ca90abc"
+  }
+}

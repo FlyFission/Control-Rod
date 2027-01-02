@@ -1,7 +1,11 @@
+import { liveRunModel } from "../src/terminal-status.js";
+import { roleUrl, WRITER } from "../src/db/roles.js";
+import { migrate, MIGRATIONS } from "../src/db/migrate.js";
+import { RUN_LOG_CHUNKS_DOWN_SQL } from "../src/db/migrations/035-run-log-chunks.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
 import { type DaemonReply } from "./counted-check.js";
-import { type Harness, ORIGIN, VirtualAuthenticator, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
+import { type Harness, TEST_ROLE_SECRETS, ORIGIN, VirtualAuthenticator, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 import { LOG_TRIMMED, MAX_RUN_LOG_BYTES, RUN_ROW_COLUMNS, MAX_RUN_LOG_LINES, MAX_RUN_LOG_LINE_BYTES, cutLogLine } from "../src/work.js";
 
 /** What one run keeps of its raw log: a long line, the whole log's bytes, its line count, and what a reader is told about changes. */
@@ -32,10 +36,17 @@ async function freshRun() {
     const r = await asDaemon(`/runner/runs/${job.run.id}/log`, { lines, ...extra });
     expect(r.statusCode, r.body).toBe(200);
   };
-  const stored = async () => (await h.admin.query<{ log: string[] }>("select log from runs where id = $1", [job.run.id])).rows[0]!.log;
+  const stored = async () => (await h.admin.query<{ log: string[] }>("select log from run_log_snapshots where id = $1", [job.run.id])).rows[0]!.log;
   const read = (headers: Record<string, string> = {}) => asOwner("GET", `/packages/${pkg}/runs/${job.run.id}/log`, undefined, headers);
   return { id: job.run.id, feed, stored, read };
 }
+// Seed history on the schema that allowed array updates, then run the real upgrade.
+async function seedLegacy(id: string, lines: string[]) {
+  await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+  await h.admin.query("update runs set log = $2 where id = $1", [id, lines]);
+  await migrate(h.admin);
+}
+
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
 describe("one long line (API-10)", () => {
@@ -113,7 +124,7 @@ describe("the whole log's bytes (API-10)", () => {
   it("replaces the marker an earlier version wrote, rather than keeping both", async () => {
     const run = await freshRun();
     const old = "[Control Rod kept only the last 4999 lines of this log. The run's events are all kept.]";
-    await h.admin.query("update runs set log = $2::text[] where id = $1", [run.id, [old, "one", "two"]]);
+    await seedLegacy(run.id, [old, "one", "two"]);
     await run.feed(["three"]);
     expect(await run.stored()).toEqual([LOG_TRIMMED, "one", "two", "three"]);
   });
@@ -289,9 +300,139 @@ describe("secrets in a run log", () => {
   it("hides a secret on the way out even in a log stored before masking existed", async () => {
     const run = await freshRun();
     const token = "ghp_" + "Pq56".repeat(9);
-    await h.admin.query("update runs set log = $2 where id = $1", [run.id, [`old line ${token}`]]);
+    await seedLegacy(run.id, [`old line ${token}`]);
     const got = await run.read();
     expect(got.statusCode).toBe(200);
     expect(JSON.stringify(got.json())).not.toContain(token);
   });
+});
+
+it("appends without rewriting the first batch and restores the same ordered snapshot", async () => {
+  const run = await freshRun();
+  await run.feed(["first", "second"]);
+  const chunks = async () => (await h.admin.query(
+    "select xmin::text, lines from run_log_chunks where run_id = $1 order by first_line", [run.id])).rows;
+  const first = await chunks();
+  await run.feed(["third"]);
+  expect(await chunks()).toEqual([first[0], { xmin: expect.any(String), lines: ["third"] }]);
+  expect((await run.read()).json().lines).toEqual(["first", "second", "third"]);
+});
+
+it("keeps an old log's cursor and masked stream state across the first chunk", async () => {
+  const run = await freshRun();
+  const legacy = ["from an older release", "-----BEGIN OPENSSH PRIVATE KEY-----"];
+  await seedLegacy(run.id, legacy);
+  const previous = await run.read();
+  await run.feed(["YWJjZA==", "-----END OPENSSH PRIVATE KEY-----", "done"]);
+  const current = await run.read({ "if-none-match": String(previous.headers.etag) });
+  expect(current.statusCode).toBe(200);
+  expect(current.headers["x-controlrod-log-total"]).toBe("3");
+  expect(current.json().lines[0]).toBe(legacy[0]);
+  expect(current.json().lines.at(-1)).toBe("done");
+  expect(await run.stored()).not.toContain("YWJjZA==");
+});
+
+it("keeps masking subsequent batches after trimming away the opening line", async () => {
+  const run = await freshRun();
+  await run.feed(["-----BEGIN OPENSSH PRIVATE KEY-----"]);
+  for (let i = 0; i < 10; i++) await run.feed(Array(500).fill("YWJjZA=="));
+  expect((await run.stored()).join("\n")).not.toContain("BEGIN OPENSSH PRIVATE KEY");
+  await expect(h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL)).rejects.toThrow("open masking state");
+  await run.feed(["cmVkYWN0", "-----END OPENSSH PRIVATE KEY-----", "done"]);
+  const retained = await run.stored();
+  expect(retained[0]).toBe(LOG_TRIMMED);
+  expect(retained).not.toContain("cmVkYWN0");
+  expect(retained.at(-1)).toBe("done");
+});
+
+describe("upgrading retained logs from migration 034", () => {
+  it("keeps an empty log unconverted until the first nonempty append", async () => {
+    const run = await freshRun();
+    await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+    await migrate(h.admin);
+    await expect(migrate(h.admin, MIGRATIONS.slice(0, -1))).rejects.toThrow("refusing startup");
+    await run.feed([]);
+    expect(await run.stored()).toEqual([]);
+    expect((await h.admin.query("select log_state from runs where id = $1", [run.id])).rows[0].log_state).toBeNull();
+    await run.feed(["first"]);
+    expect(await run.stored()).toEqual(["first"]);
+  });
+
+  it("waits for an old writer, rejects stale appends and preserves the exact bounded suffix", async () => {
+    const run = await freshRun();
+    await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+    const count = MAX_RUN_LOG_BYTES / MAX_RUN_LOG_LINE_BYTES;
+    const history = Array.from({ length: count }, (_, i) => String(i).padEnd(MAX_RUN_LOG_LINE_BYTES, "x"));
+    const append = "update runs set log = log || $2::text[], log_total = log_total + cardinality($2::text[]) where id = $1";
+    const writer = new pg.Client({
+      connectionString: roleUrl(h.admin.options.connectionString as string, WRITER, TEST_ROLE_SECRETS.writer),
+    });
+    await writer.connect();
+    try {
+      expect((await writer.query("select current_user")).rows[0].current_user).toBe(WRITER);
+      await writer.query(append, [run.id, history.slice(0, -2)]);
+      await writer.query("begin");
+      await writer.query(append, [run.id, history.slice(-2, -1)]);
+      const upgrade = migrate(h.admin);
+      try {
+        // Observe the schema lock waiting on this transaction before writing its final line.
+        await expect.poll(async () => (await writer.query(
+          "select exists(select from pg_locks where relation = 'runs'::regclass and mode = 'AccessExclusiveLock' and not granted) as waiting",
+        )).rows[0].waiting, { timeout: 10_000 }).toBe(true);
+        await writer.query(append, [run.id, history.slice(-1)]);
+        await writer.query("commit");
+      } catch (error) {
+        await writer.query("rollback");
+        throw error;
+      } finally {
+        await upgrade;
+      }
+      expect(await run.stored()).toEqual(history);
+      const rawEdit = () => writer.query("update runs set log = $2 where id = $1", [run.id, ["replacement"]]);
+      const stale = () => writer.query(append, [run.id, ["stale"]]);
+      await expect(rawEdit()).rejects.toThrow("Stop old API processes");
+      await expect(stale()).rejects.toThrow("Stop old API processes");
+      const next = ["after upgrade", "last"];
+      await run.feed(next);
+      await expect(rawEdit()).rejects.toThrow("Stop old API processes");
+      await expect(stale()).rejects.toThrow("Stop old API processes");
+      const row = (await writer.query("select log, log_total from runs where id = $1", [run.id])).rows[0];
+      expect(row.log[0]).toContain("Upgrade");
+      expect(Number(row.log_total)).toBe(count + next.length);
+      const chunks = await writer.query(
+        "select max(bytes) as largest from run_log_chunks where run_id = $1", [run.id],
+      );
+      expect(Number(chunks.rows[0].largest)).toBeLessThanOrEqual(MAX_RUN_LOG_LINE_BYTES);
+      const expected = [LOG_TRIMMED, ...history.slice(1), ...next];
+      expect(await run.stored()).toEqual(expected);
+      expect(expected.length).toBeLessThanOrEqual(MAX_RUN_LOG_LINES);
+      expect(expected.reduce((n, line) => n + bytes(line), 0)).toBeLessThanOrEqual(MAX_RUN_LOG_BYTES);
+      await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+      expect((await writer.query("select log from runs where id = $1", [run.id])).rows[0].log).toEqual(expected);
+      await migrate(h.admin);
+      expect(await run.stored()).toEqual(expected);
+    } finally {
+      await writer.end();
+    }
+  }, 60_000);
+});
+
+it("orders chunk positions and lines for snapshots and the first 60 terminal lines", async () => {
+  const run = await freshRun();
+  const prefix = Array.from({ length: 58 }, (_, i) => `history ${i}`);
+  await seedLegacy(run.id, prefix);
+  expect(await liveRunModel(h.db, run.id)).toBeNull();
+  const batch = ["line 59", '{"model":"first"}', '{"model":"outside"}'];
+  const tail = Array.from({ length: 130 }, (_, i) => `tail ${i}`);
+  await run.feed(batch);
+  await run.feed(tail);
+  // Put the negative historical positions last in physical order.
+  await h.admin.query("update run_log_chunks set lines = lines where run_id = $1 and first_line < 0", [run.id]);
+  expect(await run.stored()).toEqual([...prefix, ...batch, ...tail]);
+  expect(await liveRunModel(h.db, run.id)).toBe("first");
+
+  const late = await freshRun();
+  await late.feed(prefix);
+  await late.feed(["x".repeat(MAX_RUN_LOG_LINE_BYTES), "line 60", '{"model":"outside"}']);
+  expect(await liveRunModel(h.db, late.id)).toBeNull();
 });

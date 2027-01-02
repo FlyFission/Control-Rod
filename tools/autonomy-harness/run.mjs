@@ -21,6 +21,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { tmpdir, platform } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { scenarioClock } from "./lib/phases.mjs";
 import { Client } from "./lib/client.mjs";
 import { makeFixtureRepo } from "./lib/fixtures.mjs";
 import { awaitChild, inNamespace, macGlobal, reexecInNamespace } from "./lib/netns.mjs";
@@ -185,38 +186,42 @@ async function runScenario(sc, ctx) {
   const base = mkdtempSync(join(ctx.work, `${sc.name}-`));
   chmodSync(base, 0o755);
   const started = Date.now();
-  let stack;
+  const { phases, time } = scenarioClock(sc.name, log);
+  let stack, report;
   try {
-    stack = await startStack({
+    stack = await time("control plane", () => startStack({
       base, repoRoot: REPO, daemonBin: ctx.daemonBin, as: ctx.as, path: ctx.path, daemonEnv: sc.daemonEnv, apiEnv: sc.apiEnv,
       tmp: ctx.tmp, daemonTimeout: sc.daemonTimeout ?? "20m",
-    });
+    }));
     current = stack;
     const client = new Client(stack.url);
-    await client.setup(stack.crhome);
+    await time("setup", () => client.setup(stack.crhome));
     const repo = join(stack.repos, sc.fixture);
     const write = (dir, rel, text) => { mkdirSync(dirname(join(dir, rel)), { recursive: true }); writeFileSync(join(dir, rel), text); };
     const baseCommit = makeFixtureRepo(sc.fixture, repo, { PNPM_VERSION: ctx.facts.pnpm, ...(sc.vars ?? {}) }, sc.mutate ? (d) => sc.mutate(d, write) : undefined, ctx.as);
-    const project = await client.project(sc.fixture, stack.repos, { author: "claude", checker: "fake" });
-    await stack.startDaemon();
+    const project = await time("project", () => client.project(sc.fixture, stack.repos, { author: "claude", checker: "fake" }));
+    await time("daemon start", () => stack.startDaemon());
     const typed = `${sc.typed ?? (sc.agent ? "Add a small helper with a test" : "Do the task")} (ah-scenario=${sc.name})`;
-    const made = await client.prompt(repo, typed);
+    const made = await time("submit", () => client.prompt(repo, typed));
     log(`${sc.name}: card ${made.card_id} in project ${project.id ?? made.project_id}`);
     let killed = false;
     const onTick = async ({ pkgs }) => {
       // The crash fault: kill the daemon while the author's run is in flight, then start it again.
       if (!sc.killDaemonDuringAuthor || killed) return;
-      const running = pkgs.flatMap((v) => v.runs ?? []).some((r) => r.role === "author" && r.status === "running");
-      if (!running) return;
-      killed = true;
+      const pkg = pkgs.find(v => v.runs?.some(r => r.role === "author" && r.status === "running"));
+      if (!pkg) return;
       await new Promise((r) => setTimeout(r, 4000));
+      const fresh = await client.get(`/packages/${pkg.package.id}`);
+      if (!fresh.runs?.some(r => r.role === "author" && r.status === "running")) return;
       log(`${sc.name}: killing the daemon (SIGKILL) mid-run`);
-      await stack.killDaemon("SIGKILL");
+      await time("interrupt", () => stack.killDaemon("SIGKILL"));
+      killed = true;
       await new Promise((r) => setTimeout(r, 3000));
-      await stack.startDaemon();
+      await time("daemon restart", () => stack.startDaemon());
       log(`${sc.name}: daemon started again`);
     };
-    const result = await observe({ client, sc, captureId: made.card_id, deadlineMs: sc.settleMs || opts.settleMs || 0, minWatchMs: sc.minWatchMs ?? 0, log, onTick });
+    const result = await time("observe", () => observe({ client, sc, captureId: made.card_id, deadlineMs: sc.settleMs || opts.settleMs || 0, minWatchMs: sc.minWatchMs ?? 0, log, onTick }));
+    if (sc.killDaemonDuringAuthor && !killed) throw new Error("The daemon restart scenario never observed a running author.");
     if (result.outcome === "finished") {
       // Proof the work landed: main moved past the fixture base, holds every file the scripted author
       // wrote, and holds the commit each landing record names.
@@ -234,15 +239,22 @@ async function runScenario(sc, ctx) {
       else if (!commits.length) Object.assign(result, { outcome: "stopped", reason: "the landing record names no commit" });
       else if (offMain.length) Object.assign(result, { outcome: "stopped", reason: `the landing record names ${offMain.map((c) => c.slice(0, 10)).join(", ")}, which main does not hold` });
     }
-    return { ...result, base_commit: baseCommit, seconds: Math.round((Date.now() - started) / 1000), logs: opts.keep ? base : undefined };
+    report = { ...result, phases, base_commit: baseCommit, logs: opts.keep ? base : undefined };
   } catch (e) {
-    return { outcome: "harness-error", reason: String(e?.message ?? e).slice(0, 600), seconds: Math.round((Date.now() - started) / 1000), logs: base,
+    report = { phases, outcome: "harness-error", reason: String(e?.message ?? e).slice(0, 600), logs: opts.keep || !stack ? base : undefined,
       daemon_tail: stack?.log("daemon").slice(-1500), api_tail: stack?.log("api").slice(-1500) };
   } finally {
     ctx.active.delete(sc.name);
-    await stack?.stop({ keep: opts.keep }).catch(() => undefined);
-    current = null;
+    try {
+      if (stack) await time("shutdown", () => stack.stop({ keep: opts.keep }));
+    } catch (error) {
+      report.outcome = "harness-error";
+      report.reason = [report.reason, "Shutdown failed. " + String(error)].filter(Boolean).join(" ");
+    } finally {
+      current = null;
+    }
   }
+  return { ...report, seconds: Math.round((Date.now() - started) / 1000) };
 }
 
 /**

@@ -18,6 +18,10 @@ Follow-up of 2026-12-23 (interrupted and broken updates): changes `daemon/intern
 - Rollback: revert the merge. The card returns to copy-and-run; the two `settings` keys are ignored.
 - Monitoring: the daemon log says "updating agents the person asked for" and one line per agent result.
 
+## PR #610 follow-up, 2026-12-30
+
+Draft only. The owner authorized adding a macOS verification workflow in the PR #610 chat on 2026-12-30. The workflow ran for PR #610 only and passed for npm and Homebrew at `588b036` (run 52767017815). Its job was done, so it and its live test were removed on 2027-01-02, before merge. The PR now changes no protected file. Release remains pending. Reverting the follow-up restores the previous layout.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

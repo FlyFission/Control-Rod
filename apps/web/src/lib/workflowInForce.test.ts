@@ -47,3 +47,9 @@ describe("the workflow in force", () => {
     expect(describeWorkflowInForce(res, "default").saved).toBe(false);
   });
 });
+
+it("distinguishes a card's own saved workflow from one it inherits", () => {
+  expect(describeWorkflowInForce({ spec: saved, saved: true }, "package").from).toBe("saved for this card");
+  expect(describeWorkflowInForce({ spec: saved, saved: false, source: "inherited", inheritedFrom: "project" }, "package").from)
+    .toBe("saved for this project");
+});

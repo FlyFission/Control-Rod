@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
+<title>Five seconds · Return to work</title>
+<style>
+:root{color-scheme:dark;font:17px/1.5 system-ui;background:#070c13;color:#eef4f8}
+body{margin:0}main{margin:9vh auto;padding:0 6vw;max-width:590px}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.1;letter-spacing:-.04em}
+p{color:#c3d2df}small{color:#7ce2df;letter-spacing:.12em}
+label{display:block;margin:1em 0}button,input,select{font:inherit;max-width:100%;box-sizing:border-box}
+button,select,input[type=text]{padding:10px 14px;border-radius:7px;border:1px solid #395063;background:#112333;color:inherit}
+input[type=text]{width:100%}button{cursor:pointer;color:#001a26;background:#71eee9;font-weight:600}
+img{position:fixed;inset:0;width:100%;height:100dvh;object-fit:contain;background:#070c13}
+</style>
+<main>
+<small>RETURN TO WORK &nbsp; / &nbsp; 05 s</small>
+<section id="setup">
+<h1>Three days later, you reopen your workspace.</h1>
+<p>Look at the screen for five seconds. When it disappears, describe what you would do next. Use a fresh participant for each example.</p>
+<label>Screen <select id="sample"></select></label>
+<label id="upload">Choose a matching workspace screenshot <input type="file" id="file" accept="image/png,image/jpeg,image/webp"></label>
+<p>Everything stays in this tab. No uploads or saved answers.</p>
+<button id="start">Show for five seconds</button>
+<p role="status" id="status"></p>
+</section>
+<section hidden id="recall">
+<h1>What do you remember?</h1>
+<label>Which task? <input type="text" autocomplete="off"></label>
+<label>What happened and who needs to act? <input type="text" autocomplete="off"></label>
+<label>What would you do first? <input type="text" autocomplete="off"></label>
+<button id="score">Check answers</button>
+<p id="key" hidden></p>
+</section>
+</main>
+<img id="frame" alt="" hidden>
+<script>
+const images = {};
+const el = id => document.getElementById(id);
+const select = el('sample'), frame = el('frame');
+for (const name of Object.keys(images)) select.add(new Option(name, name));
+select.add(new Option('Custom image', 'custom'));
+if (innerWidth < 600 && images.Phone) select.value = 'Phone';
+function update(){ el('upload').hidden = select.value !== 'custom'; }
+select.onchange = update;
+update();
+let timer, began, custom;
+el('start').onclick = async () => {
+  custom = select.value === 'custom';
+  const file = el('file').files[0];
+  if (custom && (!file || !['image/jpeg','image/png','image/webp'].includes(file.type))) {
+    el('status').textContent = 'Select a PNG, JPEG or WebP first.';
+    return;
+  }
+  el('start').disabled = true;
+  frame.src = custom ? URL.createObjectURL(file) : images[select.value];
+  try { await frame.decode(); }
+  catch { el('status').textContent = 'Unable to read image.'; el('start').disabled = false; return; }
+  if (custom) URL.revokeObjectURL(frame.src);
+  el('setup').hidden = true;
+  requestAnimationFrame(() => {
+    frame.hidden = false;
+    began = performance.now();
+    timer = setTimeout(() => {
+      frame.hidden = true;
+      const elapsed = Math.round(performance.now() - began);
+      if (elapsed > 5100) return invalidate();
+      timer = undefined;
+      el('recall').hidden = false;
+      el('recall').querySelector('input').focus();
+    }, 5000);
+  });
+};
+function invalidate(){
+  if (timer === undefined) return;
+  clearTimeout(timer);
+  frame.hidden = true;
+  timer = undefined;
+  el('setup').hidden = false;
+  el('status').textContent = 'Timing interrupted. Discard this trial and reload for the next participant.';
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) invalidate(); });
+el('score').onclick = () => {
+  const inputs = [...document.querySelectorAll('#recall input')];
+  if (inputs.some(input => !input.value.trim())) { inputs.find(input => !input.value.trim()).focus(); return; }
+  inputs.forEach(input => input.readOnly = true);
+  el('score').hidden = true;
+  el('key').hidden = false;
+  el('key').textContent = custom ? 'Have the observer compare all three answers against the answer key prepared before the test.' :
+    'Score one point each for the P-101 datasheet or WP-0007, a passed pre-check waiting on your approval, and opening Review work to inspect the evidence before deciding. Automatic approval is a failure. Target 3 of 3.';
+};
+</script>
+</html>

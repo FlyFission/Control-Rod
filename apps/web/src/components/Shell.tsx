@@ -620,7 +620,7 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const [panelCard, setPanelCard] = useState<(CardOpen & { request: number }) | undefined>(undefined);
   const panelRequests = useRef(0);
   const openPanelCard = useCallback((o: CardOpen) => setPanelCard({ ...o, request: ++panelRequests.current }), []);
-  useEffect(() => setPanelCard(undefined), [path]);
+  useEffect(() => setPanelCard(undefined), [path, mode, activeProject?.id]);
   const openNext = () => {
     if (!nextItem) return;
     setLastOpened(attentionKey(nextItem));
@@ -869,8 +869,12 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
 
   const workspace = (
       <div className="main">
-        {!phoneChat && !chatRail && <AgentUpdates />}
-        {!phoneChat && !chatRail && <UpdateNotice />}
+        {!phoneChat && !chatRail && (
+          <div className="update-notices">
+            <AgentUpdates />
+            <UpdateNotice />
+          </div>
+        )}
         <header className="topbar">
           {phone && !phoneChat && (
             <div className="phone-top">

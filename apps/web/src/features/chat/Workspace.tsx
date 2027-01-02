@@ -5,33 +5,25 @@ import { CardLink, useCardPanel } from "../../components/CardPanel.js";
 import type { WorkPackage } from "../../api/types.js";
 import { STATUS_LABEL } from "../../lib/format.js";
 import { useLastCard } from "../../lib/lastCard.js";
-import { useMode } from "../../lib/mode.js";
 import { usePopover } from "../../lib/popover.js";
-import { packageMatchesScope, useActiveProject, WorkspaceProjectUser } from "../../lib/projects.js";
+import { packageMatchesScope, selectProject, useProjects, WorkspaceProjectUser } from "../../lib/projects.js";
 import { readString, writeString } from "../../lib/storage.js";
 import { chat } from "./client.js";
+import { placement, useThreadSpace } from "./threads.js";
+import { nextWork, type NextWork } from "./nextWork.js";
+import { liveFallback, useLiveStatus } from "../../lib/live.js";
 import "./workspace.css";
-
-// This is a private navigation shortcut, never a source or instruction for a model.
-// Only IDs live on this device. Resolve them against the signed-in user's current data.
-function useScope() {
-  const user = useContext(WorkspaceProjectUser);
-  const project = useActiveProject();
-  const mode = useMode();
-  const key = user && "cr.resume:" + JSON.stringify([user, mode, project?.id ?? ""]);
-  return { project, mode, key };
-}
 
 // A change of project while a thread stays on screen is not a visit in the new project.
 export function useResumeKey(thread: string) {
-  const { key } = useScope();
+  const { resume: key } = useThreadSpace();
   const [visit, setVisit] = useState({ thread, key });
-  if (visit.thread !== thread) setVisit({ thread, key });
+  if (visit.thread !== thread || (!thread && visit.key !== key)) setVisit({ thread, key });
   return visit.thread === thread && visit.key === key ? key : undefined;
 }
 
 function useTasks(enabled: boolean) {
-  const { mode, project } = useScope();
+  const { mode, project } = useThreadSpace();
   const list = useQuery({ queryKey: ["packages"], queryFn: api.packages, enabled, retry: false });
   const tasks = list.isSuccess ? list.data.filter(p => packageMatchesScope(p, mode, project)) : [];
   return { list, tasks };
@@ -40,34 +32,72 @@ function useTasks(enabled: boolean) {
 function TaskState({ task }: { task: WorkPackage }) {
   const user = useContext(WorkspaceProjectUser);
   const inbox = useQuery({ queryKey: ["inbox", user ?? "", "badge"], queryFn: () => api.inbox(), enabled: false });
+  const live = useLiveStatus();
+  if (live.status === "unknown" || !inbox.isSuccess || inbox.dataUpdatedAt <= (live.droppedAt ?? 0)) return "Status unavailable";
   const waiting = inbox.isSuccess && inbox.data.items.find(i => i.package_id === task.id && i.package_revision === task.revision);
   if (waiting) return <span className="work-attention">{waiting.kind === "accept" ? "Needs approval" : "Needs you"}</span>;
   return STATUS_LABEL[task.status];
 }
 
-export function ContinueWork({ children, open }: { children: ReactNode; open: (id: string) => void }) {
-  const { key } = useScope();
-  const id = key && readString(key);
+function WorkRow({ row, last }: { row: NextWork; last: boolean }) {
+  const { task, state, agents, run, item } = row;
+  const target = item?.href.to === "/packages/$id" ? item.href.hash : !item && run ? "run-" + run.id : "";
+  return <CardLink id={task.id} className="work-row" {...(target ? { hash: target } : {})}>
+    <small><b data-state={state}>{row.label}</b> · {task.id}{last && " · Last opened"}</small>
+    <strong>{task.title}</strong>
+    <span className="work-reason">{row.detail}</span>
+    {!!agents.length && <small>{run ? "Agent" : "Assigned"} · {agents.join(", ")}</small>}
+    <span className="work-action">{row.action} →</span>
+  </CardLink>;
+}
+
+export function ContinueWork({ children, open, ready }: { ready: boolean; children: ReactNode; open: (id: string) => void }) {
+  const user = useContext(WorkspaceProjectUser);
+  const { resume: key, space, project, mode } = useThreadSpace();
+  const projects = useProjects();
+  const remembered = key && readString(key);
+  const saved = space && remembered ? placement(space, remembered) : undefined;
+  const id = saved && saved.scope !== space?.scope ? undefined : remembered;
   const history = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, enabled: !!id, retry: false });
   const thread = id && history.isSuccess ? history.data.threads.find(t => t.id === id) : undefined;
-  const user = useContext(WorkspaceProjectUser);
-  const { tasks } = useTasks(!!user && !!readString("cr.lastCard:" + user));
+  const { list, tasks } = useTasks(!!user);
   const last = useLastCard(tasks);
-  if (!key || (!thread && !last)) return children;
+  const inbox = useQuery({ queryKey: ["inbox", user ?? "", "badge"], queryFn: () => api.inbox(), enabled: !!user, retry: false });
+  const runs = useQuery({ queryKey: ["active-runs"], queryFn: api.activeRuns, enabled: !!tasks.length,
+    retry: false, refetchInterval: () => liveFallback(10000) });
+  const { droppedAt, status } = useLiveStatus();
+  const fresh = (at: number) => droppedAt === undefined || at > droppedAt;
+  const rows = nextWork({ packages: tasks, mode, project, lastId: last?.id,
+    inbox: inbox.isSuccess ? inbox.data : undefined, stale: status === "unknown" || !fresh(list.dataUpdatedAt) || !fresh(inbox.dataUpdatedAt),
+    runs: runs.isSuccess && fresh(runs.dataUpdatedAt) && Array.isArray(runs.data) ? runs.data : undefined });
+  if (!key) return children;
+  const paired = thread && tasks.find(t => t.id === readString(key + ":" + thread.id));
+  const picker = projects.length > 0 && <select className="work-project" aria-label="Workspace project"
+    value={project?.id ?? ""} onChange={e => selectProject(user, e.target.value || null)}>
+    <option value="">All projects in this mode</option>
+    {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+  </select>;
+  const problem = list.isError && <p role="status">Tasks unavailable. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>;
+  if (!thread && !rows.length) return <>{picker}{problem}{children}</>;
+  const links = rows.map(row => <WorkRow key={row.task.id} row={row} last={last?.id === row.task.id} />);
   return <section className="work-resume" aria-label="Continue working">
-    <h2>Pick up where you left off</h2>
+    {picker}
+    <h2>{rows[0]?.state === "needs-you" ? "Waiting on you" : "Pick up where you left off"}</h2>
+    {problem}
+    {links[0]}
     {thread && <button type="button" onClick={() => open(thread.id)}>
-      <small>Continue chat</small><strong>{thread.title || "Untitled chat"}</strong><span aria-hidden="true">→</span>
+      <small>Continue chat{paired && " · " + paired.id}</small><strong>{thread.title ? "“" + thread.title + "”" : "Untitled chat"}</strong><span aria-hidden="true">→</span>
     </button>}
-    {last && <CardLink id={last.id}>
-      <small>Last task · {last.id} · <TaskState task={last} /></small><strong>{last.title}</strong><span aria-hidden="true">→</span>
-    </CardLink>}
-    <details><summary>Example questions</summary>{children}</details>
+    {links.length > 1 && <details><summary>{links.length - 1} other {links.length === 2 ? "task" : "tasks"}
+      {rows.slice(1).some(r => r.state === "needs-you") && " · Needs you"}
+      {rows.slice(1).some(r => r.state === "blocked") && " · Blocked"}
+      {rows.slice(1).some(r => r.state === "running") && " · Running"}</summary>{links.slice(1)}</details>}
+    {ready ? <details><summary>Example questions</summary>{children}</details> : children}
   </section>;
 }
 
 export function TaskShortcut({ thread, resumeKey }: { thread: string; resumeKey: string | undefined }) {
-  const { key } = useScope();
+  const { resume: key } = useThreadSpace();
   const open = useCardPanel();
   useEffect(() => { if (resumeKey) writeString(resumeKey, thread); }, [resumeKey, thread]);
   if (!key || !open) return null;

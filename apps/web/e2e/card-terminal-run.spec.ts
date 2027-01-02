@@ -358,6 +358,8 @@ test("follows new lines while at the tail, and holds still once the reader scrol
   await box.hover();
   await page.mouse.wheel(0, -900);
   await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  // The button shows on the wheel event, which can come before the browser has moved the box.
+  await expect.poll(() => gap(box)).toBeGreaterThan(800);
   await shot(page, "run-full-scrolled-up");
   const held = await box.evaluate((el) => el.scrollTop);
   for (let i = 0; i < 3; i++) mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `TAIL-MARKER-LATER-${i}` }] } }));
@@ -575,6 +577,8 @@ test("the status bar shows the card run's model, tokens and usage wide, and shed
   // Phone: the agent's name stays whole, and what gives way gives way in the stated order.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(bar).not.toContainText("5h 42%");
+  // Usage disappears before the remaining pieces finish adapting to the narrower bar.
+  await expect.poll(() => barState(page)).toMatchObject({ fits: true, text: expect.stringContaining("Claude Code · running") });
   const phone = await barState(page);
   expect(phone.fits).toBe(true);
   // Only the branch's name may be cut (with an ellipsis, its changes marker kept); the agent never is.

@@ -1,7 +1,7 @@
 /** Chat with several assistants: who is asked, answers side by side, and a cited research report. */
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { connectedStream, json, mockApi } from "./mock-api.js";
 
 const seats = [
   { id: "chatgpt", name: "ChatGPT", by: "OpenAI", model: "GPT-6", place: "cloud", ready: true, web: true },
@@ -23,7 +23,7 @@ const council = {
 };
 const deep = {
   ...council, turnId: "d", parentTurnId: null, depth: "deep", question: "What changed in NQA-1 in 2022?", reason: "Deep research", model: "ChatGPT, Claude",
-  answer: "The 2022 edition [reorganised the subparts](https://example.org/nqa) and kept the 18 requirements.\n\n## What this does not cover\n\nState rules.",
+  answer: "The 2022 edition [reorganised the subparts](https://example.org/nqa) and kept the 18 requirements.\n\n## What this does not cover\n\nState rules.\n\n*Written by ChatGPT from the notes below. Main claims checked by Claude (Anthropic), a different provider.*",
   replies: [
     { seat: "track-1", name: "Edition changes · ChatGPT", state: "answered", text: "- Finding [page](https://example.org/nqa)" },
     { seat: "track-2", name: "Evidence against · Claude", state: "answered", text: "- None found" },
@@ -72,6 +72,16 @@ test("a new chat shows who answers, where the question goes and what each way of
   await expect(page.getByText(/Goes to OpenAI and Anthropic on your plans/)).toBeVisible();
 });
 
+for (const width of [1440, 390]) test("Deep research names the planned reviewer at " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 880 });
+  await open(page, [], "/chat");
+  await page.getByRole("button", { name: "Deep research", exact: true }).click();
+  await expect(page.getByText(/Planned reviewer for Claude’s report: ChatGPT/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await shot(page, "deep-" + width);
+  await clean(page);
+});
+
 test("council answers stand side by side, and stack on a phone", async ({ page }) => {
   await open(page, [council]);
   const one = page.getByRole("article", { name: "ChatGPT" });
@@ -96,6 +106,7 @@ test("a research report opens with the answer, with its notes and pages folded b
   await open(page, [deep]);
   const link = page.getByRole("link", { name: "reorganised the subparts" });
   await expect(link).toHaveAttribute("rel", /noreferrer/);
+  await expect(page.getByText(/Main claims checked by Claude/)).toBeVisible();
   await page.getByText("Claim check · Claude").click();
   await expect(page.getByText("Confirmed")).toBeVisible();
   await page.getByText("1 web page").click();
@@ -108,6 +119,19 @@ test("a running council says what each one does, and leaves room to ask somethin
   const live = { ...council, state: "running", answer: "", links: [], seq: 1, replies: [
     { seat: "chatgpt", name: "ChatGPT", state: "running", text: "" },
     { seat: "claude", name: "Claude", state: "running", text: "" }] };
+  // A fulfilled route ends at EOF, which puts the reader into reconnect.
+  // Keep these synthetic stage frames on an open stream for the live banner.
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await request(input, init);
+      if (new URL(response.url).pathname !== "/chat/turns/c/events") return response;
+      const frames = await response.arrayBuffer();
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array(frames)); },
+      }), { headers: response.headers });
+    };
+  });
   await open(page, [live], "/chat/t", [
     { kind: "stage", text: "Each assistant is answering on its own" },
     { kind: "stage", seat: "claude", text: "Reading a page" },
@@ -147,6 +171,7 @@ test("the first council in a new chat stays on its question while the answers ar
 for (const width of [1440, 390]) test("resume a conversation and its review task at " + width, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 });
   await page.addInitScript(() => localStorage.setItem("cr.mode", "capital-projects"));
+  await connectedStream(page);
   const question = "What still needs checking on the P-101 datasheet?";
   const reply = "Compare the submitted pump curve with the duty point and confirm the seal specification.";
   await open(page, [{ ...council, question, model: "Claude, ChatGPT", seats: ["claude", "chatgpt"], answer: "Review the **pump curve** before sign-off. The seal specification is still open.",

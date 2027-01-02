@@ -1,0 +1,64 @@
+.local-model-guide {
+  overflow-wrap: anywhere;
+}
+.local-model-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding-block: 6px;
+}
+.local-model-guide > summary {
+  margin-block: -6px;
+}
+.local-model-guide[open] > summary {
+  margin-bottom: 4px;
+}
+.local-model-guide .model-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  column-gap: 12px;
+}
+.local-model-guide .field {
+  min-width: 0;
+}
+.local-model-guide :is(select, input) {
+  min-height: 44px;
+  min-width: 0;
+}
+.local-model-guide .model-estimate {
+  padding-block: 12px;
+  margin-bottom: 10px;
+  border-block: 1px solid var(--line-2);
+}
+.local-model-guide .model-estimate strong {
+  display: block;
+  font-size: var(--fs-title);
+}
+.local-model-guide .model-estimate p:last-child {
+  margin: 0;
+}
+.local-model-guide code {
+  font-family: var(--mono);
+  white-space: normal;
+}
+.local-model-guide details .field {
+  margin-top: 10px;
+}
+.local-model-guide .model-fields > button {
+  align-self: end;
+  justify-self: start;
+  min-height: 44px;
+  margin-bottom: 10px;
+}
+.local-model-guide .model-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  gap: 12px;
+}
+.local-model-guide .model-comparison li {
+  min-width: 0;
+  border-inline-start: 2px solid var(--line-2);
+  padding-inline-start: 12px;
+}

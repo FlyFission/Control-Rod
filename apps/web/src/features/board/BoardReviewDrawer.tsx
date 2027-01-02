@@ -1,6 +1,6 @@
 import { useRememberCard } from "../../lib/lastCard.js";
 import { seatSwapLines } from "../../lib/seatSwap.js";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { Link } from "@tanstack/react-router";
@@ -104,6 +104,8 @@ const PRIMARY_TEXT: Partial<Record<DecisionKind, string>> = {
   "accept-with-findings": "The check found issues. Accept with a note, or send it back.",
 };
 
+const runsForVersion = (view: PackageView) => (view.runs ?? []).filter((r) => r.package_revision === view.package.revision);
+
 const isHeldForIndependence = (r: Run) =>
   r.role === "pre-check" && r.status === "queued" && (r.waiting_cause === "independent-runtime" || (r.waiting_cause === undefined && r.waiting_reason !== undefined && /independent runtime/i.test(r.waiting_reason)));
 
@@ -116,7 +118,7 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
   const pkg = view.package;
   if (pkg.status === "accepted") return { tone: "ok", text: "Done. This work is accepted." };
   if (pkg.status === "closed") return { tone: "ok", text: "Closed." };
-  const runs = view.runs ?? [];
+  const runs = runsForVersion(view);
   const active = runs.find((r) => r.status === "running") ?? runs.find((r) => r.status === "queued");
   const held = runs.find(isHeldForIndependence);
   if (held) {
@@ -158,11 +160,11 @@ export function drawerStep(view: PackageView, allowed: readonly DecisionKind[], 
     };
   }
   // A check that found problems: sending it back is the usual step, accepting anyway the exception.
-  if (view.pre_check?.outcome === "fail" && allowed.includes("return")) {
+  if (currentPre(view)?.outcome === "fail" && allowed.includes("return")) {
     return { tone: "needs", text: "The check found problems. Send it back with a note on what to fix.", action: { kind: "decide", decision: "return" } };
   }
   const primary = PRIMARY.find((k) => allowed.includes(k));
-  if (primary === "accept-with-findings" && view.pre_check?.outcome === "inconclusive")
+  if (primary === "accept-with-findings" && currentPre(view)?.outcome === "inconclusive")
     return { tone: "needs", text: "The checker could not confirm this work.", action: { kind: "decide", decision: primary } };
   if (primary) return { tone: "needs", text: PRIMARY_TEXT[primary] ?? "Ready for you.", action: { kind: "decide", decision: primary } };
   return { tone: "wait", text: refusedReason ? sentence(refusedReason) : "Nothing for you to do yet." };
@@ -254,7 +256,7 @@ export function BoardReviewDrawer({ packageId, initialPkg, mode, autoFocus = tru
               )}
               <p className="bd-calm-meta small muted">
                 <span className="mono">{packageId}</span>
-                {pkg && <> {"·"} {columnWord(pkg.status, view?.pre_check?.outcome, mode)}</>}
+                {pkg && <> {"·"} {columnWord(pkg.status, view ? currentPre(view)?.outcome : undefined, mode)}</>}
               </p>
             </>
           )}
@@ -309,6 +311,7 @@ function CalmBody({
 }) {
   const d = useDecisionSigner(view);
   const step = stepFor(view, d);
+  const showCheck = useRef<() => void>(null);
   const pkg = view.package;
   return (
     <DiffCommentsProvider view={view} d={d} {...(onCommenting ? { onValue: onCommenting } : {})}>
@@ -320,14 +323,14 @@ function CalmBody({
           <WhereThisStands view={view} mode={mode} />
         </>
       ) : (
-        <WhereThisStands view={view} mode={mode} />
+        <WhereThisStands view={view} mode={mode} onReview={() => showCheck.current?.()} />
       )}
       {/* A finished card says its result once, in the outcome block above. */}
       {!isFinished(pkg) && <NextStep key={stepKey(step)} view={view} step={step} d={d} onEdit={onEdit} />}
       <PolicyAnswerNote view={view} d={d} />
       <AgentChoices view={view} d={d} />
       <DiffCommentsTray view={view} d={d} />
-      <DrawerDetails view={view} mode={mode} d={d} onEdit={onEdit} />
+      <DrawerDetails showCheck={showCheck} view={view} mode={mode} d={d} onEdit={onEdit} />
       <div className="bd-calm-foot small">
         <Link to="/packages/$id" params={{ id: pkg.id }}>
           Open the full case {"↗"}
@@ -368,10 +371,11 @@ export function NextStep({ view, step, d, onEdit, onPage = false }: { view: Pack
     void qc.invalidateQueries({ queryKey: ["actions", pkg.id] });
   };
   const requeue = useMutation({ mutationFn: (runId: string) => api.requeueRun(pkg.id, runId), onSuccess: refresh });
-  const active = (view.runs ?? []).find((r) => canStop(r));
-  const writing = (view.runs ?? []).find((r) => r.role === "author" && r.status === "running");
+  const runs = runsForVersion(view);
+  const active = runs.find(canStop);
+  const writing = runs.find((r) => r.role === "author" && r.status === "running");
   // The newest author run, while it works or waits to start, can take a note (issue #383).
-  const listening = (view.runs ?? []).find((r) => r.role === "author" && r.package_revision === pkg.revision && (r.status === "running" || r.status === "queued") && !r.preparation_manifest_digest);
+  const listening = runs.find((r) => r.role === "author" && (r.status === "running" || r.status === "queued") && !r.preparation_manifest_digest);
   const stop = useMutation({ mutationFn: (runId: string) => api.stopRun(pkg.id, runId), onSuccess: refresh });
   // Choices other than the primary one, shown only when asked for: send back and reject.
   const primaryDecision = step.action?.kind === "decide" ? step.action.decision : undefined;
@@ -501,7 +505,7 @@ export function NextStep({ view, step, d, onEdit, onPage = false }: { view: Pack
 type Section = "asked" | "check" | "outputs" | "runs" | "settings" | "signing";
 
 /** Everything else, folded: one disclosure, then one short row per topic. */
-function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: EngineeringMode; d: DecisionSigner; onEdit: () => void }) {
+function DrawerDetails({ view, mode, d, onEdit, showCheck }: { showCheck: Ref<() => void>; view: PackageView; mode: EngineeringMode; d: DecisionSigner; onEdit: () => void }) {
   const pkg = view.package;
   const copy = MODE_COPY[mode];
   const projects = useProjects();
@@ -510,16 +514,24 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
   // change being accepted; every other fold starts closed.
   const startOpen: Section | null = isInconclusive(view) ? "check" : d.allowed.includes("accept") && view.outputs.length > 0 ? "outputs" : null;
   const [open, setOpen] = useState<Section | null>(startOpen);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(showCheck, () => () => {
+    setOpen("check");
+    checkButton.current?.focus();
+    checkButton.current?.scrollIntoView?.({ block: "start" });
+  }, []);
   useEffect(() => setOpen(startOpen), [pkg.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // What may be done is read a moment after the card: open the change then, unless the person has
   // already opened something else to read.
   useEffect(() => setOpen((now) => now ?? startOpen), [startOpen]);
-  const pre = view.pre_check;
+  const pre = currentPre(view);
+  const previous = !pre ? view.pre_check : undefined;
   const runs = [...(view.runs ?? [])].sort((a, b) => (Date.parse(b.finished_at ?? b.started_at ?? b.queued_at) || 0) - (Date.parse(a.finished_at ?? a.started_at ?? a.queued_at) || 0));
-  const latest = pickRun(view.runs ?? []);
-  const latestAuthor = [...(view.runs ?? [])].filter((r) => r.role === "author").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
+  const currentRuns = runsForVersion(view);
+  const latest = pickRun(currentRuns);
+  const latestAuthor = currentRuns.filter((r) => r.role === "author").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
   const author = latestAuthor?.runtime?.provider;
-  const checkRun = [...(view.runs ?? [])].filter((r) => r.role === "pre-check").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
+  const checkRun = currentRuns.filter((r) => r.role === "pre-check").sort((a, b) => Date.parse(b.queued_at) - Date.parse(a.queued_at))[0];
   const checker = checkRun?.runtime?.provider;
   const checkSummary = pre
     ? `${pre.outcome === "pass" ? "Passed" : pre.outcome === "fail" ? "Found problems" : pre.outcome}${pre.findings.length > 0 ? `, ${pre.findings.length} ${pre.findings.length === 1 ? "finding" : "findings"}` : ""}`
@@ -528,12 +540,13 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
       : checkRun?.status === "failed" || checkRun?.status === "lost"
         ? "Did not finish"
         : "Not run yet";
+  const liveRun = latest?.status === "running" || latest?.status === "queued" ? latest : undefined;
   const outputCount = view.outputs.length;
   const askedPlan = wordsPlan(view, d.actions.data);
 
   const row = (id: Section, label: string, summary: string, body: ReactNode) => (
     <div className="bd-fold">
-      <button type="button" className="bd-fold-head" aria-expanded={open === id} aria-controls={`bd-fold-${id}`} onClick={() => setOpen((cur) => (cur === id ? null : id))}>
+      <button type="button" ref={id === "check" ? checkButton : null} className="bd-fold-head" aria-expanded={open === id} aria-controls={`bd-fold-${id}`} onClick={() => setOpen((cur) => (cur === id ? null : id))}>
         <span className="bd-fold-chev" aria-hidden="true">
           {open === id ? "▾" : "▸"}
         </span>
@@ -614,18 +627,22 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
         "Check result",
         checkSummary,
         <>
-          <TestsLine runs={runs} findings={pre?.findings} />
+          <TestsLine runs={currentRuns} findings={pre?.findings} />
+          <ScopeDriftNote drift={view.scope_drift} />
           {pre ? (
-            <>
-              <ScopeDriftNote drift={view.scope_drift} />
-              <FindingsList view={view} />
-            </>
+            <FindingsList view={view} />
           ) : (
             <p className="small muted">
               {checkSummary === "Did not finish"
                 ? "The checker stopped before it gave a verdict, so nothing was judged yet. Its run log, under Agent runs, says why."
                 : "The check runs after an agent finishes the work."}
             </p>
+          )}
+          {previous && (
+            <details className="co-tech">
+              <summary>Earlier check · Version {previous.package_revision + 1}</summary>
+              <FindingsList view={view} />
+            </details>
           )}
         </>,
       )}
@@ -652,10 +669,10 @@ function DrawerDetails({ view, mode, d, onEdit }: { view: PackageView; mode: Eng
       {row(
         "runs",
         "Agent runs",
-        runs.length === 0 ? "Starts after release" : `${runs.length} ${runs.length === 1 ? "run" : "runs"}`,
+        runs.length === 0 ? "Starts after release" : `${runs.length} ${runs.length === 1 ? "run" : "runs"}${liveRun ? ` · ${liveRun.status}` : ""}`,
         runs.length > 0 ? (
           <>
-            {latest && (latest.status === "running" || latest.status === "queued") && <AgentPanel packageId={pkg.id} showStop={false} />}
+            {liveRun && <AgentPanel packageId={pkg.id} runId={liveRun.id} showStop={false} />}
             {runs.map((run) => (
               <RunCard key={run.id} packageId={pkg.id} run={run} />
             ))}

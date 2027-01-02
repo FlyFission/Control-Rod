@@ -10,15 +10,22 @@ export function FindingsList({ view }: { view: PackageView }) {
   const openScreen = usePanelScreen();
   const pre = view.pre_check;
   if (!pre) return null;
-  const attempts = attemptsLine(view);
+  const historical = pre.package_revision !== view.package.revision;
+  const attempts = historical ? undefined : attemptsLine(view);
+  const source = {
+    runs: (view.runs ?? []).filter((r) => r.package_revision === pre.package_revision),
+    checker_attempts: (view.checker_attempts ?? []).filter((a) => a.package_revision === pre.package_revision),
+  };
   const outputFor = (path: string) => {
+    // An earlier finding must never open a same-named file from the current version.
+    if (historical) return undefined;
     const p = path.replace(/^\.?\/+/, "").replace(/^out\//, "");
     return view.outputs.find((o) => o.path === p || o.path === path);
   };
   return (
     <div className="co-findings">
       <p className="small">
-        {checkedBy(view)}. {findingsSummary(pre.findings)}.
+        {checkedBy(source)}. {findingsSummary(pre.findings)}.
       </p>
       {/* While the decision area above says it, this line would only repeat it. */}
       {attempts && !isInconclusive(view) && <p className="small muted">{attempts}</p>}

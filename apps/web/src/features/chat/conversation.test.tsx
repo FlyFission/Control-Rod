@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createRootRoute, createRoute, createRouter, createMemoryHistory } from "@tanstack/react-router";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { Chat } from "../../pages/Chat.js";
+import { WorkspaceProjectUser } from "../../lib/projects.js";
+import { ChatRail } from "./Panels.js";
 import { ChatSession } from "./session.js";
 
 afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
@@ -14,7 +16,7 @@ const table = [seat("chatgpt", "ChatGPT", "OpenAI"), seat("claude", "Claude", "A
   seat("gemini", "Gemini", "Google", { ready: false, note: "Run agy in a terminal and sign in with your plan." }),
   seat("local", "On this computer", "This computer", { place: "local", web: false })];
 
-async function mount(enabled = true, marked = true, seats: unknown[] = table, turns: unknown[] = [], threadId = "t", council?: string[]) {
+async function mount(enabled = true, marked = true, seats: unknown[] = table, turns: unknown[] = [], threadId = "t", council?: string[], rail = false) {
   localStorage.clear();
   if (council) localStorage.setItem("cr.chat-choice", JSON.stringify({ council, web: true }));
   if (marked) {
@@ -32,7 +34,9 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
     http.get("*/chat/threads/t", () => HttpResponse.json({ id: threadId, turns, proposals: [] })),
   );
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const root = createRootRoute({ component: () => <ChatSession><Outlet /></ChatSession> });
+  const root = createRootRoute({ component: () => <WorkspaceProjectUser value="reader">
+    <ChatSession>{rail && <ChatRail />}<Outlet /></ChatSession>
+  </WorkspaceProjectUser> });
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: ["/chat/t"] }),
     routeTree: root.addChildren([
@@ -42,7 +46,7 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
   });
   await router.load();
   render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
-  return Object.assign(probe, { qc });
+  return Object.assign(probe, { qc, router });
 }
 
 describe("conversation", () => {
@@ -312,6 +316,63 @@ const original = {
 };
 const opinion = { ...original, turnId: "other", challengeOf: "base", model: "other", answer: "Open [9]" };
 
+function beginSlowRead() {
+  let finish!: (bytes: ArrayBuffer) => void;
+  const bytes = new Promise<ArrayBuffer>(resolve => { finish = resolve; });
+  const file = Object.assign(new File(["x"], "notes.txt"), { arrayBuffer: () => bytes });
+  fireEvent.change(screen.getByLabelText("Choose files"), { target: { files: [file] } });
+  return () => finish(new TextEncoder().encode("branch notes").buffer);
+}
+
+it("carries a pending attachment onto the acknowledged answer and sends it with the follow-up", async () => {
+  const submit = vi.fn();
+  let accept!: () => void;
+  const ready = new Promise<void>(resolve => { accept = resolve; });
+  server.use(
+    http.post("*/chat/threads/t/turns", async ({ request }) => {
+      submit(await request.json());
+      if (submit.mock.calls.length > 1) return HttpResponse.json({}, { status: 409 });
+      await ready;
+      return HttpResponse.json({ turnId: "a" });
+    }),
+    http.get("*/chat/turns/a/events", () => new HttpResponse([
+      { kind: "delta", text: "Acknowledged answer" }, { kind: "finished", state: "completed", text: "" },
+    ].map((e, i) => "data: " + JSON.stringify({ turnId: "a", seq: i + 1, ...e }) + "\n\n").join(""),
+      { headers: { "content-type": "text/event-stream" } })),
+  );
+  await mount(true, true, table, [original]);
+  await screen.findAllByText(original.question);
+  const input = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(input, { target: { value: "First question" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  const finish = beginSlowRead();
+  accept();
+  await screen.findByText("Acknowledged answer");
+  fireEvent.change(input, { target: { value: "Follow-up" } });
+  finish();
+  await screen.findByRole("button", { name: "Remove notes.txt" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({
+    question: "Follow-up", parentTurnId: "a", sources: [{ title: "notes.txt", text: "branch notes" }],
+  })));
+});
+
+it("keeps a pending read on its original answer when switching versions", async () => {
+  await mount(true, true, table, [original, opinion]);
+  const versions = await screen.findByRole("combobox", { name: "Answer version" });
+  const finish = beginSlowRead();
+  fireEvent.change(versions, { target: { value: original.turnId } });
+  const input = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(input, { target: { value: "Other question" } });
+  finish();
+  await waitFor(() => expect((screen.getByRole("button", { name: "Send ↑" }) as HTMLButtonElement).disabled).toBe(false));
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe(original.turnId);
+  expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: opinion.turnId } });
+  await screen.findByRole("button", { name: "Remove notes.txt" });
+});
+
 it("restores each draft when the default answer becomes an explicit selection", async () => {
   await mount(true, true, table, [original, opinion]);
   const versions = await screen.findByRole("combobox", { name: "Answer version" });
@@ -395,4 +456,78 @@ describe("selective Council recovery", () => {
     await screen.findByText("Only one answer");
     expect(screen.queryByText("Ask a missing assistant separately")).toBeNull();
   });
+});
+
+it("restores activity only on a fresh frame, then hides it while stopping", async () => {
+  let reader!: ReadableStreamDefaultController<Uint8Array>;
+  let attempts = 0;
+  let finishCancel!: () => void;
+  const cancel = new Promise<void>(resolve => { finishCancel = resolve; });
+  server.use(
+    http.get("*/chat/threads", () => HttpResponse.json({ threads: [{ id: "t", title: "Survey" }] })),
+    http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "again" })),
+    http.get("*/chat/turns/again", () => HttpResponse.json({ turnId: "again", parentTurnId: null,
+      question: "Continue", model: "ChatGPT", answer: "", state: "running", depth: "auto", seq: 0, citations: [] })),
+    http.get("*/chat/turns/again/events", () => {
+      if (++attempts === 1) return new HttpResponse(
+        'data: {"kind":"delta","seq":1,"turnId":"unrelated","text":"Wrong answer"}\n\n',
+        { headers: { "content-type": "text/event-stream" } });
+      return new HttpResponse(new ReadableStream({ start(controller) { reader = controller; } }),
+        { headers: { "content-type": "text/event-stream" } });
+    }),
+    http.post("*/chat/turns/again/cancel", async () => {
+      await cancel;
+      return HttpResponse.json({ state: "cancelled" });
+    }),
+  );
+  await mount(true, true, table, [], "t", undefined, true);
+  const input = await screen.findByRole("textbox", { name: "Message" });
+  const rail = screen.getByRole("navigation", { name: "Conversations" });
+  fireEvent.change(input, { target: { value: "Continue" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByText("Reconnecting");
+  await waitFor(() => expect(attempts).toBe(2), { timeout: 3000 });
+  expect(rail.textContent).not.toContain("Answering");
+  expect(screen.queryByText("Wrong answer")).toBeNull();
+  reader.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
+  reader.enqueue(new TextEncoder().encode('data: {"kind":"delta","seq":1,"turnId":"again","text":"Recovered"}\n\n'));
+  await screen.findByText("Recovered");
+  expect(rail.textContent).toContain("Answering");
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(rail.textContent).not.toContain("Answering");
+  finishCancel();
+  await screen.findByText(/Stopped · Partial answer/);
+});
+
+it("keeps a pending snapshot when only the history entry changes for the same chat", async () => {
+  const { qc, router } = await mount();
+  const input = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(input, { target: { value: "Keep draft" } });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const session = qc.fetchQuery({ queryKey: ["session"], queryFn: async () => {
+    await gate;
+    return { signed_in: true, user: "reader" };
+  } });
+  server.use(http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", proposals: [], turns: [
+    { turnId: "new", question: "Updated", answer: "Fresh content", state: "completed", parentTurnId: null,
+      depth: "auto", model: "ChatGPT", seq: 2, citations: [] },
+  ] })));
+  const refresh = qc.refetchQueries({ queryKey: ["chat", "thread", "t"] });
+  const key = router.state.location.state.__TSR_key;
+  await act(async () => { await router.navigate({ hash: "latest" }); });
+  expect(router.state.location.state.__TSR_key).not.toBe(key);
+  release();
+  await Promise.all([session, refresh]);
+  await screen.findByText("Fresh content");
+  expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("Keep draft");
+});
+
+it.each([
+  ["   ", "Question"],
+  ["a".repeat(119) + "👩‍🔬 next", "a".repeat(119) + "👩‍🔬…"],
+])("names a saved turn without splitting a character: %s", async (question, label) => {
+  await mount(true, true, table, [{ turnId: "a", parentTurnId: null, question, answer: "Read this",
+    model: "ChatGPT", depth: "auto", state: "completed", seq: 1, citations: [] }]);
+  await screen.findByRole("article", { name: label });
 });

@@ -172,3 +172,137 @@ describe("notifications", () => {
     }
   });
 });
+
+const asked = (run_id: string) => item({
+  kind: "question", href: { to: "/packages/$id", id: "WP-1", hash: "question" },
+  question: {
+    package_id: "WP-1", revision: 1, round: 1, run_id, asked_at: item().since,
+    question: "Private question", options: [{ label: "Yes" }, { label: "No" }],
+  },
+});
+
+describe("question alerts", () => {
+  it("retires A and announces B once, even across a failed read at the same revision", () => {
+    const { rerender } = mount("ben", ok([]));
+    rerender({ u: "ben", read: ok([asked("A")]) });
+    const first = last!;
+    rerender({ u: "ben", read: failed([]) });
+    rerender({ u: "ben", read: ok([asked("B")]) });
+    const second = last!;
+    rerender({ u: "ben", read: ok([asked("B")]) });
+    expect(first.close).toHaveBeenCalledTimes(1);
+    expect(first.onclick).toBeNull();
+    expect(second).not.toBe(first);
+    expect(second.close).not.toHaveBeenCalled();
+    expect(FakeNotification.shown).toHaveLength(2);
+    expect(FakeNotification.shown[1]).toEqual({
+      title: "Needs you: Agent question", body: "Open Control Rod to see it.", tag: "cr-inbox",
+    });
+    hidden = false;
+    rerender({ u: "ben", read: ok([asked("C")]) });
+    expect(second.close).toHaveBeenCalledTimes(1);
+    expect(FakeNotification.shown).toHaveLength(2);
+  });
+
+  function pendingQuestion(items: AttentionItem[] = [asked("A")]) {
+    const inbox = vi.fn();
+    const open = vi.fn();
+    let finish!: (answer: InboxView | null) => void;
+    const answer = new Promise<InboxView | null>((resolve) => { finish = resolve; });
+    const read = vi.fn(() => answer);
+    const canNavigate = vi.fn(() => true);
+    const initialProps = { user: "ben", snapshot: ok([]), scope: "/" };
+    const { rerender, unmount } = renderHook(({ user, snapshot, scope }) =>
+      useAttentionSignals(user, snapshot, inbox, { open, read, canNavigate, scope, stopped: false }), { initialProps });
+    const current = { ...initialProps, snapshot: ok(items) };
+    rerender(current);
+    return { inbox, open, finish, read, canNavigate, rerender, unmount, current, click: last!.onclick! };
+  }
+
+  it("only opens a matching live question once, after a post-click read", async () => {
+    const { click, open, inbox, finish, read } = pendingQuestion();
+    click();
+    click();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    finish(view([asked("A")]));
+    await Promise.resolve();
+    expect(open).toHaveBeenCalledExactlyOnceWith("WP-1");
+    expect(inbox).not.toHaveBeenCalled();
+  });
+
+  it("keeps a batch on the Inbox even after just one question remains", () => {
+    const { click, current, rerender, read, open, inbox } = pendingQuestion([asked("A"), item({ package_id: "WP-2" })]);
+    rerender({ ...current, snapshot: ok([asked("A")]) });
+    click();
+    expect(read).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(inbox).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a draft or modal in place when the click starts", () => {
+    const { click, canNavigate, read, open, inbox } = pendingQuestion();
+    canNavigate.mockReturnValue(false);
+    click();
+    expect(read).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(inbox).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the Inbox when the fresh read fails", async () => {
+    const { click, read, open, inbox } = pendingQuestion();
+    read.mockRejectedValueOnce(new Error("offline"));
+    click();
+    await vi.waitFor(() => expect(inbox).toHaveBeenCalledOnce());
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the Inbox on a changed question, answered question, duplicated row, stop or wrong target", async () => {
+    const a = asked("A");
+    for (const items of [[asked("B")], [], [a, a], [a, item({ kind: "scram" })], [a, item({ kind: "scram", package_id: "WP-2" })],
+      [{ ...a, href: { ...a.href, id: "WP-2" } }], [{ ...a, question: { ...a.question!, revision: 2 } }]]) {
+      const { click, open, inbox, finish, unmount } = pendingQuestion();
+      click();
+      finish(view(items));
+      await Promise.resolve();
+      expect(open).not.toHaveBeenCalled();
+      expect(inbox).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+  });
+
+  it("ignores replaced alerts and never navigates over a later edit, route or identity change", async () => {
+    for (const change of ["replaced", "edit", "navigate", "sign out", "viewer", "close"]) {
+      const { click, open, inbox, finish, canNavigate, rerender, current, unmount } = pendingQuestion();
+      if (change === "replaced") rerender({ ...current, snapshot: ok([asked("B")]) });
+      click();
+      if (change === "edit") canNavigate.mockReturnValue(false);
+      if (change === "navigate") rerender({ ...current, scope: "/today" });
+      if (change === "sign out") {
+        rerender({ ...current, user: "dora", snapshot: ok([]) });
+        rerender(current);
+      }
+      if (change === "close") unmount();
+      finish(change === "viewer" ? null : view([asked("A")]));
+      await Promise.resolve();
+      expect(open).not.toHaveBeenCalled();
+      expect(inbox).not.toHaveBeenCalled();
+      if (change !== "close") unmount();
+    }
+  });
+
+  it("bounds the wait and discards a late success", async () => {
+    vi.useFakeTimers();
+    try {
+      const { click, open, inbox, finish } = pendingQuestion();
+      click();
+      vi.advanceTimersByTime(3000);
+      expect(inbox).toHaveBeenCalledTimes(1);
+      finish(view([asked("A")]));
+      await Promise.resolve();
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

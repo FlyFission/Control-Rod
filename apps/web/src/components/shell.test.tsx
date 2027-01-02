@@ -1,5 +1,5 @@
 import { act } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw/http";
@@ -7,6 +7,7 @@ import { server } from "../test/server.js";
 import { attentionItem } from "../test/fixtures.js";
 import { renderPage } from "../test/render.js";
 import { adoptSession } from "../lib/session.js";
+import { writeNotifyChoice } from "../lib/attention.js";
 import type { Session } from "../api/types.js";
 import { Shell } from "./Shell.js";
 import { SessionGate } from "../router.js";
@@ -155,6 +156,43 @@ describe("the next thing waiting on you", () => {
     await user.keyboard("{Escape}");
     await user.click(next);
     await waitFor(() => expect(ids).toEqual(["WP-1"]));
+  });
+
+  it("opens a freshly verified browser question in its card without moving Next", async () => {
+    let alert: { onclick: (() => void) | null } | undefined;
+    vi.stubGlobal("Notification", class {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      close() {}
+      constructor() { alert = this; }
+    });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+    writeNotifyChoice("ben", true);
+    try {
+      server.use(waiting([]), http.get("*/auth/session", () => HttpResponse.json(ben)));
+      const ids = opened();
+      const { qc } = await renderPage(<Shell session={ben}><p>app</p></Shell>);
+      await waitFor(() => expect(qc.getQueryData(["inbox", "ben", "badge"])).toBeDefined());
+      const question = attentionItem({
+        kind: "question", title: "Answer WP-1", href: { to: "/packages/$id", id: "WP-1", hash: "question" },
+        question: { package_id: "WP-1", revision: 1, round: 1, run_id: "author-2",
+          asked_at: attentionItem().since, question: "Proceed?", options: [{ label: "Yes" }, { label: "No" }] },
+      });
+      server.use(waiting([question]));
+      await act(() => qc.invalidateQueries({ queryKey: ["inbox"] }));
+      await waitFor(() => expect(alert?.onclick).toBeTypeOf("function"));
+      server.use(waiting([question, items[1]!]));
+      await act(async () => { alert!.onclick!(); });
+      await waitFor(() => expect(ids).toEqual(["WP-1"]));
+      await act(() => qc.invalidateQueries({ queryKey: ["inbox"] }));
+      await screen.findByRole("button", { name: /^Next: Answer WP-1/ });
+    } finally {
+      writeNotifyChoice("ben", false);
+      visibility.mockRestore();
+      focus.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("offers nothing when nothing waits or the Inbox could not be read", async () => {

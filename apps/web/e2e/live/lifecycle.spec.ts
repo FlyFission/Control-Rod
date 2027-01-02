@@ -7,7 +7,7 @@
  * accept (passkey) -> Accepted. Then the dependent package becomes releasable.
  */
 import { expect, test } from "./fixtures.js";
-import { addCard, card, column, decisionsOf, drawer, openCase, SCOPE_REQUEST, signOverride, packages } from "./flows.js";
+import { addCard, card, column, decisionsOf, drawer, openBoard, openCase, SCOPE_REQUEST, showBoard, signOverride, switchFromChatToBoard, packages } from "./flows.js";
 
 test.describe("@functional card lifecycle", () => {
   test("a request goes from a typed line to an accepted package", async ({ page, journal, stack, owner }) => {
@@ -54,10 +54,11 @@ test.describe("@functional card lifecycle", () => {
     await expect(accept).toBeVisible({ timeout: 30000 });
     await accept.click();
     await expect.poll(async () => (await decisionsOf(page, stack, survey)).map((d) => d.kind)).toEqual(["release", "accept"]);
-    await expect(page.getByRole("region", { name: "Decisions" })).toContainText(/Accept, version 1, by/, { timeout: 30000 });
+    await page.getByRole("tab", { name: "Review", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Decisions" }).getByRole("listitem").filter({ hasText: /Accept, version 1, by/ })).toBeVisible({ timeout: 30000 });
     await journal.step("accepted-case");
 
-    await page.goto(stack.url + "/board");
+    await openBoard(page, stack);
     await expect(column(page, "Accepted").locator(".bd-card", { hasText: survey })).toBeVisible({ timeout: 30000 });
     await journal.step("board-accepted");
 
@@ -73,6 +74,14 @@ test.describe("@functional card lifecycle", () => {
     await page.getByRole("button", { name: "Accepted version 1" }).click();
     await expect(page.getByText("Signed with a passkey.")).toBeVisible();
     expect(await journal.step("decisions")).toEqual([]);
+    expect(journal.pageErrors).toEqual([]);
+  });
+
+  test("normal launch opens Chat even without a model, and Code opens the Board", async ({ page, journal, stack }) => {
+    await page.goto(stack.url + "/");
+    await switchFromChatToBoard(page, stack);
+    await showBoard(page);
+    await expect(page.getByRole("button", { name: "+ Quick add" })).toBeVisible();
     expect(journal.pageErrors).toEqual([]);
   });
 });

@@ -78,6 +78,43 @@ describe("PullRequestWatcher", () => {
   // Lets a refresh that was started in the background finish.
   const settle = () => new Promise((r) => setImmediate(r));
 
+  it("refreshes a closed request that reopened and eventually forgets an unconfirmed close", async () => {
+    const { w, tick } = setup([facts("CLOSED"), facts("OPEN"), facts("CLOSED"), new Error("offline")]);
+    expect((await w.watch(url))?.state).toBe("closed");
+    tick(WATCH_FRESH_MS);
+    await w.watch(url);
+    await settle();
+    expect((await w.watch(url))?.state).toBe("open");
+    expect((await w.forCleanup(url))?.state).toBe("closed");
+    tick(WATCH_STALE_MS);
+    await w.watch(url);
+    await settle();
+    expect(await w.watch(url)).toBeUndefined();
+  });
+
+  it("ignores an older background close that arrives after the cleanup read", async () => {
+    let release!: (s: string) => void;
+    const earlier = new Promise<string>((resolve) => { release = resolve; });
+    let calls = 0;
+    const w = new PullRequestWatcher(async () => ++calls === 1 ? earlier : facts("OPEN"));
+    const older = w.watch(url);
+    expect((await w.forCleanup(url))?.state).toBe("open");
+    release(facts("CLOSED"));
+    await older;
+    expect((await w.watch(url))?.state).toBe("open");
+  });
+
+  it("uses a confirmed close, keeps a merge final and never substitutes an old close on error", async () => {
+    const { w, asked } = setup([facts("CLOSED"), "{}", facts("CLOSED"), new Error("offline"), facts("MERGED")]);
+    expect((await w.forCleanup(url))?.state).toBe("closed");
+    expect(await w.forCleanup(url)).toBeUndefined();
+    expect((await w.forCleanup(url))?.state).toBe("closed");
+    expect(await w.forCleanup(url)).toBeUndefined();
+    expect((await w.forCleanup(url))?.state).toBe("merged");
+    expect((await w.forCleanup(url))?.state).toBe("merged");
+    expect(asked).toHaveLength(5);
+  });
+
   it("reads once while fresh, answers the last reading at once while it refreshes, and never reads a merged one again", async () => {
     const { w, asked, tick } = setup([facts("OPEN", [run("IN_PROGRESS")]), facts("MERGED")]);
     expect((await w.watch(url))?.checks).toBe("pending");

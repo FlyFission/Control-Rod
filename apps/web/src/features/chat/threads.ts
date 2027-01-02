@@ -1,6 +1,7 @@
 import { useContext, useMemo } from "react";
 import { loadMode, useMode } from "../../lib/mode.js";
 import { loadProjects, useActiveProject, WorkspaceProjectUser } from "../../lib/projects.js";
+import { resumeKey } from "./restoration.js";
 import { readSession, readString, writeSession, writeString } from "../../lib/storage.js";
 
 export type Origin = { thread: string; turn: string };
@@ -21,7 +22,7 @@ export function useThreadSpace() {
   const mode = useMode();
   const scope = JSON.stringify([mode, project?.id ?? ""]);
   const space = useMemo(() => user ? { user, scope } : undefined, [user, scope]);
-  const resume = user && "cr.resume:" + JSON.stringify([user, mode, project?.id ?? ""]);
+  const resume = resumeKey(user, mode, project?.id);
   return { name: project?.name ?? "Workspace", space, project, mode, resume };
 }
 

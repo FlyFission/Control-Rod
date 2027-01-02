@@ -8,6 +8,7 @@
  */
 import { spawn, execFileSync } from "node:child_process";
 import { chownSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
 import { createServer } from "node:net";
 import { join } from "node:path";
 
@@ -122,18 +123,34 @@ export async function startStack(o) {
   const logs = { api: join(base, "api.log"), daemon: join(base, "daemon.log") };
   const procs = { api: null, daemon: null };
 
-  const launch = (which, cmd, args, e) => {
+  const launch = async (which, cmd, args, e, onOutput) => {
     const u = asUser(as, cmd, args);
     writeFileSync(logs[which], "", { flag: "a" });
     const child = spawn(u.cmd, u.args, { env: e, cwd: base, detached: true, stdio: ["ignore", "pipe", "pipe"], ...u.opts });
     const append = (b) => writeFileSync(logs[which], b, { flag: "a" });
     child.stdout.on("data", append);
     child.stderr.on("data", append);
+    if (onOutput) {
+      child.stdout.on("data", onOutput);
+      child.stderr.on("data", onOutput);
+    }
+    await once(child, "spawn");
     procs[which] = child;
     return child;
   };
   const log = (w) => (existsSync(logs[w]) ? readFileSync(logs[w], "utf8") : "");
-  const exited = (c, ms) => (!c || c.exitCode !== null || c.signalCode !== null ? Promise.resolve() : Promise.race([new Promise((r) => c.once("exit", () => r())), sleep(ms)]));
+  const exited = (child, ms) => {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    return new Promise(resolve => {
+      function done() {
+        clearTimeout(timer);
+        child.off("exit", done);
+        resolve();
+      }
+      const timer = setTimeout(done, ms);
+      child.once("exit", done);
+    });
+  };
   const killGroup = (c, sig) => {
     if (!c?.pid || c.exitCode !== null || c.signalCode !== null) return;
     try { process.kill(-c.pid, sig); } catch { /* gone */ }
@@ -143,7 +160,7 @@ export async function startStack(o) {
   const stack = {
     url, base, home, crhome, repos, env, logs, log, port,
     async startApi() {
-      launch("api", process.execPath, [join(repoRoot, "services/api/dist/server.js")], { ...env, ...(o.apiEnv ?? {}) });
+      await launch("api", process.execPath, [join(repoRoot, "services/api/dist/server.js")], { ...env, ...(o.apiEnv ?? {}) });
       const end = Date.now() + 90_000;
       while (Date.now() < end) {
         if (await fetch(`${url}/health`, { signal: AbortSignal.timeout(15_000) }).then((r) => r.ok, () => false)) return;
@@ -154,18 +171,34 @@ export async function startStack(o) {
     },
     async startDaemon() {
       const denv = (o.daemonEnv ?? ((x) => x))({ ...env, CONTROLROD_API: url });
-      launch("daemon", daemonBin, ["daemon", "--parallel", "2", "--timeout", o.daemonTimeout ?? "6m"], denv);
-      const end = Date.now() + 60_000;
-      while (Date.now() < end && !/daemon started/.test(log("daemon"))) {
-        if (procs.daemon.exitCode !== null) break;
-        await sleep(200);
+      // The log file spans restarts. Only this child's output can establish readiness.
+      let recent = "";
+      let ready = false;
+      const watch = data => {
+        recent += data.toString();
+        if (recent.includes("daemon started")) ready = true;
+        recent = recent.slice(-3000);
+      };
+      const child = await launch("daemon", daemonBin, ["daemon", "--parallel", "2", "--timeout", o.daemonTimeout ?? "6m"], denv, watch);
+      try {
+        const end = Date.now() + 60_000;
+        while (Date.now() < end && child.exitCode === null && child.signalCode === null) {
+          if (ready) return;
+          await sleep(200);
+        }
+        throw new Error(`daemon did not start; log tail:\n${recent}`);
+      } finally {
+        child.stdout.off("data", watch);
+        child.stderr.off("data", watch);
       }
-      if (!/daemon started/.test(log("daemon"))) throw new Error(`daemon did not start; log tail:\n${log("daemon").slice(-3000)}`);
     },
     daemonRunning: () => !!procs.daemon && procs.daemon.exitCode === null && procs.daemon.signalCode === null,
     async killDaemon(sig = "SIGKILL") {
-      killGroup(procs.daemon, sig);
-      await exited(procs.daemon, 10_000);
+      const child = procs.daemon;
+      if (!stack.daemonRunning()) throw new Error("The daemon was not running at the interruption step.");
+      killGroup(child, sig);
+      await exited(child, 10_000);
+      if (child.signalCode !== sig) throw new Error(`Daemon exit by ${sig} was not observed.`);
     },
     async stop({ keep = false } = {}) {
       killGroup(procs.daemon, "SIGTERM");

@@ -1,6 +1,8 @@
-import { Link } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "@tanstack/react-router";
+import { api } from "../api/client.js";
 import { WorkflowEditor } from "../components/WorkflowEditor.js";
-import { useActiveProject } from "../lib/projects.js";
+import { useActiveProject, useProjects } from "../lib/projects.js";
 import { projectSteps } from "../lib/signing.js";
 import { useAgents } from "../lib/useAgents.js";
 
@@ -12,9 +14,16 @@ import { useAgents } from "../lib/useAgents.js";
  */
 export function Workflow() {
   const agents = useAgents();
-  const project = useActiveProject();
-  const packageId =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("package") || undefined : undefined;
+  const activeProject = useActiveProject();
+  const projects = useProjects();
+  const search = useLocation({ select: location => location.searchStr });
+  const packageId = new URLSearchParams(search).get("package") || undefined;
+  const card = useQuery({
+    queryKey: ["package", packageId],
+    queryFn: () => api.packageView(packageId!),
+    enabled: !!packageId,
+  });
+  const project = packageId ? projects.find(p => p.id === card.data?.package.project) : activeProject;
   const checkIn = agents.setup?.check_in ?? "start-and-merge";
   return (
     <div className="place workflow">
@@ -37,6 +46,9 @@ export function Workflow() {
       {agents.loading ? <p className="muted">Looking for agents</p> : (
         <section className="panel" aria-label="Workflow">
           <WorkflowEditor
+            key={packageId ? "card:" + packageId : "project:" + (project?.id ?? "")}
+            planningSeat={agents.setup?.seats.find(s => s.seated)?.runtime ?? null}
+            practice={project?.practice === true}
             rows={agents.rows}
             initialCheckIn={checkIn}
             {...(packageId ? { packageId } : {})}

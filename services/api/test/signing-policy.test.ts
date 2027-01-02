@@ -9,7 +9,7 @@ import { appendEvent } from "../src/events.js";
 import { pullRequestWatcher } from "../src/pr-watch.js";
 import { PR_CLAIM_MS } from "../src/publish-claim.js";
 import { exhaustedAgents } from "../src/usage-limits.js";
-import { publishAccepted, undoLanded } from "../src/work.js";
+import { publishAccepted, undoLanded } from "../src/work-publish.js";
 import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, addOwnPasskey, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 

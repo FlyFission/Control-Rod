@@ -2006,3 +2006,58 @@
 .wfe-advanced-body > :last-child {
   flex-basis: 100%;
 }
+
+/* Run preferences and the recorded card log share the editor's quiet readouts. */
+.wfe-run-preview,
+.wfe-run-log {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-small);
+}
+.wfe-run-preview summary,
+.wfe-run-log summary {
+  cursor: pointer;
+  padding-block: 6px;
+  color: var(--text-2);
+}
+.wfe-run-preview summary strong,
+.wfe-run-list strong,
+.wfe-run-log .wfe-lane-meta strong {
+  color: var(--text);
+}
+.wfe-run-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px 24px;
+}
+.wfe-run-columns h3 {
+  font: 600 var(--fs-chip) var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.wfe-run-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.wfe-run-list > li {
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr);
+  gap: 10px;
+  padding-block: 9px;
+  border-top: 1px solid var(--line);
+  color: var(--text-2);
+}
+.wfe-run-list .mono,
+.wfe-run-log .mono {
+  color: var(--muted);
+  font-size: var(--fs-chip);
+}
+.wfe-run-warning {
+  color: var(--needs);
+  font-weight: 600;
+}
+.wfe-run-log details li + li {
+  margin-top: 10px;
+}

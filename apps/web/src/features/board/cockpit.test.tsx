@@ -26,7 +26,7 @@ function serve(over: Parameters<typeof view>[0] = {}) {
     http.get("*/packages/:id/outputs/*", () => new HttpResponse(DIFF, { headers: { "Content-Type": "text/plain" } })),
     http.get("*/packages/:id", () =>
       HttpResponse.json({
-        ...view({ outputs: [{ path: "notes/a.md", digest: digest("a") }, { path: "patches/x.diff", digest: digest("b") }], runs: [run({})], pre_check: { outcome: "pass", verifier: "v", method: "m", findings: [] } as never, ...over }, { id: "WP-1", title: "Cockpit", status: "in-verification" }),
+        ...view({ outputs: [{ path: "notes/a.md", digest: digest("a") }, { path: "patches/x.diff", digest: digest("b") }], runs: [run({})], pre_check: { package_revision: 0, outcome: "pass", verifier: "v", method: "m", findings: [] } as never, ...over }, { id: "WP-1", title: "Cockpit", status: "in-verification" }),
       }),
     ),
   );
@@ -49,7 +49,16 @@ describe("drawerStep and stepKey", () => {
     expect(refusalReason("in-verification", refused)).toBe("A person verification is required. Record a passing person verification.");
     expect(refusalReason("draft", refused)).toBe("The work is not in a state this action applies to");
     expect(refusalReason("in-verification", [{ command: "release", reason: "wrong state" }])).toBeUndefined();
-    expect(drawerStep(v({ pre_check: { outcome: "fail", verifier: "v", method: "m", findings: [] } as never }), ["return"], undefined).action).toEqual({ kind: "decide", decision: "return" });
+    expect(drawerStep(v({ pre_check: { package_revision: 0, outcome: "fail", verifier: "v", method: "m", findings: [] } as never }), ["return"], undefined).action).toEqual({ kind: "decide", decision: "return" });
+  });
+  it("does not use a past failure or an older active run to choose the next step", () => {
+    const packageNow = pkg({ revision: 1, status: "in-verification" });
+    const failed = { package_revision: 0, outcome: "fail", verifier: "v", method: "m", findings: [] } as never;
+    for (const runs of [[], [run({ status: "running" })], [run({ role: "pre-check", status: "queued", waiting_cause: "independent-runtime" })]]) {
+      const step = drawerStep(v({ package: packageNow, pre_check: failed, runs }), ["return"], "Waiting for this version");
+      expect(step.action).toBeUndefined();
+      expect(step.text).toBe("Waiting for this version.");
+    }
   });
   it("puts an agent's question first, with answering as the step", () => {
     const question = { package_id: "WP-1", revision: 0, round: 1, run_id: "R-ask", asked_at: "2026-12-05T10:00:00Z", question: "Metric or imperial?", options: [{ label: "Metric" }, { label: "Imperial" }], recommended: 0 };
@@ -233,7 +242,7 @@ describe("the drawer, calm", () => {
     let reads = 0;
     serve();
     server.use(
-      http.get("*/packages/:id", () => HttpResponse.json(view({ runs: [run({})], pre_check: { outcome: "pass", verifier: "v", method: "m", findings: [] } as never }, { id: "WP-1", title: "Safety work", status: "in-verification", grade: "safety" } as never))),
+      http.get("*/packages/:id", () => HttpResponse.json(view({ runs: [run({})], pre_check: { package_revision: 0, outcome: "pass", verifier: "v", method: "m", findings: [] } as never }, { id: "WP-1", title: "Safety work", status: "in-verification", grade: "safety" } as never))),
       http.get("*/packages/:id/actions", () => HttpResponse.json([{ command: "accept", label: "Accept", allowed: true, signature: "direct" }])),
       http.get("*/packages/:id/person-verifications", () => (reads++, new HttpResponse(null, { status: 500 }))),
     );

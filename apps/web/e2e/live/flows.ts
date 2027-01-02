@@ -11,7 +11,31 @@ export const SCOPE_REQUEST = "Write the scope of work for replacing pump P-101";
 export const SURVEY = "Field survey summary";
 export const SOW = "Scope of work";
 
+export async function showBoard(page: Page): Promise<void> {
+  // On a new install the first-run guide takes the place of the board columns.
+  const hide = page.getByRole("button", { name: "Hide guide" });
+  const quick = page.getByRole("button", { name: "+ Quick add" });
+  await expect(hide.or(quick).first()).toBeVisible();
+  if (await hide.isVisible()) await hide.click();
+}
+
+/** A document request for / launches Chat. The router maps /board back to / without launching Chat. */
+export async function openBoard(page: Page, stack: Stack): Promise<void> {
+  await page.goto(`${stack.url}/board`);
+  await expect(page).toHaveURL(`${stack.url}/`);
+  await showBoard(page);
+}
+
+/** Follow the Code link only after the default launch has finished. */
+export async function switchFromChatToBoard(page: Page, stack: Stack): Promise<void> {
+  await expect(page).toHaveURL(`${stack.url}/chat`);
+  await expect(page.getByRole("heading", { name: "New chat", exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "Destination" }).getByRole("link", { name: "Code", exact: true }).click();
+  await expect(page).toHaveURL(`${stack.url}/`);
+}
+
 export async function addCard(page: Page, text: string): Promise<void> {
+  await showBoard(page);
   await page.getByRole("button", { name: "+ Quick add" }).click();
   const field = page.getByPlaceholder("What needs doing? Enter adds it");
   await field.fill(text);
@@ -53,7 +77,14 @@ export async function draftPair(page: Page, stack: Stack, tag: string): Promise<
   await expect.poll(async () => (fresh = (await packages(page, stack)).filter((p) => !before.has(p.id))).length, { timeout: 60000 }).toBe(2);
   const survey = fresh.find((p) => p.id.endsWith("-SURVEY"))!.id;
   const sow = fresh.find((p) => p.id.endsWith("-SOW"))!.id;
-  await expect(card(page, survey)).toBeVisible({ timeout: 30000 });
+  // Earlier requests can fill Ready. Expand it if the new survey lands below the fold.
+  const more = column(page, "Ready").getByRole("button", { name: /^Show \d+ more$/ });
+  await page.addLocatorHandler(more, (button) => button.click(), { times: 1 });
+  try {
+    await expect(card(page, survey)).toBeVisible({ timeout: 30000 });
+  } finally {
+    await page.removeLocatorHandler(more);
+  }
   return { survey, sow, request };
 }
 
@@ -79,7 +110,7 @@ export async function openCase(page: Page, stack: Stack, id: string): Promise<vo
 
 /** Waits, re-reading the page, until `text` shows. Runs happen in the daemon, so this is polling a real system. */
 export async function waitForText(page: Page, text: string | RegExp, timeout = 60000): Promise<void> {
-  await expect(page.getByText(text).first()).toBeVisible({ timeout });
+  await expect(page.getByText(text).filter({ visible: true }).first()).toBeVisible({ timeout });
 }
 
 export async function signOverride(page: Page, reason = "Live test: only the scripted runtime is installed on this machine."): Promise<void> {

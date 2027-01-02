@@ -32,6 +32,7 @@ import type { GithubIssue, GithubRepoList, WhereWorkLands, PutOnGithubRequest, P
   AgentSetupView,
   AgentSetupRequest,
   Session,
+  ReplacedCard,
   WorkPackage,
   WorkspaceProject,
   PracticeCard,
@@ -335,6 +336,7 @@ export const api = {
       `/packages/${enc(id)}/preparation/history${before === undefined ? "" : `?before=${before}`}`,
     ),
   packages: () => call<WorkPackage[]>("GET", "/packages"),
+  replacedCards: () => call<ReplacedCard[]>("GET", "/packages/replaced"),
   packageView: (id: string) => call<PackageView>("GET", `/packages/${enc(id)}`),
   /** Saves a draft the caller loaded with `etag`; a stale tag is refused so no edit is lost. */
   updatePackage: (pkg: WorkPackage, etag: string) => callTagged<WorkPackage>("PUT", `/packages/${enc(pkg.id)}`, pkg, { "if-match": etag }),

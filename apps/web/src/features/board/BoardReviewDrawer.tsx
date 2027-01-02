@@ -10,6 +10,7 @@ import { projectDisplayName, useProjects } from "../../lib/projects.js";
 import { versionLabel } from "../../lib/format.js";
 import type { AgentQuestion, DecisionKind, PackageView, Run, WorkPackage } from "../../api/types.js";
 import { AgentPanel, pickRun } from "../../components/AgentPanel.js";
+import { ReplacedLine } from "../../components/ReplacedLine.js";
 import { Blocked, PasskeyHint, ReasonBox, useDecisionSigner, type DecisionSigner } from "../../components/DecisionBar.js";
 import { DrawerOutputs } from "./DrawerOutputs.js";
 import { LiveChanges } from "./LiveChanges.js";
@@ -389,6 +390,7 @@ export function NextStep({ view, step, d, onEdit, onPage = false }: { view: Pack
         <span className="bd-step-dot" aria-hidden="true" />
         {step.text}
       </p>
+      <ReplacedLine packageId={pkg.id} />
       {writing && !onPage && <LiveChanges packageId={pkg.id} run={writing} />}
       {listening && !onPage && <TellAgent key={listening.id} packageId={pkg.id} run={listening} />}
       {step.plain && (

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { canStop } from "../../components/RunLog.js";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ApiError, api } from "../../api/client.js";
-import type { ActionDescriptor, CaptureView, Digest, PersonVerificationEntry, Run, WorkPackage } from "../../api/types.js";
+import type { ActionDescriptor, CaptureView, Digest, PersonVerificationEntry, ReplacedCard, Run, WorkPackage } from "../../api/types.js";
 import { type ColumnId, acceptVerified, blockUnverifiedAccept, boardColumn, needsIndependentCheck, preCheckState, verificationRead } from "../../lib/board.js";
 import { type Kind, kindsOf } from "../../lib/kind.js";
 import { MODE_COPY, useMode } from "../../lib/mode.js";
@@ -10,6 +10,7 @@ import { useLiveStatus } from "../../lib/live.js";
 import { projectContextDefault, resolveContextProfile } from "../../lib/context-profile.js";
 import { type NextLine, hasOtherQualified, nextLine, isNoAgentHold } from "../../lib/next.js";
 import { type CardFacts, cardFactsOf } from "./cardFacts.js";
+import { useReplaced } from "../../lib/replaced.js";
 import { type WaitingOn, waitingOn } from "../../lib/waitingOn.js";
 
 export type BoardCard = {
@@ -97,8 +98,13 @@ export type BoardData = {
   me: string;
   /** Map of project id to project name from admin view. */
   projects: Record<string, string>;
-  /** Cards someone closed: off the board, still one click away under "Closed cards". */
+  /**
+   * Cards someone closed, and stopped cards another card has replaced: off the board, still one click
+   * away under "Closed cards".
+   */
   closed: WorkPackage[];
+  /** For each replaced card: the accepted card that finished its issue. */
+  replaced: ReadonlyMap<string, ReplacedCard>;
 };
 
 /**
@@ -125,7 +131,10 @@ export function useBoardData(): BoardData {
   const admin = useQuery({ queryKey: ["admin"], queryFn: api.admin });
   const capturesQ = useQuery({ queryKey: ["captures"], queryFn: api.captures });
 
-  const visible = (packages.data ?? []).filter((p) => p.status !== "closed");
+  const replacedList = useReplaced();
+  const replaced = new Map(replacedList.map((r) => [r.package_id, r]));
+  const off = (p: WorkPackage) => p.status === "closed" || (p.status !== "accepted" && replaced.has(p.id));
+  const visible = (packages.data ?? []).filter((p) => !off(p));
   const statusOf = new Map((packages.data ?? []).map((p) => [p.id, p.status]));
   const views = useQueries({ queries: visible.map((p) => ({ queryKey: ["package", p.id], queryFn: () => api.packageView(p.id) })) });
   const actions = useQueries({ queries: visible.map((p) => ({ queryKey: ["actions", p.id], queryFn: () => api.packageActions(p.id) })) });
@@ -319,7 +328,8 @@ export function useBoardData(): BoardData {
     agentsRunning: cards.filter((c) => c.runUnderway ?? c.runActive).length,
     me: session.data?.user ?? "",
     projects: Object.fromEntries((admin.data?.projects ?? []).map((p) => [p.id, p.name])),
-    closed: (packages.data ?? []).filter((p) => p.status === "closed"),
+    closed: (packages.data ?? []).filter(off),
+    replaced,
   };
 }
 

@@ -5071,6 +5071,28 @@
         }
       }
     },
+    "/packages/replaced": {
+      "get": {
+        "operationId": "Packages_replaced",
+        "description": "Stopped cards that another card has replaced; they leave the Inbox and stay under Closed cards.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Packages.ReplacedCard"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/packages/{id}": {
       "get": {
         "operationId": "Packages_read",
@@ -23049,6 +23071,32 @@
           }
         },
         "description": "What a qualified checker verified in person (specification 11.5)."
+      },
+      "Packages.ReplacedCard": {
+        "type": "object",
+        "required": [
+          "package_id",
+          "replaced_by",
+          "title",
+          "issue"
+        ],
+        "properties": {
+          "package_id": {
+            "type": "string"
+          },
+          "replaced_by": {
+            "type": "string",
+            "description": "The accepted card that finished the issue, and its title."
+          },
+          "title": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "description": "A stopped card whose GitHub issue another card has since finished. Read from the record each time,\nnever a decision: running the card again brings it back."
       },
       "PersonVerificationEntry": {
         "type": "object",

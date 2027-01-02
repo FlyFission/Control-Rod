@@ -32,6 +32,7 @@ export type VerificationRecord = S["ControlRod.Records.VerificationRecord"];
 export type Finding = S["ControlRod.Records.Finding"];
 export type ScopeDrift = S["ControlRod.Records.ScopeDrift"];
 export type OfficeItem = S["OfficeItem"];
+export type ReplacedCard = S["Packages.ReplacedCard"];
 export type AgentQuestion = S["AgentQuestion"];
 export type AgentFigure = S["AgentFigure"];
 export type ScramEvent = S["ControlRod.Records.ScramEvent"];

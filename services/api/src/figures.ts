@@ -1,6 +1,7 @@
 import type { Db } from "./db/index.js";
 import { isLane } from "./disclosure.js";
 import { inbox } from "./inbox.js";
+import { listReplaced } from "./work.js";
 import { budgetOfHold, budgetStatuses } from "./budgets.js";
 import { callerFor } from "./admin.js";
 import { effectiveLane } from "./markings.js";
@@ -187,10 +188,12 @@ export async function officeFigures(db: Db, cfg: WorkConfig, user: string, prese
   const holdOf = await scramHoldIndex(db);
   const currentRevision = new Map(packages.map((p) => [p.id, p.revision]));
 
+  // A stopped card another card made unnecessary has no agent to draw, as the Inbox no longer lists it.
+  const replaced = new Set((await listReplaced(db, orgId)).map((r) => r.package_id));
   const figures: Json[] = [];
   let hidden = 0;
   for (const p of packages) {
-    if (p.status === "accepted" || p.status === "closed") continue;
+    if (p.status === "accepted" || p.status === "closed" || replaced.has(p.id)) continue;
     const run = runs.get(p.id);
     // No agent at this revision (a draft, or a returned package before its new run): its decision
     // is in the Inbox, counted by inbox_items, not drawn as an agent.

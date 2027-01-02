@@ -77,6 +77,15 @@ it("files a new side chat with its parent, and drops the link when the parent li
   expect(stored["old"]).toEqual({ mode: "software", project: "prj_b" });
 });
 
+it("keeps the parent's own link when a side chat is opened from an unfiled side chat", async () => {
+  rememberThread(here, "side", origin);
+  const stored: Record<string, Filing> = {};
+  places(stored);
+  expect(await fileNewThread(here, "old", { thread: "side", turn: "later" })).toBe(true);
+  expect(stored["side"]?.origin).toEqual(origin);
+  expect(placement(here, "side")?.origin).toEqual(origin);
+});
+
 it("still groups here when the server cannot keep a place", async () => {
   server.use(http.put("*/chat/threads/:id/place", () => HttpResponse.json({ code: "boom", message: "No" }, { status: 500 })));
   rememberThread(here, "main");

@@ -53,7 +53,11 @@ async function handOver(user: string, ids: string[]) {
 /** File a chat that was just opened. Resolves to whether the server kept its project and any link back. */
 export async function fileNewThread(space: Space, id: string, origin?: Origin) {
   try {
-    if (origin && !isFiled(space.user, origin.thread)) await file(space.user, origin.thread, placement(space, origin.thread)?.scope ?? space.scope);
+    if (origin && !isFiled(space.user, origin.thread)) {
+      // The chat it came from can be a side chat itself. A chat is filed once, so its own link goes with it.
+      const parent = placement(space, origin.thread);
+      await file(space.user, origin.thread, parent?.scope ?? space.scope, parent?.origin);
+    }
     // A side chat of a chat filed elsewhere is kept here, without the link.
     const linked = origin && placement(space, origin.thread)?.scope === space.scope ? origin : undefined;
     await file(space.user, id, space.scope, linked);

@@ -1,0 +1,57 @@
+.model-menu-actions, .model-actions, .model-assign, .model-members, .model-members > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-menu-actions { justify-content: space-between; padding: 8px 6px 0; border-top: 1px solid var(--line); }
+.model-defaults { font-size: var(--fs-small); color: var(--text-2); }
+.model-defaults p { line-height: 1.55; margin: 0 0 12px; }
+.model-defaults small { font-size: var(--fs-chip); }
+.model-defaults strong { font-weight: 600; color: var(--text); }
+.model-list { display: grid; gap: 4px; margin-bottom: 18px; }
+.model-list button, .model-role {
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+.model-list button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  cursor: grab;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.model-list button:disabled { opacity: .65; cursor: default; }
+.model-list button span small { display: block; margin-top: 3px; }
+.model-list button:enabled:hover, .model-role[data-picking="true"] { border-color: var(--accent); }
+.model-list button[aria-pressed="true"], .model-role[data-picking="true"]:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+.model-role { position: relative; margin: 8px 0; padding: 12px; background: var(--ground); border-style: dashed; border-color: var(--line-2); }
+.model-role button { font: inherit; color: inherit; padding: 0; background: none; border: none; cursor: pointer; }
+.model-assign { width: 100%; justify-content: space-between; text-align: left; }
+.model-assign::after { content: ""; position: absolute; inset: 0; border-radius: 9px; }
+.model-assign span { font-size: var(--fs-chip); text-align: right; }
+.model-members { margin-top: 8px; flex-wrap: wrap; gap: 5px; }
+.model-members > span { max-width: 100%; background: var(--panel); padding: 0 8px; min-height: 30px; border: 1px solid var(--line); color: var(--text); border-radius: 6px; }
+.model-members small, .model-actions a, .model-role[data-picking="true"] .model-assign span { color: var(--accent); }
+.model-members button { position: relative; font-size: 17px; color: var(--text-2); width: 30px; height: 32px; margin: 0 -8px 0 -6px; }
+.model-members button:hover { color: var(--accent); }
+.model-defaults [role="status"] { min-height: 1.5em; }
+.model-actions { flex-wrap: wrap; margin: 6px 0 10px; }
+.model-actions a { margin-right: auto; }
+.cr-defaults-bar .cr-note-text .link {
+  font: inherit;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  text-decoration: underline;
+  cursor: pointer;
+}

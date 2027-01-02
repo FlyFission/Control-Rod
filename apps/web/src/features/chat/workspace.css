@@ -13,6 +13,7 @@
 .work-resume strong, .work-current { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .work-line { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: var(--fs-small); }
 .work-current { color: var(--text); flex: 1; }
+.work-current .work-change { display: block; white-space: normal; overflow-wrap: anywhere; color: var(--accent); }
 .work-line .chat-menu { flex: none; }
 .work-line .chat-menu summary { border: 0; padding-inline: 4px; min-height: 30px; }
 .work-line .chat-popup { width: min(100%, 430px); }
@@ -46,3 +47,15 @@
 .work-row:hover .work-action { text-decoration: underline; }
 .work-resume details { border-top: 1px solid var(--line); }
 .work-resume { padding-top: 10px; }
+.work-observation {
+  display: grid; gap: 5px; padding: 6px 6px 12px; margin-bottom: 12px;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.work-observation strong { color: var(--text); }
+.work-observation .work-change, .work-resume .work-row strong.work-change { color: var(--accent); font-size: var(--fs-small); }
+
+.work-sample { text-align: left; margin-top: 8px; border-top: 1px solid var(--line); }
+.work-sample summary { cursor: pointer; padding: 12px 0; color: var(--accent); font-weight: 600; }
+.work-sample summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.work-sample small { display: block; color: var(--text-2); margin-bottom: 6px; }
+.work-sample p { margin: 6px 0; line-height: 1.5; }

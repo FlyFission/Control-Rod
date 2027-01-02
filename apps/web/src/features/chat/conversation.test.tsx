@@ -286,20 +286,23 @@ describe("conversation", () => {
     fireEvent.change(input, { target: { value: "A question" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await screen.findByText("The pump");
-    const now = vi.spyOn(Date, "now");
-    const state = vi.spyOn(document, "visibilityState", "get");
-    try {
-      now.mockReturnValue(1_000_000);
-      state.mockReturnValue("hidden");
-      document.dispatchEvent(new Event("visibilitychange"));
-      now.mockReturnValue(1_060_000);
-      state.mockReturnValue("visible");
-      document.dispatchEvent(new Event("visibilitychange"));
-    } finally {
-      now.mockRestore();
-      state.mockRestore();
-    }
-    await finish;
+    // Flush the deferred transcript render triggered by resuming outside React.
+    await act(async () => {
+      const now = vi.spyOn(Date, "now");
+      const state = vi.spyOn(document, "visibilityState", "get");
+      try {
+        now.mockReturnValue(1_000_000);
+        state.mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        now.mockReturnValue(1_060_000);
+        state.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+      } finally {
+        now.mockRestore();
+        state.mockRestore();
+      }
+      await finish;
+    });
     expect(await screen.findByText("The pump held pressure.")).toBeDefined();
     expect(asked).toHaveLength(2);
     expect(asked[1]).toBe("1");

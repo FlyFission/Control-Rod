@@ -856,12 +856,16 @@
   flex: 1;
   min-height: 0;
 }
+/* Wrap the controls together when the Inbox and Not live labels need another row. */
 .shell[data-phone][data-chat] .topbar {
   position: static;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
 }
 .shell[data-phone][data-chat] .topbar .destinations {
-  grid-column: 1;
+  flex: 1 0 auto;
 }
 .shell[data-phone][data-chat] .destinations > a {
   display: grid;
@@ -870,6 +874,7 @@
   padding: 0 7px;
 }
 .shell[data-phone][data-chat] .top-right {
+  flex: none;
   flex-wrap: nowrap;
 }
 .shell[data-phone][data-chat] .phone-waiting {
@@ -892,6 +897,8 @@
 .shell[data-phone][data-chat][data-keyboard] .chat-bottom {
   padding-bottom: 8px;
 }
+/* The Inbox link returns when the keyboard closes. Until then the top bar stays one row tall. */
+.shell[data-phone][data-chat][data-keyboard] .phone-waiting,
 .shell[data-phone][data-chat][data-keyboard] .chat-hint {
   display: none;
 }

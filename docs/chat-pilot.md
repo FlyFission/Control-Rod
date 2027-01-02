@@ -1,6 +1,6 @@
 # Chat
 
-**Scope** · Chat opens by default, including when assistants need setup. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job, and Chat cannot approve, sign, import or change anything.
+**Scope** · Chat opens by default, including when assistants need setup. Ask ChatGPT, Claude, Gemini or a model on this computer, alone or together. A question never starts a job. Chat has no authority to approve or sign work. You can take selected text into a separate Code draft for review.
 
 ## Your assistants
 
@@ -135,7 +135,28 @@ Type `/pair` and press Enter first. Enter the one-time code only at the masked p
 3. Try Council, then open **After reading the others** on a card to see what the second round changed.
 4. Use `/threads` to resume a conversation in the terminal. Use `/code` to see work and `/chat` to return. Never paste a grant in a normal composer.
 5. For a deterministic table lookup in the browser, attach a single pasted source named `sample.tsv`. Use literal tabs, a header with units such as `Length [m]`, and unique keys in column one. Ask for the exact key and column label. The response copies cells directly with row and column references. No assistant is called. Quoted fields and ambiguous row selection are refused.
-6. Use **Write a brief** (`/brief`) to edit a session note and `/export` to review a local text copy. Check it for secrets before saving. Private holds can be withdrawn. No approval, signature or Code import is available through Chat.
+6. Use **Write a brief** (`/brief`) to edit a session note and `/export` to review a local text copy. Check it for secrets before saving. Private holds can be withdrawn. Withdrawing a brief does not recall text already copied elsewhere.
+
+## From an idea to a task in the browser
+
+1. Open the assistant menu beside Send and choose **Model defaults**. Drag a configured assistant to Chat, Council or Deep research. You can also select the assistant and activate the role by touch or keyboard. The first available member leads. Research requires web access. **Save defaults** keeps your choices on this device. **Workflow roles** opens the stage editor.
+2. On a completed answer, choose **Open in Code**. The draft starts with that question. Add the answer or a saved brief for that version if useful. Edit out sensitive details, especially when moving from a local assistant. Other turns and attachments stay behind. Table lookups have no transfer button.
+3. Review the project, repository, data lane and approval steps. For a pull request, choose a repository. In **More settings**, choose a model and drag it onto a role or use **Assign**. Expand the runtime status for the version, login check and executable reported by the runner. This does not verify a billing plan. Saving Code defaults saves the other settings for this mode too.
+4. Cancel to discard the draft, or submit it as new work. The board opens after capture succeeds. The new task has its own lifecycle. Deleting the chat does not delete that task.
+5. **Open task** links an existing task beside the conversation on this device. **Change task** shows the revision, next step and observation time. A notice compares the task to the last time you opened it from Chat during this session. A changed digest means the evidence differs. Only a reviewer can determine what changed and whether it matters. If status is unavailable, wait for fresh information before deciding.
+
+### Repeatable workspace check
+
+In an isolated checkout with the repository's Node and pnpm versions, installed dependencies, generated contracts and Playwright Chromium, run from the repository root on an idle worker.
+
+```sh
+cd apps/web
+WORKSPACE_BENCH=1 pnpm exec playwright test --project=chromium --workers=1 \
+  e2e/chat-workspace.spec.ts e2e/chat-handoff.spec.ts \
+  e2e/chat-council.spec.ts e2e/workflow-agent-drop.spec.ts
+```
+
+The normal Playwright configuration builds the web client, starts a preview on loopback port 4173, refuses an occupied port and stops the preview on exit. Reserve the port for one run per host. The fixtures simulate the API. No provider login, private repository or signing key is needed. The test operator owns the disposable checkout and its test-results directory. Retain the timing lines, browser version and 1440 and 390 pixel captures with the commit under review. Review cancellation, clipboard-free transfer, offline behavior, keyboard assignment and changed evidence before release.
 
 ## Operating limits and recovery
 
@@ -143,7 +164,7 @@ Use one server process. State is stored as private thread, turn, file and hold r
 
 Set `CONTROLROD_CHAT=0` and restart the same reader to disable Chat. For rollback use the original installation with its untouched data. Never run a down migration against user data. Reopen the pilot with its matching reader to mark orphaned runs interrupted. No automatic resubmission occurs.
 
-See [synthetic evidence checks](../tests/chat/README.md). Trusted classification, durable device identity and an approved Code import remain open.
+See [synthetic evidence checks](../tests/chat/README.md). Trusted classification, durable device identity and formal import of a signed artifact remain open. A manually edited Code draft carries no approval or evidence from Chat.
 
 ## In the terminal
 

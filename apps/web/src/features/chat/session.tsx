@@ -8,6 +8,7 @@ import { placement, rememberThread, stillSelected, useThreadSpace, type Space, t
 import { pictureUrl } from "./attach.js";
 import { seatsOf, type Mode } from "./seats.js";
 import { readString, writeString } from "../../lib/storage.js";
+import type { SeenTask } from "./reviewState.js";
 import { checkInterrupted } from "./restoration.js";
 import { chat, resumeTurn, stream, type ChatEvent, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
 
@@ -386,6 +387,7 @@ function useSession() {
   const [memory] = useState(() => ({
     drafts: new Map<string, Draft>(), scroll: new Map<string, number>(), branches: new Map<string, string>(),
     code: { to: "/" as "/", hash: "", search: {} }, chat: "/chat",
+    openedTasks: new Map<string, SeenTask>(),
     cardTabs: new Map<string, string>(),
   }));
   return useMemo(() => ({ caps: probe && !refused && caps.data?.enabled === true ? caps.data : undefined, loading: probe && caps.isPending, memory }),

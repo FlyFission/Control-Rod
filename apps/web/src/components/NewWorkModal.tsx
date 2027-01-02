@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ModelTray } from "./ModelTray.js";
 import { CloseX } from "./CloseX.js";
 import { backdropClose } from "../lib/dismiss.js";
 
@@ -6,7 +7,7 @@ import { suggestBranchName } from "../lib/branch.js";
 import { useActionLock } from "../lib/scramLock.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, explain } from "../api/client.js";
-import type { DataLane, NewCapture, WorkspaceProject } from "../api/types.js";
+import type { DataLane, NewCapture, RuntimeStatus, WorkspaceProject } from "../api/types.js";
 import { CAPTURE_LIMIT } from "../lib/attachments.js";
 import { LOCAL_ONLY, LanePicker } from "./LanePicker.js";
 import { WORKFLOWS, WORKFLOW_DESCRIPTION, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
@@ -63,7 +64,7 @@ interface PrepareSnapshot {
 }
 
 type RuntimeSelectionPatch =
-  | { ecosystem: CliEcosystemId }
+  | { ecosystem: CliEcosystemId; model?: string }
   | { model: string }
   | { reasoning: ReasoningLevel };
 
@@ -71,6 +72,7 @@ interface NewWorkModalProps {
   open: boolean;
   mode: EngineeringMode;
   onClose: () => void;
+  onCaptured?: () => void;
   /** The task and repository typed in the board's prompt bar, filled in when ⚙ opens this dialog. */
   prefill?: NewWorkPrefill | undefined;
 }
@@ -79,12 +81,13 @@ interface NewWorkModalProps {
  * Mode-aware creation modal ("New card" in Software Mode, "New deliverable" in Capital Projects Mode).
  * Capture uses resolved defaults, with repository and runtime overrides in one disclosure.
  */
-export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps) {
+export function NewWorkModal({ open, mode, onClose, onCaptured, prefill }: NewWorkModalProps) {
   // A SCRAM in force for the organization or this project stops new work being captured (section 6.6).
   const copy = MODE_COPY[mode];
   const sidebarProject = useActiveProject();
   const allProjects = useProjects();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const repoPicker = useRef<HTMLSelectElement>(null);
   const objectiveRef = useRef<HTMLTextAreaElement>(null);
   const qc = useQueryClient();
 
@@ -138,11 +141,18 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     stepsAsMet(governing && !LOCAL_ONLY.has(lane) ? projectSteps(governing) : ALL_SIGNED, passkeys, { highConsequence: isHighConsequence(grade) }),
   );
 
+  const handoff = prefill?.fromChat;
   const [objective, setObjective] = useState("");
+  function appendContext(text: string) {
+    setObjective(current => [current.trimEnd(), text].filter(Boolean).join("\n\n"));
+    objectiveRef.current?.focus();
+  }
   const [defaultsNotice, setDefaultsNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const prepareSeqRef = useRef(0);
   const modalSessionRef = useRef(0);
+  // A dismissed handoff may unmount while local workspace preparation is in flight.
+  useEffect(() => () => { modalSessionRef.current += 1; }, []);
   const prevModeRef = useRef(mode);
   const prevOpenRef = useRef(false);
   const appliedProjectIdRef = useRef<string | null>(null);
@@ -230,11 +240,14 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     else { applyDefaults(defaults); setProject(""); }
     setPrefillProjectId(own ? own.id : null);
     setObjective(prefill.objective);
-    setRepo(prefill.repo);
-    setWorkspaceRoot(prefill.folder);
+    // Chat cannot choose a checkout. Keep only the active project's binding.
+    if (!prefill.fromChat || !own) {
+      setRepo(prefill.repo);
+      setWorkspaceRoot(prefill.folder);
+    }
     setBranch("");
     invalidatePrepared();
-    setSettingsOpen(true);
+    setSettingsOpen(!prefill.fromChat);
   }, [open, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const trimmedWorkspaceRoot = workspaceRoot.trim();
@@ -365,6 +378,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
       setDefaultsNotice(null);
       setError(null);
       onClose();
+      onCaptured?.();
     },
     onError: (e, vars) => {
       // A worktree Add made for this capture is removed only on a clear refusal: after a lost reply or
@@ -394,8 +408,8 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
         if (!eco.runnable) return prev;
         return {
           ecosystem: eco.id,
-          model: eco.defaultModel,
-          reasoning: eco.defaultReasoning,
+          model: patch.model ?? eco.defaultModel,
+          reasoning: patch.model ? resolveReasoningForModel(eco.id, patch.model, eco.defaultReasoning) : eco.defaultReasoning,
         };
       }
       if ("model" in patch) {
@@ -568,7 +582,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
     >
       <div className="cr-modal-head">
         <div>
-          <h2 id="new-work-title" className="cr-modal-title">{copy.modalTitle}</h2>
+          <h2 id="new-work-title" className="cr-modal-title">{handoff ? <>Chat <span aria-hidden="true">→</span> Code</> : copy.modalTitle}</h2>
           <p className="small muted" style={{ margin: 0 }}>An agent turns this into a plan. {flowLine}</p>
         </div>
         <CloseX onClose={onClose} />
@@ -579,13 +593,25 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
           <span>{copy.objectiveLabel}</span>
           <textarea
             ref={objectiveRef}
-            rows={3}
+            rows={handoff ? 5 : 3}
             value={objective}
             onChange={(e) => setObjective(e.target.value)}
             placeholder={copy.objectivePlaceholder}
           />
         </label>
 
+        {handoff && <div className="chat-context">
+          <div>
+            {handoff.answer && <button type="button" className="btn small"
+              disabled={objective.includes(handoff.answer)}
+              onClick={() => appendContext(handoff.answer)}>+ Add answer</button>}
+            {handoff.briefs.map((brief, i) => <button type="button" className="btn small" key={i}
+              disabled={objective.includes(brief.body)}
+              onClick={() => appendContext(brief.body)}>+ Add brief · {brief.title}</button>)}
+          </div>
+          <p className="small muted">{handoff.private && <strong>This answer was local. </strong>}
+            Project agents can see the text above. Files and the rest of the conversation stay in Chat.</p>
+        </div>}
         <LanePicker id="new-work-lane" value={lane} onChange={setLane} />
         <section aria-label="Capture defaults" className="cr-defaults-bar small">
           <div style={{ overflowWrap: "anywhere" }}>
@@ -612,7 +638,13 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
             </span>
           )}
           {(preparingOnSubmit || (isPreparing && !settingsOpen)) && <span role="status">Preparing local workspace…</span>}
-          {!repo && mode === "software" && (
+          {!repo && mode === "software" && (handoff ?
+            <span className="cr-note-text">
+              <button type="button" className="link" onClick={() => {
+                setSettingsOpen(true);
+                requestAnimationFrame(() => repoPicker.current?.focus());
+              }}>Choose a repository</button> to work toward a pull request, or continue with documents only.
+            </span> :
             <span className="cr-note-text">No repository chosen, so this ends in documents, not a pull request. Pick one under More settings.</span>
           )}
           {!independent && (
@@ -643,6 +675,7 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
                   <label className="field">
                     <span>Repository (GitHub or Local)</span>
                     <select
+                      ref={repoPicker}
                       aria-label="Repository"
                       value={repo}
                       onChange={(e) => {
@@ -833,23 +866,21 @@ export function NewWorkModal({ open, mode, onClose, prefill }: NewWorkModalProps
 
               <fieldset className="cr-custody-fieldset">
                 <legend className="small">Agent custody</legend>
-                <div className="cr-runtime-grid">
-                  <RuntimePickerCard
-                    title={copy.custodyRoles[0]}
-                    idPrefix="author"
-                    value={author}
-                    checkoutBound={Boolean(repo)}
-                    liveModels={liveModelsByEco[author.ecosystem]}
-                    onChange={(patch) => updateRuntimeSelection("author", patch)}
-                  />
-                  <RuntimePickerCard
-                    title={copy.custodyRoles[1]}
-                    idPrefix="checker"
-                    value={checker}
-                    liveModels={liveModelsByEco[checker.ecosystem]}
-                    onChange={(patch) => updateRuntimeSelection("checker", patch)}
-                  />
-                </div>
+                <ModelTray live={liveModelsByEco} checkout={Boolean(repo)}
+                  assign={updateRuntimeSelection}>
+                  {role => {
+                    const value = role === "author" ? author : checker;
+                    return <RuntimePickerCard
+                      title={copy.custodyRoles[role === "author" ? 0 : 1]}
+                      idPrefix={role}
+                      value={value}
+                      checkoutBound={role === "author" && Boolean(repo)}
+                      liveModels={liveModelsByEco[value.ecosystem]}
+                      runtime={runtimesQuery.data?.runtimes.find(r => r.runtime === value.ecosystem)}
+                      onChange={patch => updateRuntimeSelection(role, patch)}
+                    />;
+                  }}
+                </ModelTray>
                 {independent && (
                   <p className="small muted" style={{ margin: "8px 0 0" }}>
                     Distinct ecosystems (baselines checked at run time).
@@ -923,6 +954,7 @@ function RuntimePickerCard({
   idPrefix,
   value,
   liveModels,
+  runtime,
   onChange,
   checkoutBound = false,
 }: {
@@ -931,6 +963,7 @@ function RuntimePickerCard({
   value: AgentRuntimeSelection;
   checkoutBound?: boolean;
   liveModels?: readonly string[] | undefined;
+  runtime?: RuntimeStatus | undefined;
   onChange: (patch: RuntimeSelectionPatch) => void;
 }) {
   const platform = useAgentPlatform();
@@ -945,6 +978,13 @@ function RuntimePickerCard({
   return (
     <div className="cr-runtime-card">
       <div className="cr-runtime-title">{title}</div>
+      <details className="runtime-info small muted">
+        <summary>{!runtime ? "Status unknown" : runtime.ready ? "Ready" : "Not ready"} · {runtime?.version || "Version unknown"}</summary>
+        {runtime?.reason && <div>{runtime.reason}</div>}
+        <div>{runtime?.login_checked ? "Login checked" : "Login unverified"}</div>
+        <div>Executable · {runtime?.artifact?.path || "Unknown"}</div>
+        {runtime?.artifact && <div className="mono">SHA-256 · {runtime.artifact.digest.value}</div>}
+      </details>
       <label className="field">
         <span>CLI Ecosystem</span>
         <select

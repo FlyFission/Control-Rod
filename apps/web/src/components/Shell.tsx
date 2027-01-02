@@ -35,6 +35,7 @@ import { needsByProject } from "../lib/projects.js";
 import { closeAllPopovers, usePopover } from "../lib/popover.js";
 import { ScramSwitch } from "./ScramSwitch.js";
 import { CommandPalette } from "./CommandPalette.js";
+import { resumeKey } from "../features/chat/restoration.js";
 import { NewWorkModal } from "./NewWorkModal.js";
 import { ProjectModal } from "./ProjectModal.js";
 import { ShortcutHelp } from "./ShortcutHelp.js";
@@ -609,6 +610,14 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const modeProjects = projects.filter((p) => p.mode === mode);
   const modeCopy = MODE_COPY[mode];
   const path = useRouterState({ select: (st) => st.location.pathname });
+  const handoff = newWorkPrefill?.fromChat;
+  const expired = !!handoff && (handoff.scope !== resumeKey(railUser, mode, activeProject?.id) || path !== "/chat/" + encodeURIComponent(handoff.thread));
+  function closeWork() {
+    setNewWorkOpen(false);
+    setNewWorkPrefill(undefined);
+  }
+  useEffect(() => { if (expired) closeWork(); }, [expired]);
+
   const { enabled: chatEnabled, onChat, launching } = useDestinations(path);
   const onBoard = path === "/";
   useEffect(() => setMoreOpen(false), [path]);
@@ -671,6 +680,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   // On a phone, Chat has the whole screen: one top row, the conversation and the composer. Code is one
   // tap away and brings back the bottom bar.
   const phoneChat = phone && onChat && chatEnabled;
+  // Keep the Inbox reachable without advertising a cached count after a failed read or stream drop.
+  const inboxCountUnavailable = inbox.isError || live.status === "unknown" ||
+    (live.droppedAt !== undefined && inbox.dataUpdatedAt <= live.droppedAt);
   // With room for it, Chat keeps its own list of conversations where the Board's places are.
   const chatRail = !phone && onChat && chatEnabled;
   usePhoneViewport(shellRef, phoneChat);
@@ -953,9 +965,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
           </div>}
 
           <div className="top-right">
-            {phoneChat && (needs > 0 || inboxFailed) && (
+            {phoneChat && (needs > 0 || inboxCountUnavailable) && (
               <Link to="/inbox" className="btn small phone-waiting">
-                {inboxFailed ? "Inbox" : `${needs} waiting`}
+                {inboxCountUnavailable ? "Inbox" : `${needs} in Inbox`}
               </Link>
             )}
             {live.status === "unknown" && (
@@ -1091,7 +1103,9 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
       </Group>
 
       <CommandPalette chat={chatEnabled} open={palette} next={nextItem} onClose={() => setPalette(false)} />
-      <NewWorkModal open={newWorkOpen} mode={mode} prefill={newWorkPrefill} onClose={() => { setNewWorkOpen(false); setNewWorkPrefill(undefined); }} />
+      {!expired && <NewWorkModal key={handoff ? "handoff" : "board"} open={newWorkOpen} mode={mode}
+        prefill={newWorkPrefill} onClose={closeWork}
+        onCaptured={() => { if (handoff) void navigate({ to: "/" }); }} />}
       {newProjectOpen && <ProjectModal open={newProjectOpen} defaultMode={mode} onClose={() => setNewProjectOpen(false)} />}
       <ShortcutHelp open={helpOpen} mac={isMac()} onClose={() => setHelpOpen(false)} />
       {panelCard && (

@@ -201,3 +201,43 @@ for (const width of [1440, 390]) test("resume a conversation and its review task
   await expect(page.getByText("Open task", { exact: false }).first()).toBeVisible();
   await expect(link).toHaveCount(0);
 });
+
+for (const width of [1440, 390]) test("choose model defaults without losing offline members at " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("cr.chat-choice")) localStorage.setItem("cr.chat-choice",
+      JSON.stringify({ council: ["claude", "offline", "chatgpt"], challenge: true, web: false }));
+  });
+  await open(page, [], "/chat");
+  const edit = async () => {
+    await page.getByRole("button", { name: /^Assistant ·/ }).click();
+    await page.getByRole("button", { name: "Model defaults" }).click();
+  };
+  await edit();
+  const panel = page.locator(".model-defaults");
+  const gemini = panel.getByRole("button", { name: /^Gemini/ });
+  const chat = panel.getByRole("button", { name: "Assign to Chat" });
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("cr.chat-choice")!));
+  await expect(panel.getByRole("button", { name: /^On this computer/ })).toBeDisabled();
+  await gemini.click();
+  await chat.click();
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  expect((await saved()).chat).toBeUndefined();
+  await edit();
+  if (width === 1440) await gemini.dragTo(chat);
+  else {
+    await gemini.click();
+    await chat.click();
+  }
+  await expect(panel.getByRole("status")).toHaveText("Gemini selected for Chat.");
+  await panel.getByRole("button", { name: /^ChatGPT/ }).press("Enter");
+  await panel.getByRole("button", { name: "Assign to Council" }).press("Enter");
+  await gemini.click();
+  await panel.getByRole("button", { name: "Assign to Deep research" }).click();
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await shot(page, "models-" + width);
+  await panel.getByRole("button", { name: "Save defaults" }).click();
+  expect(await saved()).toEqual({ chat: "gemini", council: ["chatgpt", "claude", "offline"], deep: ["gemini", "claude", "chatgpt"], challenge: true, web: false });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Assistant · Gemini" })).toBeVisible();
+});

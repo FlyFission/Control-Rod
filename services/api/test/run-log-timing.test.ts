@@ -38,7 +38,7 @@ describe.skipIf(!wanted)("the cost of a log append with long lines", () => {
       expect(r.statusCode, r.body).toBe(200);
     }
     const total = performance.now() - started;
-    const stored = (await h.admin.query<{ n: number; bytes: string }>("select cardinality(log) n, (select sum(octet_length(x)) from unnest(log) x) bytes from runs where id = $1", [job.run.id])).rows[0]!;
+    const stored = (await h.admin.query<{ n: number; bytes: string }>("select cardinality(log) n, (select sum(octet_length(x)) from unnest(log) x) bytes from run_log_snapshots where id = $1", [job.run.id])).rows[0]!;
     const sorted = [...times].sort((a, b) => a - b);
     const t0 = performance.now();
     const read = await h.app.inject({ method: "GET", url: `/packages/${(c.json() as { id: string }).id}/runs/${job.run.id}/log`, headers: { cookie } });

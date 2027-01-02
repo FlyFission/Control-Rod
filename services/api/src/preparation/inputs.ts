@@ -1,6 +1,7 @@
 import type { Db, Tx } from "../db/index.js";
 import { digest } from "../kernel.js";
-import { currentPackage, subjectOf } from "../work.js";
+import { currentPackage } from "../package-read.js";
+import { subjectOf } from "../subject-read.js";
 import { Refusal } from "../refusal.js";
 import type { PackageRow, WorkConfig } from "../work-types.js";
 import { requireAuthorOutputs } from "./artifacts.js";

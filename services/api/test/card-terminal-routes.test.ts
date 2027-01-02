@@ -459,10 +459,9 @@ describe("a card's own run in the status bar", () => {
     await h.admin.query("update runs set status = 'stopped' where package_id = $1 and status in ('queued', 'running')", [cardPackage]);
     const body = { id, package_id: cardPackage, role: "author", status: opts.status ?? "running", runtime: { kind: "subscription", provider, model }, ...(opts.trace ? { trace: opts.trace } : {}) };
     await h.admin.query(
-      "insert into runs (id, package_id, package_revision, role, round, status, body, created_at) values ($1, $2, 0, 'author', 1, $3, $4, now() + ($5 || ' seconds')::interval)",
-      [id, cardPackage, body.status, body, String(n * 10)],
+      "insert into runs (id, package_id, package_revision, role, round, status, body, created_at, log) values ($1, $2, 0, 'author', 1, $3, $4, now() + ($5 || ' seconds')::interval, $6::text[])",
+      [id, cardPackage, body.status, body, String(n * 10), opts.log ?? []],
     );
-    if (opts.log) await h.admin.query("update runs set log = $2::text[] where id = $1", [id, opts.log]);
     let seq = 0;
     for (const e of opts.events ?? []) await h.admin.query("insert into run_events (run_id, seq, body) values ($1, $2, $3)", [id, ++seq, { at: new Date().toISOString(), ...e }]);
     return id;
@@ -572,11 +571,12 @@ describe("a live run's model from the first lines of its log", () => {
     expect(seen[0]).toMatch(/log\[1:60\]/);
     expect(seen[0]).not.toMatch(/select\s+(r\.)?log\s+from|select\s+\*/i);
     lines[59] = j({ type: "system", model: "just-in-time" });
-    await h.admin.query("update runs set log = $2::text[] where id = $1", [id, lines]);
-    expect(await liveRunModel(spy, id)).toBe("just-in-time");
+    // Legacy arrays are immutable after 035. Seed the second boundary case on insert.
+    const atLimit = await live("claude", lines);
+    expect(await liveRunModel(spy, atLimit)).toBe("just-in-time");
     // Found once, kept: no second read.
     const before = seen.length;
-    expect(await liveRunModel(spy, id)).toBe("just-in-time");
+    expect(await liveRunModel(spy, atLimit)).toBe("just-in-time");
     expect(seen.length).toBe(before);
   });
 });

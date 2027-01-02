@@ -780,6 +780,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
         t.citations = basis.citations;
         t.depth = basis.depth;
         t.reason = "Second opinion, without the first answer";
+        // What was attached stays with this answer too, so a follow-up to it can still be about the file.
+        if (basis.files?.length) t.files = basis.files;
       } else if (seats) {
         // One assistant is named by the model field. More than one is a panel.
         if (depth === "council" || depth === "deep") t.seats = seats.map((s) => s.id);

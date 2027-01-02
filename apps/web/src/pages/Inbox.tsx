@@ -18,6 +18,7 @@ import { shortDigest } from "../lib/format.js";
 import { severityOf } from "../lib/severity.js";
 import { type InboxGroup, canClose, canRunAgain, groupItems, itemReason, opensInPanel } from "../lib/inboxGroups.js";
 import { type BulkAction, type BulkResult, runBulk } from "../lib/inboxBulk.js";
+import { useNextLikeIt } from "../lib/useNextLikeIt.js";
 import { ScramLockContext, lockedFor } from "../lib/scramLock.js";
 import { CloseX } from "../components/CloseX.js";
 import "./screens.css";
@@ -32,7 +33,6 @@ import "./screens.css";
  */
 export function Inbox() {
   const mode = useMode();
-  const [selectedPkgId, setSelectedPkgId] = useState<string | null | undefined>(undefined);
   const session = useQuery({ queryKey: ["session"], queryFn: api.session });
   const user = session.data?.user ?? undefined;
   const cursorKey = lastSeenKey(user);
@@ -68,6 +68,9 @@ export function Inbox() {
   }
 
   const groups = groupItems(view?.items ?? []);
+  // Settling the open card opens the next one like it; after the last the panel closes.
+  const run = useNextLikeIt(view?.items, groups);
+  const { movedOn } = run;
   const scramLock = useContext(ScramLockContext);
   const qc = useQueryClient();
   const [busy, setBusy] = useState<{ action: BulkAction; n: number; of: number } | null>(null);
@@ -78,9 +81,8 @@ export function Inbox() {
     if (inFlight.current || items.length === 0) return;
     inFlight.current = true;
     setResult(null);
-    setMovedOn(null);
     // Cards about to be handled together are not also open for a decision of their own.
-    setSelectedPkgId(null);
+    run.close();
     try {
       setResult(await runBulk(action, items, scramLock, (n) => setBusy({ action, n, of: items.length })));
     } finally {
@@ -90,40 +92,9 @@ export function Inbox() {
     }
   }
 
-  // When the open card is settled it leaves the Inbox: the next one like it opens, and after the last
-  // the panel closes. `beside` is the open card's group as it was last seen, since the card is gone by then.
-  const selectedMissing =
-    typeof selectedPkgId === "string" &&
-    view !== undefined &&
-    !view.items.some((i) => i.package_id === selectedPkgId);
-  const beside = useRef<AttentionItem[]>([]);
-  const [movedOn, setMovedOn] = useState<{ title: string; left: number } | null>(null);
-  const openGroup = groups.find((g) => g.items.some((i) => i.package_id !== undefined && i.package_id === selectedPkgId));
-
-  useEffect(() => {
-    if (openGroup) beside.current = openGroup.items;
-  });
-  useEffect(() => {
-    if (!selectedMissing) return;
-    const was = beside.current;
-    const at = was.findIndex((i) => i.package_id === selectedPkgId);
-    const still = [...was.slice(at + 1), ...was.slice(0, Math.max(at, 0))].filter(
-      (i) => i.package_id !== selectedPkgId && opensInPanel(i) && view?.items.some((now) => itemKey(now) === itemKey(i)),
-    );
-    const next = still[0];
-    setSelectedPkgId(next?.package_id ?? null);
-    setMovedOn(next ? { title: next.title, left: still.length } : null);
-  }, [selectedMissing, selectedPkgId, view]);
-  useStrayClickGuard(movedOn);
-
-  function open(id: string) {
-    setMovedOn(null);
-    setSelectedPkgId(id);
-  }
-
   // The review drawer is the docked cockpit and covers most of the page at 1440, so it opens only when
   // the person asks to inspect an item, never by itself; the list stays readable until then.
-  const activePkgId = selectedMissing || typeof selectedPkgId !== "string" ? null : selectedPkgId;
+  const activePkgId = run.openId;
 
   // Closing the drawer returns focus to the "Inspect and sign" button that opened it, never to the page body.
   const openedFrom = useRef<string | null>(null);
@@ -190,7 +161,7 @@ export function Inbox() {
               key={g.key}
               group={g}
               activePkgId={activePkgId}
-              onOpen={open}
+              onOpen={run.open}
               onAct={act}
               busy={busy !== null}
               stopped={lockedFor(scramLock, null).why}
@@ -227,10 +198,7 @@ export function Inbox() {
           packageId={activePkgId}
           mode={mode}
           autoFocus
-          onClose={() => {
-            setMovedOn(null);
-            setSelectedPkgId(null);
-          }}
+          onClose={run.close}
         />
       )}
     </div>
@@ -240,30 +208,6 @@ export function Inbox() {
 const itemKey = attentionKey;
 /** Items a group shows before folding the rest under "Show N more". */
 const VISIBLE = 5;
-/** How long after the next card opens by itself a click in it is ignored. */
-const STRAY_CLICK_MS = 1000;
-
-/**
- * The next card opens where the last one's buttons were, so a second click meant for the last card
- * could accept or close this one. For a moment after it opens by itself, a click inside it does nothing.
- */
-function useStrayClickGuard(movedOn: object | null) {
-  useEffect(() => {
-    if (!movedOn) return;
-    const swallow = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || !e.target.closest(".bd-drawer")) return;
-      e.preventDefault();
-      e.stopPropagation();
-    };
-    const stop = () => window.removeEventListener("click", swallow, true);
-    window.addEventListener("click", swallow, true);
-    const timer = window.setTimeout(stop, STRAY_CLICK_MS);
-    return () => {
-      window.clearTimeout(timer);
-      stop();
-    };
-  }, [movedOn]);
-}
 
 const cards = (n: number) => (n === 1 ? "1 card" : `${n} cards`);
 

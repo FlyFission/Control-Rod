@@ -104,7 +104,7 @@ describe("the run log (API-10)", () => {
     const event = { kind: "message", at: new Date().toISOString(), text: "before\u0000after" };
     const r = await asDaemon(`/runner/runs/${job.run.id}/log`, { lines: ["a\u0000b"], label: "x\u0000y", events: [event], events_from: 0 });
     expect(r.statusCode, r.body).toBe(200);
-    const row = (await h.admin.query<{ log: string[]; body: Record<string, unknown> }>("select log, body from runs where id = $1", [job.run.id])).rows[0]!;
+    const row = (await h.admin.query<{ log: string[]; body: Record<string, unknown> }>("select log, body from run_log_snapshots where id = $1", [job.run.id])).rows[0]!;
     expect(row.log).toEqual(["a�b"]);
     expect(row.body.label).toBe("x�y");
     const ev = (await h.admin.query<{ body: { text?: string } }>("select body from run_events where run_id = $1 order by seq", [job.run.id])).rows;
@@ -121,7 +121,7 @@ describe("the run log (API-10)", () => {
       const r = await asDaemon(`/runner/runs/${job.run.id}/log`, { lines });
       expect(r.statusCode, r.body).toBe(200);
     }
-    const log = (await h.admin.query<{ log: string[] }>("select log from runs where id = $1", [job.run.id])).rows[0]!.log;
+    const log = (await h.admin.query<{ log: string[] }>("select log from run_log_snapshots where id = $1", [job.run.id])).rows[0]!.log;
     expect(log.length).toBe(MAX_RUN_LOG_LINES);
     expect(log[0]).toBe(LOG_TRIMMED);
     expect(log[1]).toBe(`line ${5500 - (MAX_RUN_LOG_LINES - 1)}`);

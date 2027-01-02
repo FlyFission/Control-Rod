@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "name": "Phi-3.5 Mini Instruct Q4_K_M", "format": "GGUF", "weightGB": 2.39,
+      "maxContext": 131072, "kvKiB": 384,
+      "source": "bartowski/Phi-3.5-mini-instruct-GGUF",
+      "architecture": "microsoft/Phi-3.5-mini-instruct"
+    },
+    {
+      "name": "Qwen2.5 Coder 7B Instruct Q4_K_M", "format": "GGUF", "weightGB": 4.68,
+      "maxContext": 32768, "kvKiB": 56,
+      "source": "unsloth/Qwen2.5-Coder-7B-Instruct-GGUF",
+      "architecture": "Qwen/Qwen2.5-Coder-7B-Instruct"
+    },
+    {
+      "name": "Qwen2.5 Coder 7B Instruct 4-bit", "format": "MLX", "weightGB": 4.28,
+      "maxContext": 32768, "kvKiB": 56,
+      "source": "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit",
+      "architecture": "Qwen/Qwen2.5-Coder-7B-Instruct"
+    },
+    {
+      "name": "GPT-OSS 20B MXFP4", "format": "GGUF", "weightGB": 12.1,
+      "maxContext": 131072, "kvKiB": 48,
+      "source": "ggml-org/gpt-oss-20b-GGUF",
+      "architecture": "openai/gpt-oss-20b"
+    },
+    {
+      "name": "GPT-OSS 20B MXFP4-Q8", "format": "MLX", "weightGB": 12.1,
+      "maxContext": 131072, "kvKiB": 48,
+      "source": "mlx-community/gpt-oss-20b-MXFP4-Q8",
+      "architecture": "openai/gpt-oss-20b"
+    },
+    {
+      "name": "Qwen3.8 27B oQ4e MTP", "format": "MLX", "weightGB": 17.517,
+      "maxContext": 262144, "kvKiB": 256,
+      "source": "Jundot/Qwen3.8-27B-oQ4e-mtp",
+      "architecture": "Qwen/Qwen3.8-27B"
+    },
+    {
+      "name": "GPT-OSS 120B MXFP4", "format": "GGUF", "weightGB": 63.4,
+      "maxContext": 131072, "kvKiB": 72,
+      "source": "ggml-org/gpt-oss-120b-GGUF",
+      "architecture": "openai/gpt-oss-120b"
+    },
+    {
+      "name": "GPT-OSS 120B MXFP4-Q8", "format": "MLX", "weightGB": 63.4,
+      "maxContext": 131072, "kvKiB": 72,
+      "source": "mlx-community/gpt-oss-120b-MXFP4-Q8",
+      "architecture": "openai/gpt-oss-120b"
+    }
+  ]
+}

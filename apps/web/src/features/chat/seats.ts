@@ -101,11 +101,23 @@ export function cannotTake(mode: Mode, asked: Seat[], seats: Seat[], pictures: n
   };
 }
 
+// The current Chat contract exposes web access. Gemini can search but cannot open pages.
+function researchPreview(seats: Seat[]) {
+  const lead = seats[0]!;
+  const web = seats.filter(s => s.web);
+  const openers = web.filter(s => s.id !== "gemini");
+  const readers = openers.length ? openers : web;
+  const checker = readers.find(s => s.by !== lead.by) ?? readers[0];
+  if (!checker) return "No reviewer available";
+  const role = checker.id === lead.id ? "self-check" : checker.by === lead.by ? "same provider" : "different provider";
+  return `Planned reviewer for ${lead.name}’s report: ${checker.name} (${role}${openers.length ? "" : ", search results only"})`;
+}
+
 /** Where a question goes, in one line beside Send. */
 export function destination(mode: Mode, seats: Seat[], web: boolean, keepsPrivate = false, about = "", text = 0) {
   if (!seats.length) return "";
   const cloud = seats.filter(s => s.place === "cloud");
-  const search = mode === "deep" ? " · searches the web" : web && seats.some(s => s.web) ? " · can search the web" : "";
+  const search = mode === "deep" ? " · searches the web · " + researchPreview(seats) : web && seats.some(s => s.web) ? " · can search the web" : "";
   const held = cloud.length && keepsPrivate ? ", without the private answers above" : "";
   return (cloud.length ? "Goes to " + names(cloud, "by") + " on your plan" + (cloud.length > 1 ? "s" : "") + held : "Stays on this computer") + search + (about ? " · can look into " + about : "") +
     (text > LONG && seats.some(s => s.place === "local") ? " · reads the parts that match your question" : "");

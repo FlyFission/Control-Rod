@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Outlet, RouterProvider, createRootRoute, createRoute, createRouter, createMemoryHistory } from "@tanstack/react-router";
 import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { Chat } from "../../pages/Chat.js";
+import { WorkspaceProjectUser } from "../../lib/projects.js";
+import { ChatRail } from "./Panels.js";
 import { ChatSession } from "./session.js";
 
 afterEach(() => document.head.querySelector('meta[name="controlrod-chat"]')?.remove());
@@ -14,7 +16,7 @@ const table = [seat("chatgpt", "ChatGPT", "OpenAI"), seat("claude", "Claude", "A
   seat("gemini", "Gemini", "Google", { ready: false, note: "Run agy in a terminal and sign in with your plan." }),
   seat("local", "On this computer", "This computer", { place: "local", web: false })];
 
-async function mount(enabled = true, marked = true, seats: unknown[] = table, turns: unknown[] = [], threadId = "t", council?: string[]) {
+async function mount(enabled = true, marked = true, seats: unknown[] = table, turns: unknown[] = [], threadId = "t", council?: string[], rail = false) {
   localStorage.clear();
   if (council) localStorage.setItem("cr.chat-choice", JSON.stringify({ council, web: true }));
   if (marked) {
@@ -32,7 +34,9 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
     http.get("*/chat/threads/t", () => HttpResponse.json({ id: threadId, turns, proposals: [] })),
   );
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const root = createRootRoute({ component: () => <ChatSession><Outlet /></ChatSession> });
+  const root = createRootRoute({ component: () => <WorkspaceProjectUser value="reader">
+    <ChatSession>{rail && <ChatRail />}<Outlet /></ChatSession>
+  </WorkspaceProjectUser> });
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: ["/chat/t"] }),
     routeTree: root.addChildren([
@@ -42,7 +46,7 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
   });
   await router.load();
   render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
-  return Object.assign(probe, { qc });
+  return Object.assign(probe, { qc, router });
 }
 
 describe("conversation", () => {
@@ -395,4 +399,78 @@ describe("selective Council recovery", () => {
     await screen.findByText("Only one answer");
     expect(screen.queryByText("Ask a missing assistant separately")).toBeNull();
   });
+});
+
+it("restores activity only on a fresh frame, then hides it while stopping", async () => {
+  let reader!: ReadableStreamDefaultController<Uint8Array>;
+  let attempts = 0;
+  let finishCancel!: () => void;
+  const cancel = new Promise<void>(resolve => { finishCancel = resolve; });
+  server.use(
+    http.get("*/chat/threads", () => HttpResponse.json({ threads: [{ id: "t", title: "Survey" }] })),
+    http.post("*/chat/threads/t/turns", () => HttpResponse.json({ turnId: "again" })),
+    http.get("*/chat/turns/again", () => HttpResponse.json({ turnId: "again", parentTurnId: null,
+      question: "Continue", model: "ChatGPT", answer: "", state: "running", depth: "auto", seq: 0, citations: [] })),
+    http.get("*/chat/turns/again/events", () => {
+      if (++attempts === 1) return new HttpResponse(
+        'data: {"kind":"delta","seq":1,"turnId":"unrelated","text":"Wrong answer"}\n\n',
+        { headers: { "content-type": "text/event-stream" } });
+      return new HttpResponse(new ReadableStream({ start(controller) { reader = controller; } }),
+        { headers: { "content-type": "text/event-stream" } });
+    }),
+    http.post("*/chat/turns/again/cancel", async () => {
+      await cancel;
+      return HttpResponse.json({ state: "cancelled" });
+    }),
+  );
+  await mount(true, true, table, [], "t", undefined, true);
+  const input = await screen.findByRole("textbox", { name: "Message" });
+  const rail = screen.getByRole("navigation", { name: "Conversations" });
+  fireEvent.change(input, { target: { value: "Continue" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByText("Reconnecting");
+  await waitFor(() => expect(attempts).toBe(2), { timeout: 3000 });
+  expect(rail.textContent).not.toContain("Answering");
+  expect(screen.queryByText("Wrong answer")).toBeNull();
+  reader.enqueue(new TextEncoder().encode(": heartbeat\n\n"));
+  reader.enqueue(new TextEncoder().encode('data: {"kind":"delta","seq":1,"turnId":"again","text":"Recovered"}\n\n'));
+  await screen.findByText("Recovered");
+  expect(rail.textContent).toContain("Answering");
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(rail.textContent).not.toContain("Answering");
+  finishCancel();
+  await screen.findByText(/Stopped · Partial answer/);
+});
+
+it("keeps a pending snapshot when only the history entry changes for the same chat", async () => {
+  const { qc, router } = await mount();
+  const input = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(input, { target: { value: "Keep draft" } });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const session = qc.fetchQuery({ queryKey: ["session"], queryFn: async () => {
+    await gate;
+    return { signed_in: true, user: "reader" };
+  } });
+  server.use(http.get("*/chat/threads/t", () => HttpResponse.json({ id: "t", proposals: [], turns: [
+    { turnId: "new", question: "Updated", answer: "Fresh content", state: "completed", parentTurnId: null,
+      depth: "auto", model: "ChatGPT", seq: 2, citations: [] },
+  ] })));
+  const refresh = qc.refetchQueries({ queryKey: ["chat", "thread", "t"] });
+  const key = router.state.location.state.__TSR_key;
+  await act(async () => { await router.navigate({ hash: "latest" }); });
+  expect(router.state.location.state.__TSR_key).not.toBe(key);
+  release();
+  await Promise.all([session, refresh]);
+  await screen.findByText("Fresh content");
+  expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("Keep draft");
+});
+
+it.each([
+  ["   ", "Question"],
+  ["a".repeat(119) + "👩‍🔬 next", "a".repeat(119) + "👩‍🔬…"],
+])("names a saved turn without splitting a character: %s", async (question, label) => {
+  await mount(true, true, table, [{ turnId: "a", parentTurnId: null, question, answer: "Read this",
+    model: "ChatGPT", depth: "auto", state: "completed", seq: 1, citations: [] }]);
+  await screen.findByRole("article", { name: label });
 });

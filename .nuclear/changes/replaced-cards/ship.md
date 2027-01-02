@@ -1,12 +1,12 @@
 # Ship: Stopped cards leave the Inbox once another card finishes their issue
 
-Release decision: **waiting for the sole maintainer's recorded yes on `spec/`.**
+Release decision: **approved by the owner, 2027-01-01** (the table below); merge on green CI.
 
 ## Signature
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Change `spec/` and merge once CI is green (sole-maintainer sign-off) | pending | pending | pending | pending | pending |
+| Change `spec/` and merge once CI is green (sole-maintainer sign-off), PR 667; `spec/` is unchanged since the question was asked | "Merge these 18 pull requests, each once its checks are green? Protected files: daemon/internal/runner/ in 658, .github/workflows/ in 644 (six files), spec/ in 667." | "Yes, merge all 18 when green" | 2027-01-01 7:49 PM ET (2027-01-02T00:49:27Z) | option the owner pressed on a decision card in the project thread | recorded by the agent; not the maintainer's signature |
 
 ## Rollback and monitoring
 

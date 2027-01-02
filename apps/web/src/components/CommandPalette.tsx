@@ -1,11 +1,15 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ACCEPT_COMMANDS, ACCEPT_WAITS_FOR_VERIFICATION, acceptVerified, blockUnverifiedAccept, needsIndependentCheck } from "../lib/board.js";
 import { api } from "../api/client.js";
 import type { AttentionItem } from "../api/types.js";
-import { type Command, buildCommands, filterCommands } from "../places/commands.js";
+import { type Command, buildCommands, filterCommands, promoteRecent } from "../places/commands.js";
 import { useDestinationMemory } from "../features/chat/session.js";
+import { recentCards } from "../lib/recentCards.js";
+import { useMode } from "../lib/mode.js";
+import { useActiveProject, WorkspaceProjectUser } from "../lib/projects.js";
+import { useLiveStatus } from "../lib/live.js";
 import { PLACES } from "../places/places.js";
 
 const PACKAGE_PATH = /^\/packages\/([^/]+)$/;
@@ -41,7 +45,14 @@ export function CommandPalette({ open, next, onClose, chat = false }: { chat?: b
     return blockUnverifiedAccept(viewed, actions.data, acceptVerified(viewed, verifications));
   }, [actions.data, viewed, verifications]);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  const [selectedId, select] = useState<string>();
+  const viewer = useContext(WorkspaceProjectUser);
+  // Observe SessionGate's read without initiating another identity check.
+  const session = useQuery({ queryKey: ["session"], queryFn: api.session, enabled: false });
+  const verified = session.isSuccess && session.fetchStatus === "idle" && session.data.signed_in && session.data.user === viewer;
+  const mode = useMode();
+  const project = useActiveProject();
+  const live = useLiveStatus();
   const input = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
@@ -59,18 +70,26 @@ export function CommandPalette({ open, next, onClose, chat = false }: { chat?: b
       }),
     [packages.data, packageId, packageActions, admin.data, next, chat],
   );
-  const shown = useMemo(() => filterCommands(commands, chat && /^\/(chat|code)$/i.test(query.trim()) ? query.trim().slice(1) : query), [commands, query, chat]);
-  const current: Command | undefined = shown[Math.min(active, shown.length - 1)];
+  const shown = useMemo(() => {
+    if (query.trim()) return filterCommands(commands, chat && /^\/(chat|code)$/i.test(query.trim()) ? query.trim().slice(1) : query);
+    if (!open || !viewer || !verified || !packages.isSuccess || packages.fetchStatus !== "idle" || live.status !== "live" ||
+        packages.dataUpdatedAt <= (live.droppedAt ?? 0)) return commands;
+    return promoteRecent(commands, recentCards(packages.data, viewer, mode, project, viewed?.id));
+  }, [commands, query, chat, open, viewer, verified, packages.isSuccess, packages.fetchStatus, packages.data,
+      packages.dataUpdatedAt, live.status, live.droppedAt, mode, project, viewed?.id]);
+  // A refresh can reorder the list. Never silently point Enter at a different command.
+  const active = selectedId === undefined ? 0 : shown.findIndex(c => c.id === selectedId);
+  const current = shown[active];
 
   useEffect(() => {
     if (!open) return;
     returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery("");
-    setActive(0);
+    select(undefined);
     input.current?.focus();
     return () => returnTo.current?.focus();
   }, [open]);
-  useEffect(() => setActive(0), [query]);
+  useEffect(() => select(undefined), [query]);
   // A modal keeps focus: anything that would move it outside the palette brings it back to the field.
   useEffect(() => {
     if (!open) return;
@@ -108,11 +127,11 @@ export function CommandPalette({ open, next, onClose, chat = false }: { chat?: b
     switch (e.key) {
       case "ArrowDown":
         e.preventDefault();
-        setActive((i) => (i >= last ? 0 : i + 1));
+        select(shown[active >= last ? 0 : active + 1]?.id);
         break;
       case "ArrowUp":
         e.preventDefault();
-        setActive((i) => (i <= 0 ? Math.max(last, 0) : i - 1));
+        select(shown[active <= 0 ? last : active - 1]?.id);
         break;
       case "Enter":
         e.preventDefault();
@@ -173,7 +192,7 @@ export function CommandPalette({ open, next, onClose, chat = false }: { chat?: b
                   aria-selected={selected}
                   aria-disabled={!c.allowed}
                   className={`palette-option${selected ? " active" : ""}${c.allowed ? "" : " refused"}`}
-                  onMouseMove={() => setActive(shown.indexOf(c))}
+                  onMouseMove={() => select(c.id)}
                   // Pointer use never takes focus from the search field.
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => choose(c)}

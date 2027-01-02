@@ -1,6 +1,6 @@
 # Ship: gaps left in the egress record
 
-Release decision: **pending. The owner has not been asked and has not signed.** Do not merge before the table below is filled.
+Release decision: **approved by the owner, 2027-01-01** (the table below); merge on green CI.
 
 ## Signature
 
@@ -8,7 +8,7 @@ Under [sole-maintainer sign-off](../../../docs/collaboration.md#sole-maintainer-
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 |---|---|---|---|---|---|
-| approve merge: `daemon/internal/runner/` | pending | pending | pending | pending | pending |
+| approve merge of PR 658 at head `b136c490`: `daemon/internal/runner/` | "Merge these 18 pull requests, each once its checks are green? Protected files: daemon/internal/runner/ in 658, .github/workflows/ in 644 (six files), spec/ in 667." The card also said: "658 makes a restricted-lane run fail if it tries to connect anywhere, even to this computer." | "Yes, merge all 18 when green" | 2027-01-01 7:49 PM ET (2027-01-02T00:49:27Z) | option the owner pressed on a decision card in the project thread | recorded by the agent; not the maintainer's signature |
 
 ### Trust surfaces touched
 

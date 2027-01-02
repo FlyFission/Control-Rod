@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { startHarness, signIn, VirtualAuthenticator, ORIGIN, type Harness } from "./harness.js";
+import * as files from "../src/chat/files.js";
 import { geminiSeat } from "../src/chat/gemini.js";
 import { ChatFailure } from "../src/chat/local.js";
 import { firstObject, leadsAway, linksIn, samePage, unlink, type Ask, type Part, type Seat } from "../src/chat/seats.js";
@@ -613,6 +614,37 @@ test("a second opinion gets the same picture, or a refusal when that assistant c
   expect(second.turn.files).toEqual(first.turn.files);
   await ask({ seats: ["beta"], question: "And its color?", parentTurnId: second.turn.turnId }, first.thread);
   expect(asked[0]!.messages[1]!.images).toEqual([picture]);
+});
+
+test.each([
+  { cited: true, text: "Maple marker." },
+  { cited: false, text: "A synthetic passage. ".repeat(4000) + "Maple marker." },
+])("a sibling second opinion recalls only the files it needs and keeps both (cited: $cited)", async ({ cited, text }) => {
+  script = async function* (a) { yield { text: a.id + " replied" }; };
+  const first = await ask({ seats: ["alpha"], pictures: [picture], sources: [{ title: "Notes.txt", text }] });
+  const refs: files.FileRef[] = first.turn.files;
+  expect(refs.map((f) => f.kind)).toEqual(["text", "image"]);
+  expect(first.turn.citations.length > 0).toBe(cited);
+
+  const recall = vi.spyOn(files, "recall");
+  try {
+    const second = await ask({ seats: ["beta"], parentTurnId: null, challengeOf: first.turn.turnId }, first.thread);
+    expect(recall.mock.calls.map(([, turns]) => turns)).toEqual([
+      [{ question: first.turn.question, answer: "", files: cited ? [refs[1]] : refs }],
+    ]);
+    expect(second.turn).toMatchObject({ state: "completed", files: refs, citations: first.turn.citations });
+    const messages = asked[0]!.messages;
+    expect(messages.flatMap((m) => m.images ?? [])).toEqual([picture]);
+    expect(messages.map((m) => m.content).join("").match(/Maple marker/g)).toHaveLength(1);
+    expect(user(asked[0]!).includes("<document ")).toBe(!cited);
+
+    await ask({ seats: ["beta"], parentTurnId: second.turn.turnId, question: "What next?" }, first.thread);
+    expect(recall.mock.calls[1]![1]).toMatchObject([{ files: refs }]);
+    expect(asked[0]!.messages[1]!.images).toEqual([picture]);
+    expect(asked[0]!.messages[1]!.content).toContain(text);
+  } finally {
+    recall.mockRestore();
+  }
 });
 
 test("a sibling second opinion retains the picture and whole document for its own follow-ups", async () => {

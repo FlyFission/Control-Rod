@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { Link, useMatch, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { RetryAnswer } from "../features/chat/RetryAnswer.js";
 import { ContinueWork, TaskShortcut, useResumeKey } from "../features/chat/Workspace.js";
 import { useMedia } from "../lib/useMedia.js";
 import { ApiError } from "../api/client.js";
 import { useOpenNewWork } from "../lib/newWork.js";
 import { useActionLock } from "../lib/scramLock.js";
-import { useMode } from "../lib/mode.js";
-import { useActiveProject } from "../lib/projects.js";
-import { blank, running, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
+import { OriginLink, useRequestFocus } from "../features/chat/ProjectThreads.js";
+import { draftScope, isOrigin, placement, useThreadSpace, type Origin } from "../features/chat/threads.js";
+import { blank, running, sessionRefresh, threadKey, useChat, type About, type Draft } from "../features/chat/session.js";
 import { chat, type Citation, type Turn, type TurnFile } from "../features/chat/client.js";
 import { again as fetchAgain, attach, without, type Attached } from "../features/chat/attach.js";
 import { Chips, Files, FileView } from "../features/chat/Attachments.js";
@@ -17,6 +17,8 @@ import { useVoice } from "../features/chat/Voice.js";
 import { ModelDefaults } from "../features/chat/ModelDefaults.js";
 import { ComposerMenus } from "../features/chat/ComposerMenus.js";
 import { Links, ResearchNotes, SeatAnswers } from "../features/chat/Council.js";
+import { atWork } from "../features/chat/working.js";
+import { WorkingAtom } from "../components/WorkingAtom.js";
 import { cannotTake, chosen, destination, isPrivate, loadChoice, MODES, names, saveChoice, seatsOf, sizeOf, type Mode } from "../features/chat/seats.js";
 import { Answer, branch, CopyAnswer, Looked, References } from "../features/chat/Transcript.js";
 import { Assistants, Brief, History, Panel, Passage, Sources } from "../features/chat/Panels.js";
@@ -35,25 +37,63 @@ const STARTERS: { mode: Mode; text: string }[] = [
   { mode: "council", text: "Should a two-person firm run its own email server?" },
   { mode: "deep", text: "What changed in ASME NQA-1 between the 2019 and 2022 editions?" },
 ];
-export function Chat() {
-  const session = useChat();
-  const { threadId = "" } = useParams({ strict: false });
-  const project = useActiveProject()?.id ?? "";
-  const mode = useMode();
-  const resumeKey = useResumeKey(threadId);
-  if (session?.loading) return <p role="status">Checking Chat availability…</p>;
-  if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
-  const scope = JSON.stringify([mode, project, threadId]);
-  return <Conversation key={scope} thread={threadId} scope={scope} resumeKey={resumeKey} />;
+// Back and Forward restore a copy of history state. Remember the viewer by
+// entry, replacing the record when a new visit reuses that history slot.
+const visitOwners = new Map<number, { key: string | undefined; user: string }>();
+
+function questionLabel(question: string) {
+  const text = question.trim();
+  if (!text) return "Question";
+  if (text.length <= 120) return text;
+  for (const { index } of new Intl.Segmenter().segment(text)) {
+    if (index >= 120) return text.slice(0, index).trimEnd() + "…";
+  }
+  return text;
 }
 
-function Conversation({ thread, scope, resumeKey }: { thread: string; scope: string; resumeKey: string | undefined }) {
+export function Chat() {
+  const session = useChat();
+  const { pathname, params } = useMatch({ strict: false });
+  const threadId = "threadId" in params ? params.threadId : "";
+  const { space } = useThreadSpace();
+  // The destination can arrive before the old match releases its params.
+  // Never assign that thread to the incoming visit or mount its query.
+  const visit = useRouterState({
+    select: s => s.status === "pending" && s.location.pathname !== pathname ? undefined : s.location.state,
+  });
+  const side = visit?.sideChat;
+  const entry = visit && visitOwners.get(visit.__TSR_index);
+  const owner = entry && entry.key === visit?.__TSR_key ? entry.user : undefined;
+  useLayoutEffect(() => {
+    if (visit && threadId && space && !owner) {
+      visitOwners.set(visit.__TSR_index, { key: visit.__TSR_key, user: space.user });
+    }
+  }, [threadId, space, owner, visit]);
+  const pending = !threadId && space && isOrigin(side) && side.user === space.user && side.scope === space.scope ? side : undefined;
+  const saved = threadId && space ? placement(space, threadId) : undefined;
+  const resumeKey = useResumeKey(threadId);
+  if (!visit) return null;
+  if (session?.loading) return <p role="status">Checking Chat availability…</p>;
+  if (!session?.caps?.enabled) return <section><h1>Chat is unavailable</h1><Link to="/">Open the Board</Link></section>;
+  if (threadId && (!space || (owner && owner !== space.user) || (saved && saved.scope !== space.scope))) {
+    return <section><h1>Chat unavailable in this workspace</h1><Link to="/chat">New chat</Link></section>;
+  }
+  const scope = draftScope(space, threadId, pending);
+  return <Conversation key={scope} pathname={pathname} tabOnly={!!saved?.tabOnly}
+    origin={pending ?? saved?.origin} thread={threadId} scope={scope} resumeKey={resumeKey} />;
+}
+
+function Conversation({ thread, scope, resumeKey, origin, tabOnly, pathname }: {
+  thread: string; scope: string; resumeKey: string | undefined; origin: Origin | undefined;
+  tabOnly: boolean; pathname: string;
+}) {
   const { caps, run, memory } = useChat()!;
   const navigate = useNavigate();
   const openWork = useOpenNewWork();
   const workLock = useActionLock();
-  const project = useActiveProject();
+  const { space, project } = useThreadSpace();
   const qc = useQueryClient();
+  const router = useRouter();
   const [checking, setChecking] = useState(false);
   async function check() {
     setChecking(true);
@@ -84,12 +124,31 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
   const [notice, setNotice] = useState("");
   const [, repaintDraft] = useReducer((n: number) => n + 1, 0);
   const snapshot = useQuery({
-    queryKey: threadKey(thread), queryFn: () => chat.read(thread), enabled: !!thread, retry: false,
+    queryKey: threadKey(thread), enabled: !!thread, retry: false,
+    queryFn: async ({ signal }) => {
+      // Focus can refresh the session and this snapshot together. Session
+      // changes cancel the old viewer's queries before any thread read.
+      const refresh = sessionRefresh(qc);
+      if (refresh) await refresh;
+      signal.throwIfAborted();
+      // A new entry for the same thread can share this in-flight query.
+      const latest = router.latestLocation;
+      const owner = visitOwners.get(latest.state.__TSR_index);
+      if (latest.pathname !== pathname ||
+          (owner && owner.key === latest.state.__TSR_key && owner.user !== space?.user)) {
+        throw new DOMException("Chat changed", "AbortError");
+      }
+      return chat.read(thread);
+    },
     staleTime: 0, refetchOnWindowFocus: true,
   });
-  const active = run.view && run.view.thread === thread ? run.view : undefined;
+  const active = run.view && run.view.thread === thread &&
+    (thread || !run.view.draftScope || run.view.draftScope === scope) ? run.view : undefined;
   // Another conversation may still be answering. That holds nothing up here, except while its question is being sent.
   const elsewhere = run.view && !active && running(run.view.turn) ? run.view : undefined;
+  const otherPlacement = space && elsewhere?.thread ? placement(space, elsewhere.thread) : undefined;
+  const otherVisible = atWork(elsewhere) && elsewhere?.projectScope === space?.scope &&
+    (!otherPlacement || otherPlacement.scope === space?.scope);
   const busy = active ? running(active.turn) : !!elsewhere && !elsewhere.turn.turnId;
   // A failed refresh keeps the saved conversation on screen, unless access to it was refused.
   const lost = snapshot.isError && (!snapshot.data ||
@@ -130,6 +189,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     }
   }, [draftKey, scope, memory, head?.turnId, unavailable]);
   const draft = memory.drafts.get(draftKey) ?? blank();
+  const newSideChat = !!origin && !thread && !displayed.length;
+  const sending = !!run.view && running(run.view.turn) && !run.view.turn.turnId;
   const waiting = !!thread && snapshot.isPending && !active;
   const seats = seatsOf(caps);
   const table = draft.sources.length === 1 && /\.tsv$/i.test(draft.sources[0]!.title);
@@ -176,7 +237,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
   }) ?? [] : [];
   const reduced = missing.length > 0 && enough;
   const sendOnce = useRef<HTMLButtonElement>(null);
-  const savedScroll = memory.scroll.get(scope);
+  const [savedScroll] = useState(() => memory.scroll.get(scope));
   const restored = useRef(false);
 
   useEffect(() => {
@@ -209,12 +270,22 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     if (!jump) settle();
     // The keyboard opening on a phone shortens the feed: someone reading the end stays at the end.
     if (jump || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(settle);
+    // A resize can arrive before React commits the scroll handler's hold.
+    // Let the reader's movement win over the initial observer notification.
+    let settledAt = el.scrollTop;
+    const ro = new ResizeObserver(() => {
+      if (el.scrollTop < Math.min(settledAt, el.scrollHeight - el.clientHeight) - 1) return;
+      settle();
+      settledAt = el.scrollTop;
+    });
     ro.observe(el);
     // Formatting lands a moment after the words do, and can make the answer taller.
     for (const child of el.children) ro.observe(child);
     return () => ro.disconnect();
   }, [waiting, displayed.length, head?.turnId, head?.answer, head?.state, head?.citations.length, head?.replies, savedScroll, jump, leaf]);
+
+  useRequestFocus({ thread, feed, displayed, turns, preview: !!preview, ready: snapshot.isSuccess && !snapshot.isFetching,
+    setLeaf, setNotice, setJump });
 
   function hasDraft(d?: Draft) {
     return d && (d.text.length > 0 || d.sources.length > 0 || d.pictures.length > 0 || d.about !== undefined || d.mode !== "chat");
@@ -296,7 +367,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     if (!busy) run.clear();
     if (id) void navigate({ to: "/chat/$threadId", params: { threadId: id } });
     else {
-      if (!thread) update(blank());
+      if (!thread && !origin) update(blank());
       setEdit(undefined);
       void navigate({ to: "/chat" });
     }
@@ -348,6 +419,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
       setNotice("Shorten the question to 8 KiB of text or attach it instead.");
       return;
     }
+    const cleared = blank();
     void run.submit(thread, {
       question: q, parentTurnId: edit ? edit.parentTurnId : head?.turnId || null,
       depth: mode === "chat" ? "auto" : mode,
@@ -357,8 +429,12 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
       ...(draft.sources.length ? { sources: draft.sources } : {}),
       ...(draft.pictures.length ? { pictures: draft.pictures } : {}),
       ...(about ? { about: about.id } : {}),
-    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported, resumeKey);
-    update(blank());
+    }, table ? "Table lookup" : asked.map(s => s.name).join(", "), about ?? undefined, voice.open && readReplies && voice.supported,
+      space ? { ...space, origin, draftScope: scope, resumeKey, restoreDraft() {
+        // A newer edit, including an intentional clear, wins over recovery.
+        if (memory.drafts.get(draftKey) === cleared) memory.drafts.set(draftKey, draft);
+      } } : undefined);
+    update(cleared);
     memory.branches.delete(scope);
     follow.current = "question";
     setLeaf(undefined);
@@ -382,7 +458,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
     void fetchAgain(saved).then(got => settle(got, ""), () => settle({ sources: [], pictures: [] }, "The attachments could not be loaded. Attach them again."));
   }
 
-  const stopButton = <button type="button" className="btn" disabled={run.view?.stopping} onClick={() => void run.stop()}>{run.view?.stopping ? "Stopping…" : "Stop"}</button>;
+  const stopButton = <button type="button" className="btn" disabled={run.view?.stopping} onClick={() => void run.stop()}>{run.view?.stopping ? "Stopping…" : elsewhere ? "Stop other chat" : "Stop"}</button>;
   if (unavailable) return <section><h1>Conversation unavailable</h1>
     {busy && <p>{active ? "Answer in progress" : "Another chat is active"} {stopButton}</p>}
     <button className="btn" onClick={() => void snapshot.refetch()}>Retry</button>{" "}
@@ -406,7 +482,12 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
         if (gap <= 8) setJump(false);
         else if (up || gap > 64) setJump(true);
       }}>
-      {waiting ? <p role="status">Opening conversation…</p> : !displayed.length ?
+      {waiting ? <p role="status">Opening conversation…</p> : newSideChat ?
+        <div className="chat-empty thread-intro">
+          <h2>New side chat</h2>
+          <p id="side-chat-context">The assistant won’t see the original messages or files. This browser saves a link back after you send if storage is available. Drafts stay when you switch chats. Reloading clears them.</p>
+        </div> :
+        !displayed.length ?
         <div className="chat-empty"><ContinueWork open={openThread} ready={seats.some(s => s.ready)}><h2>What would you like to know?</h2>
           {seats.some(s => s.ready) ? <div className="chat-starters">
             {STARTERS.filter(s => s.mode === "chat" || chosen(s.mode, choice, seats).length >= (s.mode === "council" ? 2 : 1)).map(s =>
@@ -423,7 +504,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
           const council = t.depth === "council";
           const kind = council ? "Council" : t.depth === "deep" ? "Deep research" : "";
           const openPlace = t.about?.commit && t.turnId ? (path: string, line: number) => { setPlace({ turn: t.turnId, path, line }); show("Code"); } : undefined;
-          return <article className="chat-turn" key={t.turnId || "pending"}>
+          const sideDraft = hasDraft(memory.drafts.get(draftScope(space, "", { thread, turn: t.turnId })));
+          return <article className="chat-turn" aria-label={questionLabel(t.question)} tabIndex={-1} key={t.turnId || "pending"}>
             <header className="chat-author">You
               {siblings.length > 1 && <select aria-label="Answer version" value={t.turnId} disabled={busy} onChange={e => select(e.target.value)}>
                 {siblings.map((v, i) => <option key={v.turnId} value={v.turnId}>Version {i + 1} · {v.model}</option>)}
@@ -434,7 +516,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
             <Files files={t.files} open={f => { setFile(f); show("Attachment"); }} />
             <header className="chat-author"><span>{kind ? kind + " · " + t.model : t.model || "Assistant"}</span></header>
             <Answer text={t.answer} openPlace={openPlace} />
-            {!complete && <p className="chat-state" role="status">{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
+            {!complete && <p className="chat-state" role="status">{atWork(live) && <WorkingAtom size={24} />}{live?.stopping ? "Stopping…" : t.state === "cancelled" ? "Stopped" :
               t.state === "interrupted" ? "Interrupted" : t.state === "failed" ? live?.status || t.reason || "Failed" : live?.status || "Waiting for the answer"}{t.answer && !running(t) && " · Partial answer"}</p>}
             {live?.error && <p role="alert">{live.error}</p>}
             {t.state === "failed" && !live?.error && !t.lookup && <button className="link" onClick={() => show("Assistants")}>Check assistants</button>}
@@ -454,6 +536,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
               follow.current = "question";
             }} />}
             {!running(t) && <footer className="chat-actions">
+              {space && resumeKey && t.turnId && <button type="button" className="link" disabled={reading || voice.listening || sending}
+                onClick={() => void navigate({ to: "/chat", state: { sideChat: { ...space, thread, turn: t.turnId } } })}>{sideDraft ? "Resume side draft" : "Start side chat"}</button>}
               {t.answer && <CopyAnswer text={t.answer} />}
               {complete && t.answer && voice.supported && <button className="link" type="button"
                 onClick={() => voice.speak(t.answer)}>Listen</button>}
@@ -480,6 +564,9 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
         })}
     </div>
     <div className="chat-bottom">
+      {active?.unsavedLink && <p role="status">Could not save the link in this browser. Sent messages stay in Chat.</p>}
+      {tabOnly && <p role="status">{origin ? "Link back saved only in this tab." : "Project shortcut saved only in this tab."}</p>}
+      {origin && <OriginLink origin={origin} open={openThread} />}
       {thread && snapshot.isSuccess && turns.length > 0 && <TaskShortcut thread={thread} resumeKey={resumeKey} />}
       {jump && busy && <button className="btn small chat-jump" onClick={() => { follow.current = "end"; setJump(false); }}>Jump to latest ↓</button>}
       {!busy && missing.length > 0 && <p role="status" id="council-availability">
@@ -493,7 +580,7 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
         {!!offer.instead.length && <button type="button" className="btn small" onClick={() => { setInstead({ mode, ids: offer.instead.map(s => s.id) }); input.current?.focus(); }}>Ask {names(offer.instead)}</button>}{" "}
         {refused && !!draft.pictures.length && !!draft.sources.length && !cannotTake(mode, asked, seats, 0, own) && <button type="button" className="btn small" onClick={() => { update({ ...draft, ...without(draft, draft.pictures) }); input.current?.focus(); }}>Send the text only</button>}</p>}
       {table && <p className="small">Table lookup · Name one row key in your question.</p>}
-      {elsewhere && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
+      {otherVisible && elsewhere?.thread && <p><Link to={"/chat/" + elsewhere.thread as "/chat"}>Another chat is still being answered</Link></p>}
       {voice.controls}
       {voice.open && voice.supported && <label className="chat-auto-read">
         <input type="checkbox" checked={readReplies} onChange={e => { voice.stop(); if (!e.target.checked) voice.disable(); setReadReplies(e.target.checked); }} />
@@ -506,7 +593,8 @@ function Conversation({ thread, scope, resumeKey }: { thread: string; scope: str
       }} />
       <form className={over ? "chat-compose chat-over" : "chat-compose"} onSubmit={e => { e.preventDefault(); send(); }}>
         <Chips attached={draft} open={() => show("Attached text")} remove={next => update({ ...draft, ...next })} />
-        <textarea aria-label="Message" placeholder={filesOnly ? "Ask about this, or press Send for what matters in it" : mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
+        <textarea aria-label="Message" aria-describedby={newSideChat ? "side-chat-context" : undefined}
+          placeholder={filesOnly ? "Ask about this, or press Send for what matters in it" : mode === "council" ? "Ask the council…" : mode === "deep" ? "What should be researched?" : "Ask anything…"} rows={2} ref={input} autoFocus value={draft.text}
           onPaste={e => {
             const files = [...e.clipboardData.files];
             const text = e.clipboardData.getData("text/plain");

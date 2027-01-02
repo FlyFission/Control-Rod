@@ -336,6 +336,58 @@ describe("BoardView", () => {
     expect(within(stopping).queryByRole("button", { name: /Move to/ })).toBeNull();
   });
 
+  it("only animates the run described by the card, even when several runs share it", async () => {
+    const running = { id: "R", package_revision: 0, role: "author", status: "running", label: "Waiting for a reviewer" };
+    const queued = { id: "Q", package_revision: 0, role: "author", status: "queued" };
+    api({
+      packages: [
+        pkg({ id: "A", title: "Active without timestamp", status: "in-work" }),
+        pkg({ id: "B", title: "Held work", status: "released" }),
+        pkg({ id: "C", title: "Missing dependency", status: "released", depends_on: [{ package_id: "missing" }] }),
+      ],
+      viewOver: {
+        A: { runs: [{ ...running, package_id: "A" }] as PackageView["runs"] },
+        B: { runs: [{ ...running, package_id: "B" }, { ...queued, package_id: "B", waiting_reason: "Paused" }] as PackageView["runs"] },
+        C: { runs: [{ ...queued, package_id: "C" }, { ...running, role: "pre-check", package_id: "C" }] as PackageView["runs"] },
+      },
+    });
+    await renderPage(<Page />);
+    const active = (await screen.findByText("Active without timestamp")).closest("article")!;
+    expect(await within(active).findByRole("img", { name: "Agent running" })).toBeTruthy();
+    const held = (await screen.findByText("Held: Paused")).closest("article")!;
+    const dependent = (await screen.findByText(/Starts once the card it needs/)).closest("article")!;
+    expect.soft(held.querySelector(".atom")).toBeNull();
+    expect(dependent.querySelector(".atom")).toBeNull();
+  });
+
+  it.each(["pending", "failed", "qualified"])("keeps the atom off a human review when eligibility is %s", async state => {
+    api({ packages: [pkg({ id: "WP-S", title: "Review", grade: "safety", status: "in-verification" })],
+      originators: { "WP-S": ["ana"] }, runs: { "WP-S": "running" } });
+    let release!: () => void;
+    const hold = new Promise<void>(resolve => { release = resolve; });
+    server.use(
+      http.get("*/office", () => HttpResponse.json([{ id: "o1", kind: "accept", package_id: "WP-S", package_revision: 0 }])),
+      http.get("*/admin", async () => {
+        if (state === "pending") await hold;
+        if (state === "failed") return new HttpResponse(null, { status: 403 });
+        return HttpResponse.json({ members: [{ id: "b", user_name: "ben", status: "active" }],
+          registry: { qualifications: [{ member_id: "b", version: 1, roles: ["checker"], grades: ["safety"], disciplines: [] }] } });
+      }),
+    );
+    try {
+      await renderPage(<Page />);
+      const card = (await screen.findByText("Review")).closest("article")!;
+      const expected = state === "pending" ? "Checking what is next" : state === "failed" ? "Cannot tell who can verify" : "Waiting for a reviewer";
+      await waitFor(() => {
+        expect(card.dataset["tone"]).toBe("wait");
+        expect(card.querySelector(".bd-next")?.textContent).toContain(expected);
+      });
+      expect(card.querySelector(".atom")).toBeNull();
+    } finally {
+      release();
+    }
+  });
+
   it("turns the run spinner only for a run that is running, never for a queued or held one", async () => {
     api({
       packages: [

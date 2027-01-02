@@ -20,6 +20,7 @@ import { ALL_SIGNED, DEFAULT_SIGNING_PRESET, projectSteps, signingPreset, stepsA
 import { usePasskeySetting } from "../lib/passkeySetting.js";
 import { writeSession } from "../lib/storage.js";
 import { setupRequest, useAgents } from "../lib/useAgents.js";
+import { LocalModelGuide } from "./LocalModelGuide.js";
 import "./screens.css";
 
 /**
@@ -102,6 +103,8 @@ export function Setup() {
           </InstrumentFrame>
         )}
       </section>
+
+      <LocalModelGuide />
 
       <section className="panel" aria-labelledby="setup-checkin-title">
         <h2 id="setup-checkin-title">2. When should we check with you?</h2>

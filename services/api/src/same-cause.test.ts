@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { causeKey, noteSameCause } from "./same-cause.js";
+import { causeKey, clip, noteSameCause } from "./same-cause.js";
 
 const failed = (id: string, detail: string) => ({ kind: "unfinished", package_id: id, detail });
 
@@ -26,5 +26,18 @@ describe("same cause", () => {
 
   it("keys on the words, not digests", () => {
     expect(causeKey("Run failed: digest abcdef1234 at 12")).toBe(causeKey("Run failed: digest 99aa00ffee at 7"));
+  });
+
+  it("groups by how the failure starts, and never says a sentence after half a word", () => {
+    const start = "Run failed: " + "the project's tests already fail on the base commit ".repeat(4);
+    const out = noteSameCause([failed("A", clip(`${start} output of alpha ${"word ".repeat(100)}`, 500)), failed("B", clip(`${start} output of beta ${"word ".repeat(100)}`, 500))]);
+    expect(out[0]!.detail).toMatch(/word… The same reason stopped 1 other card/);
+  });
+
+  it("clips at a whole word and says so", () => {
+    expect(clip("Fix the base", 12)).toBe("Fix the base");
+    expect(clip("Fix the base or this", 10)).toBe("Fix the…");
+    expect(clip("Fix the base or this", 12)).toBe("Fix the base…");
+    expect(clip("x".repeat(30), 10)).toBe("x".repeat(10) + "…");
   });
 });

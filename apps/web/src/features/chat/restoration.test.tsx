@@ -60,12 +60,23 @@ it.each(["running", "interrupted", "cancelled", "completed", "failed", "denied"]
     expect(start).not.toHaveBeenCalled();
   });
 
-it.each([{ user: "" }, { user: "different" }, { model: "" }])(
-  "skips restoration with no scoped pointer or assistant %j", async options => {
+// Chat stays closed until someone is signed in, so that launch lands on the Board.
+it.each([{ user: "", lands: "/" }, { user: "different", lands: "/chat" }, { model: "", lands: "/chat" }])(
+  "skips restoration with no scoped pointer or assistant %j", async ({ lands, ...options }) => {
     const { router, read } = launch("running", options);
-    await waitFor(() => expect(router.state.location.pathname).toBe("/chat"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe(lands);
+      expect(router.state.location.searchStr).toBe("");
+    });
     expect(read).not.toHaveBeenCalled();
   });
+
+it("does not reopen a chat that is filed under another project", async () => {
+  localStorage.setItem("cr.thread.v1:" + JSON.stringify(["reader", "abc"]), JSON.stringify({ scope: '["software","p2"]' }));
+  const { router, read } = launch("running");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/chat"));
+  expect(read).not.toHaveBeenCalled();
+});
 
 it.each(["/chat/other", "/?launch=1#runs", "/?launch=1&card=xyz"])("keeps explicit destination %s", async entry => {
   const { router, read } = launch("running", { entry });

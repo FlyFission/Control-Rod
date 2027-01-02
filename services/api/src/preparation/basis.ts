@@ -6,7 +6,7 @@ import { realpath, stat } from "node:fs/promises";
 import { resolve, relative, isAbsolute } from "node:path";
 import type { Db, Tx } from "../db/index.js";
 import { digest } from "../kernel.js";
-import { currentPackage } from "../work.js";
+import { currentPackage } from "../package-read.js";
 import { Refusal } from "../refusal.js";
 import type { WorkConfig } from "../work-types.js";
 import { rawSha256 } from "./raw-digest.js";

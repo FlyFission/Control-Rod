@@ -577,6 +577,8 @@ test("the status bar shows the card run's model, tokens and usage wide, and shed
   // Phone: the agent's name stays whole, and what gives way gives way in the stated order.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(bar).not.toContainText("5h 42%");
+  // Usage disappears before the remaining pieces finish adapting to the narrower bar.
+  await expect.poll(() => barState(page)).toMatchObject({ fits: true, text: expect.stringContaining("Claude Code · running") });
   const phone = await barState(page);
   expect(phone.fits).toBe(true);
   // Only the branch's name may be cut (with an ellipsis, its changes marker kept); the agent never is.

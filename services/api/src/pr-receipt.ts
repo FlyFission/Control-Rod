@@ -735,7 +735,8 @@ export function checkBundleReceiptBinding(
   ]
     .filter(Boolean)
     .join(", ");
-  return { summary: `Acceptance link holds (${detail}).` };
+  const scope = resolved.standalone ? " The standalone check's criteria, checker and verdict are outside this acceptance." : "";
+  return { summary: `Acceptance link holds (${detail}). This offline check does not read the current issue or base branch.${scope}` };
 }
 
 /**

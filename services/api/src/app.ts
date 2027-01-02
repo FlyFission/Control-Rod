@@ -694,7 +694,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   preparationRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { id: string }).id), auth);
   repoRoutes(app, person, () => checkoutsHeld(db));
   grantRoutes(app, db, cfg, (req) => packageUser(req, (req.params as { packageId: string }).packageId));
-  const chat = opts.chat;
+  // Chat may show its owner what is running and read the repositories they pick.
+  const chat = opts.chat && { work: { inbox: inboxShared, repos: (org: string) => listLocalRepos(db, org) }, ...opts.chat };
   if (chat) app.register(async scoped => chatRoutes(scoped, db, chat, ajv), { prefix: "/chat" });
   else app.get("/chat/capabilities", async () => ({enabled:false,model:"",challenge:false}));
   workflowRoutes(app, db, cfg.root, async (req) => callerFor(db, await person(req)));

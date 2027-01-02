@@ -26,6 +26,7 @@ const Explore = lazyRouteComponent(() => import("./pages/Explore.js"), "Explore"
 const CardView = lazyRouteComponent(() => import("./features/card/CardView.js"), "CardView");
 const Packages = lazyRouteComponent(() => import("./pages/Packages.js"), "Packages");
 const Policies = lazyRouteComponent(() => import("./pages/Policies.js"), "Policies");
+const DecisionLogPage = lazyRouteComponent(() => import("./features/decisions/DecisionLogPage.js"), "DecisionLogPage");
 const Records = lazyRouteComponent(() => import("./pages/Records.js"), "Records");
 const Registers = lazyRouteComponent(() => import("./pages/Registers.js"), "Registers");
 const AgentsRoster = lazyRouteComponent(() => import("./pages/AgentsRoster.js"), "AgentsRoster");
@@ -119,6 +120,7 @@ const routes = [
   createRoute({ getParentRoute: () => rootRoute, path: "/usage", component: Usage }),
   createRoute({ getParentRoute: () => rootRoute, path: "/control-room", component: ControlRoom }),
   createRoute({ getParentRoute: () => rootRoute, path: "/terminals", component: Terminals }),
+  createRoute({ getParentRoute: () => rootRoute, path: "/decisions", component: DecisionLogPage }),
   createRoute({ getParentRoute: () => rootRoute, path: "/records", component: Records }),
   createRoute({ getParentRoute: () => rootRoute, path: "/policies", component: Policies }),
   createRoute({ getParentRoute: () => rootRoute, path: "/settings/subscriptions", beforeLoad: () => { throw redirect({ to: "/agents" }); } }),

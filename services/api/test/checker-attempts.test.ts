@@ -558,6 +558,10 @@ describe("sticky checker fails", () => {
     )).rows[0]?.deliverable_digest;
     expect(pinned).toBe(oldDigest);
     expect((await asOwner("GET", `/packages/${id}`)).json().pre_check).toBeUndefined();
+    // Prove the writer refuses the old pass too, even with a fresh signature on the new revision.
+    const premature = await decide(id, "accept", 1);
+    expect(premature.statusCode, premature.body).toBe(409);
+    expect(premature.json().code).toBe("missing-pre-check");
     await settleOpenRuns();
   });
 
@@ -1039,7 +1043,7 @@ describe("sticky checker fails", () => {
       expect(listed?.counts_as).toBe("inconclusive");
       expect(listed?.outcome).not.toBe("pass");
       expect((await h.admin.query("select 1 from verifications where run_id = $1", [job.run.id])).rowCount).toBe(0);
-      expect((await h.admin.query<{ log: string[] }>("select log from runs where id = $1", [job.run.id])).rows[0]?.log).toContain("still checking");
+      expect((await h.admin.query<{ log: string[] }>("select log from run_log_snapshots where id = $1", [job.run.id])).rows[0]?.log).toContain("still checking");
       expect((await h.admin.query("select 1 from outputs where run_id = $1 and name = 'notes.txt'", [job.run.id])).rowCount).toBe(1);
       expect(await reserved()).toEqual(["reserved"]);
     } finally {

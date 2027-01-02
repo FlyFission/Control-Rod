@@ -33,6 +33,7 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
     by: "Anthropic",
     place: "cloud",
     web: true,
+    pictures: true,
     async status() {
       const program = findProgram("claude");
       if (!program) return { ready: false, note: "Install Claude Code on this computer, then sign in." };
@@ -61,14 +62,24 @@ export function claudeSeat(home: string, model = "sonnet"): Seat {
         if (!(await plan(program, work.path).catch(() => false)))
           throw new ChatFailure("Run claude in a terminal and sign in with your Claude plan.");
         signal.throwIfAborted();
+        // Pictures go in front of the words, in order, each under its name.
+        const images = messages.flatMap((m) => m.images ?? []);
+        const content = [
+          ...images.flatMap((i) => [
+            { type: "text", text: `Picture: ${i.title}` },
+            { type: "image", source: { type: "base64", media_type: i.type, data: i.data } },
+          ]),
+          { type: "text", text: transcript(messages) },
+        ];
         const events = jsonLines(
           {
             name: NAME,
             program,
             signal: AbortSignal.any([signal, stop.signal]),
-            input: transcript(messages),
+            input: images.length ? JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n" : transcript(messages),
             args: [
               "-p",
+              ...(images.length ? ["--input-format", "stream-json"] : []),
               "--output-format", "stream-json",
               "--verbose",
               "--include-partial-messages",

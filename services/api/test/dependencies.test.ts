@@ -22,6 +22,8 @@ import { WORKFLOW_SPECS_DOWN_SQL } from "../src/db/migrations/029-workflow-specs
 import { CONTROL_ROOM_V2_DOWN_SQL } from "../src/db/migrations/030-control-room-v2.js";
 import { EVENT_SUBJECT_INDEX_DOWN_SQL } from "../src/db/migrations/031-event-subject-index.js";
 import { CHAT_DOWN_SQL } from "../src/db/migrations/033-chat.js";
+import { RUN_LOG_CHUNKS_DOWN_SQL } from "../src/db/migrations/035-run-log-chunks.js";
+import { CHAT_FILES_DOWN_SQL } from "../src/db/migrations/034-chat-files.js";
 import { RUN_LOG_TOTAL_DOWN_SQL } from "../src/db/migrations/032-run-log-total.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, daemonHeaders, signIn, startHarness } from "./harness.js";
 
@@ -123,6 +125,8 @@ describe("editing a draft", () => {
 describe("migration 013", () => {
   it("classifies design inputs that named a package before it as dependencies, and later revisions inherit them", async () => {
     // Later migrations come off first, as a real rollback would take them.
+    await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+    await h.admin.query(CHAT_FILES_DOWN_SQL);
     await h.admin.query(CHAT_DOWN_SQL);
     await h.admin.query(RUN_LOG_TOTAL_DOWN_SQL);
     await h.admin.query(EVENT_SUBJECT_INDEX_DOWN_SQL);

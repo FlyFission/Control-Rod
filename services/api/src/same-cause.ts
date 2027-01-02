@@ -5,13 +5,23 @@
 
 /** The failure with what differs from card to card (ids, digests, numbers, temp names) taken out. */
 export function causeKey(detail: string): string {
+  // The start names the cause. What follows may be output that differs from card to card.
   return detail
+    .slice(0, 212)
     .toLowerCase()
     .replace(/[0-9a-f]{6,}/g, "#")
     .replace(/\d+/g, "#")
     .replace(/\s+/g, " ")
     .replace(/[.\s]+$/, "")
     .trim();
+}
+
+/** At most `max` characters, ending at a whole word, with an ellipsis when something was left out. */
+export function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const words = cut.replace(/\s+\S*$/, "");
+  return `${(/\s/.test(text[max]!) || words.length < max / 2 ? cut : words).trimEnd()}…`;
 }
 
 /**
@@ -25,7 +35,7 @@ export function noteSameCause<T extends { kind?: unknown; detail?: unknown }>(it
   return items.map((it) => {
     const others = failed(it) ? (counts.get(causeKey(String(it.detail))) ?? 1) - 1 : 0;
     if (others < 1) return it;
-    const said = String(it.detail).replace(/[.\s]*$/, ".");
+    const said = String(it.detail).replace(/(…?)[.\s]*$/, (_, more: string) => more || ".");
     return { ...it, detail: `${said} The same reason stopped ${others === 1 ? "1 other card" : `${others} other cards`}, so one fix clears ${others === 1 ? "both" : "them all"}.` };
   });
 }

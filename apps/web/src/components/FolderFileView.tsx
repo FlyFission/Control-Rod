@@ -21,7 +21,7 @@ export function folderFileScreen(packageId: string, path: string, line: number):
 }
 
 /** Colours for the file's lines, line by line, once the highlighter has them; plain until then. */
-function useLineTokens(lines: readonly string[] | undefined, lang: string | undefined, chars: number) {
+export function useLineTokens(lines: readonly string[] | undefined, lang: string | undefined, chars: number) {
   const [tokens, setTokens] = useState<HighlightToken[][] | undefined>(undefined);
   useEffect(() => {
     setTokens(undefined);

@@ -194,6 +194,18 @@ describe("pnpm cr verify", () => {
     expect((await verifyBundleText(JSON.stringify(edited))).lines[0]).toContain("event 3 does not match its digest");
   });
 
+  it("limits a standalone match to recorded work even if the criteria change under the same diff", async () => {
+    const proof = JSON.stringify(build(mkSpecs(true)));
+    for (const criteria of ["1".repeat(64), "2".repeat(64)]) {
+      const metadata = { standalone: true, package_id: "PR-42", revision: 1, head_sha: headA, diff_sha256: diffA, criteria_sha256: criteria, outcome: "pass" };
+      const receiptText = `<!-- controlrod-check-binding: ${JSON.stringify(metadata)} -->\n${SA}`;
+      const result = await verifyBundleText(proof, { receiptText });
+      expect(result.code, result.lines.join("\n")).toBe(0);
+      expect(result.lines.join("\n")).toContain("This offline check does not read the current issue or base branch.");
+      expect(result.lines.join("\n")).toContain("The standalone check's criteria, checker and verdict are outside this acceptance.");
+    }
+  });
+
   it("rejects a proof accepted on revision A when verified against an Action receipt for revision B", async () => {
     const proofA = build(mkSpecs(true));
     const proofNoHead = build(mkSpecs(false));

@@ -65,3 +65,10 @@ test("invalid seat switches never restore cloud defaults", () => {
     expect(chatSettings(home, {})).toBeUndefined();
   }
 });
+
+test("a model on this computer takes pictures only when the owner says it can see", () => {
+  const sees = () => chatSettings(home, {})!.seats!.filter((s) => s.pictures).map((s) => s.id);
+  expect(sees()).toEqual(["chatgpt", "claude"]);
+  writeFileSync(join(home, "chat.json"), JSON.stringify({ pictures: true, model: "a", challenger: "b" }));
+  expect(sees()).toEqual(["chatgpt", "claude", "local", "local-2"]);
+});

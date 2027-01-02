@@ -712,7 +712,6 @@ export function BoardView() {
               next={x.next}
               column={x.column}
               stream={data.status}
-              runRunning={x.runRunning === true}
               {...(x.author ? { author: x.author } : {})}
               {...(x.checker ? { checker: x.checker } : {})}
               {...(x.facts ? { facts: x.facts } : {})}

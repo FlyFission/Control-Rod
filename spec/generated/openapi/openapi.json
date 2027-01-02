@@ -2853,6 +2853,241 @@
         ]
       }
     },
+    "/chat/files/{id}": {
+      "get": {
+        "operationId": "Chat_file",
+        "description": "The stored content of one attachment, for the person who attached it.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ChatBrowser": []
+          },
+          {
+            "ChatDevice": []
+          }
+        ]
+      }
+    },
+    "/chat/places": {
+      "get": {
+        "operationId": "Chat_places",
+        "description": "What the owner of this computer can pick. Empty for anyone else.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "places": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Chat.ChatPlace"
+                      },
+                      "maxItems": 201
+                    }
+                  },
+                  "required": [
+                    "places"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ChatBrowser": []
+          },
+          {
+            "ChatDevice": []
+          }
+        ]
+      }
+    },
     "/chat/proposals/{id}/withdraw": {
       "post": {
         "operationId": "Chat_withdraw",
@@ -2979,6 +3214,113 @@
             "application/json": {
               "schema": {
                 "type": "object"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ChatBrowser": []
+          },
+          {
+            "ChatDevice": []
+          }
+        ]
+      }
+    },
+    "/chat/status": {
+      "get": {
+        "operationId": "Chat_status",
+        "description": "What is running, what is done and what needs the owner, from recorded facts. No assistant is asked.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Chat.ChatStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -4012,6 +4354,142 @@
               "text/event-stream": {
                 "schema": {
                   "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ChatBrowser": []
+          },
+          {
+            "ChatDevice": []
+          }
+        ]
+      }
+    },
+    "/chat/turns/{id}/page": {
+      "get": {
+        "operationId": "Chat_page",
+        "description": "The lines behind a place named in an answer. Files that usually hold secrets are refused.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "explode": false
+          },
+          {
+            "name": "line",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 1
+            },
+            "explode": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Chat.ChatPage"
                 }
               }
             }
@@ -14459,6 +14937,27 @@
         },
         "description": "The capture request and its limits are defined once, in work.tsp (CaptureRequest, CaptureLimits)."
       },
+      "Chat.ChatAbout": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          }
+        }
+      },
       "Chat.ChatAttempt": {
         "type": "object",
         "required": [
@@ -14531,6 +15030,13 @@
               },
               "challenge": {
                 "type": "boolean"
+              },
+              "work": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ],
+                "description": "This person may let assistants look into their work and repositories."
               },
               "seats": {
                 "type": "array",
@@ -14690,6 +15196,42 @@
       "Chat.ChatExchange": {
         "type": "object"
       },
+      "Chat.ChatFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "type",
+          "size"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image"
+            ]
+          },
+          "type": {
+            "type": "string",
+            "description": "Media type of the stored content."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0,
+            "description": "Characters of a text, bytes of a picture."
+          }
+        },
+        "description": "Something attached to a question. It stays with the conversation, so later questions can be about it."
+      },
       "Chat.ChatFrame": {
         "anyOf": [
           {
@@ -14846,6 +15388,38 @@
               "kind": {
                 "type": "string",
                 "enum": [
+                  "look"
+                ]
+              },
+              "seat": {
+                "type": "string",
+                "description": "Present when one of several assistants made the look-up."
+              }
+            },
+            "required": [
+              "turnId",
+              "seq",
+              "text",
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "turnId": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 1
+              },
+              "text": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
                   "link"
                 ]
               },
@@ -14977,6 +15551,48 @@
           }
         }
       },
+      "Chat.ChatPage": {
+        "type": "object",
+        "required": [
+          "path",
+          "commit",
+          "from",
+          "to",
+          "total",
+          "lines"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "to": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 600
+          }
+        },
+        "description": "Part of one file at the version a turn's assistants read."
+      },
       "Chat.ChatPassage": {
         "type": "object",
         "required": [
@@ -14993,6 +15609,63 @@
             "$ref": "#/components/schemas/Chat.ChatCitation"
           }
         ]
+      },
+      "Chat.ChatPicture": {
+        "type": "object",
+        "required": [
+          "title",
+          "type",
+          "data"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "description": "Nonblank, at most 512 UTF-8 bytes."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp"
+            ]
+          },
+          "data": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000000,
+            "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+            "description": "Base64. At most 1,500,000 bytes once decoded."
+          }
+        },
+        "description": "A picture for assistants that can see. Its bytes must match its type."
+      },
+      "Chat.ChatPlace": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^(work|repo-[0-9a-f]{24})$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "work",
+              "repo"
+            ]
+          }
+        },
+        "description": "Something Chat can look into: the owner's work in Control Rod, or one git repository in their Repo folders."
       },
       "Chat.ChatProposal": {
         "type": "object",
@@ -15017,6 +15690,57 @@
             "$ref": "#/components/schemas/Chat.ChatHold"
           }
         ]
+      },
+      "Chat.ChatPull": {
+        "type": "object",
+        "required": [
+          "repo",
+          "number",
+          "title",
+          "url",
+          "draft",
+          "checks",
+          "review",
+          "branch",
+          "updated"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "checks": {
+            "type": "string",
+            "enum": [
+              "failing",
+              "running",
+              "passing",
+              "none"
+            ]
+          },
+          "review": {
+            "type": "string",
+            "description": "GitHub's review decision, empty when there is none."
+          },
+          "branch": {
+            "type": "string"
+          },
+          "updated": {
+            "type": "string"
+          }
+        }
       },
       "Chat.ChatReply": {
         "type": "object",
@@ -15099,6 +15823,18 @@
           "web": {
             "type": "boolean",
             "description": "The seat can search the web."
+          },
+          "pictures": {
+            "type": "boolean",
+            "enum": [
+              true
+            ],
+            "description": "The seat can see pictures."
+          },
+          "room": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How much attached text the seat reads in one question, in bytes, when that is less than Chat allows."
           }
         },
         "description": "One assistant Chat can ask. Cloud seats run the vendor's own program under the owner's sign-in."
@@ -15119,8 +15855,8 @@
           "text": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 32768,
-            "description": "Nonblank, at most 32768 UTF-8 bytes."
+            "maxLength": 400000,
+            "description": "Nonblank. One question carries at most 400,000 characters of attached text in all."
           }
         },
         "description": "A source is literal UTF-8 text. A single .tsv attachment selects a direct table lookup."
@@ -15201,8 +15937,105 @@
               "$ref": "#/components/schemas/Chat.ChatSource"
             },
             "maxItems": 6
+          },
+          "about": {
+            "type": "string",
+            "pattern": "^(work|repo-[0-9a-f]{24})$",
+            "description": "A place from /places the chosen seats may look things up in. Look-ups only read, and what they\nreturn goes to those seats. For Chat and Council, with web search off."
+          },
+          "pictures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatPicture"
+            },
+            "maxItems": 6,
+            "description": "Sent only to seats that can see pictures. Not for Deep research."
           }
         }
+      },
+      "Chat.ChatStatus": {
+        "type": "object",
+        "required": [
+          "readAt",
+          "needsYou",
+          "running",
+          "finished",
+          "pulls",
+          "read",
+          "unread"
+        ],
+        "properties": {
+          "readAt": {
+            "type": "string"
+          },
+          "needsYou": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatStatusItem"
+            }
+          },
+          "running": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatStatusItem"
+            }
+          },
+          "finished": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatStatusItem"
+            },
+            "maxItems": 40,
+            "description": "Agent runs that ended in the last 24 hours, newest first."
+          },
+          "pulls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatPull"
+            },
+            "description": "Open pull requests of the repositories used last."
+          },
+          "read": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Repositories whose pull requests were read."
+          },
+          "unread": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Repositories whose pull requests could not be read just now."
+          }
+        }
+      },
+      "Chat.ChatStatusItem": {
+        "type": "object",
+        "required": [
+          "title",
+          "detail"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "card": {
+            "type": "string",
+            "description": "The card it belongs to."
+          },
+          "run": {
+            "type": "string"
+          }
+        },
+        "description": "One line of status, in words already recorded."
       },
       "Chat.ChatThread": {
         "type": "object",
@@ -15348,6 +16181,26 @@
               true
             ],
             "description": "Web search was allowed for this turn."
+          },
+          "about": {
+            "$ref": "#/components/schemas/Chat.ChatAbout",
+            "description": "What the assistants could look into. A repository is read at one commit by all of them."
+          },
+          "looked": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 400,
+            "description": "Every look-up made for this answer, in order."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Chat.ChatFile"
+            },
+            "maxItems": 12,
+            "description": "What the person attached, in order."
           },
           "replies": {
             "type": "array",

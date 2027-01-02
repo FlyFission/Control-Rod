@@ -23,7 +23,7 @@ const council = {
 };
 const deep = {
   ...council, turnId: "d", parentTurnId: null, depth: "deep", question: "What changed in NQA-1 in 2022?", reason: "Deep research", model: "ChatGPT, Claude",
-  answer: "The 2022 edition [reorganised the subparts](https://example.org/nqa) and kept the 18 requirements.\n\n## What this does not cover\n\nState rules.",
+  answer: "The 2022 edition [reorganised the subparts](https://example.org/nqa) and kept the 18 requirements.\n\n## What this does not cover\n\nState rules.\n\n*Written by ChatGPT from the notes below. Main claims checked by Claude (Anthropic), a different provider.*",
   replies: [
     { seat: "track-1", name: "Edition changes · ChatGPT", state: "answered", text: "- Finding [page](https://example.org/nqa)" },
     { seat: "track-2", name: "Evidence against · Claude", state: "answered", text: "- None found" },
@@ -43,7 +43,7 @@ async function open(page: Page, turns: unknown[], path = "/chat/t", events = "")
     if (route.request().resourceType() === "document") return route.fallback();
     const at = new URL(route.request().url()).pathname;
     if (at === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "ChatGPT", challenge: true, cost: "subscription", seats }));
-    if (at === "/chat/threads") return route.fulfill(json({ threads: [{ id: "t", title: council.question }, { id: "u", title: "Explain a pinch point" }] }));
+    if (at === "/chat/threads") return route.fulfill(json({ threads: [{ id: "t", title: (turns[0] as { question?: string } | undefined)?.question ?? council.question }, { id: "u", title: "Explain a pinch point" }] }));
     if (at === "/chat/threads/t") return route.fulfill(json({ id: "t", turns, proposals: [] }));
     if (at === "/chat/turns/c/events") return route.fulfill({ contentType: "text/event-stream", body: events });
     throw new Error("Unexpected Chat request " + at);
@@ -72,6 +72,16 @@ test("a new chat shows who answers, where the question goes and what each way of
   await expect(page.getByText(/Goes to OpenAI and Anthropic on your plans/)).toBeVisible();
 });
 
+for (const width of [1440, 390]) test("Deep research names the planned reviewer at " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 880 });
+  await open(page, [], "/chat");
+  await page.getByRole("button", { name: "Deep research", exact: true }).click();
+  await expect(page.getByText(/Planned reviewer for Claude’s report: ChatGPT/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  await shot(page, "deep-" + width);
+  await clean(page);
+});
+
 test("council answers stand side by side, and stack on a phone", async ({ page }) => {
   await open(page, [council]);
   const one = page.getByRole("article", { name: "ChatGPT" });
@@ -96,6 +106,7 @@ test("a research report opens with the answer, with its notes and pages folded b
   await open(page, [deep]);
   const link = page.getByRole("link", { name: "reorganised the subparts" });
   await expect(link).toHaveAttribute("rel", /noreferrer/);
+  await expect(page.getByText(/Main claims checked by Claude/)).toBeVisible();
   await page.getByText("Claim check · Claude").click();
   await expect(page.getByText("Confirmed")).toBeVisible();
   await page.getByText("1 web page").click();
@@ -108,6 +119,19 @@ test("a running council says what each one does, and leaves room to ask somethin
   const live = { ...council, state: "running", answer: "", links: [], seq: 1, replies: [
     { seat: "chatgpt", name: "ChatGPT", state: "running", text: "" },
     { seat: "claude", name: "Claude", state: "running", text: "" }] };
+  // A fulfilled route ends at EOF, which puts the reader into reconnect.
+  // Keep these synthetic stage frames on an open stream for the live banner.
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await request(input, init);
+      if (new URL(response.url).pathname !== "/chat/turns/c/events") return response;
+      const frames = await response.arrayBuffer();
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array(frames)); },
+      }), { headers: response.headers });
+    };
+  });
   await open(page, [live], "/chat/t", [
     { kind: "stage", text: "Each assistant is answering on its own" },
     { kind: "stage", seat: "claude", text: "Reading a page" },
@@ -142,4 +166,37 @@ test("the first council in a new chat stays on its question while the answers ar
   await expect(page.getByText("Point 60 of")).toBeAttached();
   await expect(page.getByRole("button", { name: "Write a brief" })).toBeAttached();
   await expect(page.getByText("Point 1 of")).toBeInViewport();
+});
+
+for (const width of [1440, 390]) test("resume a conversation and its review task at " + width, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("cr.mode", "capital-projects"));
+  const question = "What still needs checking on the P-101 datasheet?";
+  const reply = "Compare the submitted pump curve with the duty point and confirm the seal specification.";
+  await open(page, [{ ...council, question, model: "Claude, ChatGPT", seats: ["claude", "chatgpt"], answer: "Review the **pump curve** before sign-off. The seal specification is still open.",
+    links: [], replies: [{ seat: "claude", name: "Claude", state: "answered", text: reply },
+      { seat: "chatgpt", name: "ChatGPT", state: "answered", text: "Confirm the operating range against the design basis. Record the source of the duty point." }] }]);
+  const draft = page.getByRole("textbox", { name: "Message", exact: true });
+  await draft.fill("Keep this draft while I check the change");
+  await page.getByText("Open task", { exact: false }).first().click();
+  await page.getByRole("searchbox", { name: "Find a task" }).fill("0007");
+  await page.getByRole("button", { name: /Pump skid P-101 datasheet/ }).first().click();
+  await expect(page.getByRole("link", { name: /Open the full case/ })).toBeVisible();
+  await shot(page, "task");
+  await page.keyboard.press("Escape");
+  await expect(draft).toHaveValue("Keep this draft while I check the change");
+  await page.goto("/chat");
+  const resume = page.getByRole("region", { name: "Continue working" });
+  await expect(resume.getByRole("link", { name: /WP-0007/ })).toBeVisible();
+  await shot(page, "resume");
+  await resume.getByRole("button", { name: /Continue chat/ }).click();
+  const link = page.getByRole("link", { name: /WP-0007 · Needs approval/ });
+  await expect(link).toBeVisible();
+  await expect(draft).toHaveValue("");
+  await expect(page.getByRole("region", { name: "Messages" })).toBeVisible();
+  await page.getByText("Change task", { exact: false }).first().click();
+  await page.getByRole("button", { name: "Remove shortcut" }).click();
+  await page.reload();
+  await expect(page.getByText("Open task", { exact: false }).first()).toBeVisible();
+  await expect(link).toHaveCount(0);
 });

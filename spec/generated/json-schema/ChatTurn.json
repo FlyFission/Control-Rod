@@ -112,6 +112,26 @@
             "const": true,
             "description": "Web search was allowed for this turn."
         },
+        "about": {
+            "$ref": "#/$defs/ChatAbout",
+            "description": "What the assistants could look into. A repository is read at one commit by all of them."
+        },
+        "looked": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            },
+            "maxItems": 400,
+            "description": "Every look-up made for this answer, in order."
+        },
+        "files": {
+            "type": "array",
+            "items": {
+                "$ref": "#/$defs/ChatFile"
+            },
+            "maxItems": 12,
+            "description": "What the person attached, in order."
+        },
         "replies": {
             "type": "array",
             "items": {
@@ -211,6 +231,68 @@
                     "$ref": "#/$defs/ChatCitation"
                 }
             ]
+        },
+        "ChatAbout": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "branch": {
+                    "type": "string"
+                },
+                "commit": {
+                    "type": "string"
+                }
+            },
+            "required": [
+                "id",
+                "name"
+            ]
+        },
+        "ChatFile": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "kind": {
+                    "anyOf": [
+                        {
+                            "type": "string",
+                            "const": "text"
+                        },
+                        {
+                            "type": "string",
+                            "const": "image"
+                        }
+                    ]
+                },
+                "type": {
+                    "type": "string",
+                    "description": "Media type of the stored content."
+                },
+                "size": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647,
+                    "description": "Characters of a text, bytes of a picture."
+                }
+            },
+            "required": [
+                "id",
+                "title",
+                "kind",
+                "type",
+                "size"
+            ],
+            "description": "Something attached to a question. It stays with the conversation, so later questions can be about it."
         },
         "ChatReply": {
             "type": "object",

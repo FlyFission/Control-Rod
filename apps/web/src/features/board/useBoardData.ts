@@ -21,8 +21,6 @@ export type BoardCard = {
   owner?: string;
   /** An agent run on this revision is queued or running. */
   runActive: boolean;
-  /** An agent run on this revision is running now (not only queued). */
-  runRunning?: boolean;
   /**
    * An agent run on this revision is running, or queued with nothing holding it: what "agents running or
    * queued" counts. A run held by a recorded hold, or an author waiting for the cards it depends on to be
@@ -268,7 +266,6 @@ export function useBoardData(): BoardData {
       next,
       ...(owner ? { owner } : {}),
       runActive,
-      ...(runRunning ? { runRunning: true } : {}),
       runUnderway,
       ...latestProviders(view?.runs),
       ...(facts ? { facts } : {}),

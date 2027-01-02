@@ -20,7 +20,7 @@ export async function mockApi(page: Page) {
   await page.route("**/*", (r) => {
     const u = new URL(r.request().url());
     const accept = r.request().headers()["accept"] ?? "";
-    if (accept.includes("text/html") || /\.(js|css|svg|png|woff2|webp|json)$/.test(u.pathname) && !u.pathname.startsWith("/packages")) return r.fallback();
+    if (accept.includes("text/html") || /\.(m?js|css|svg|png|woff2|webp|json)$/.test(u.pathname) && !u.pathname.startsWith("/packages")) return r.fallback();
     const p = u.pathname;
     if (p === "/auth/session") return r.fulfill(json({ registered: true, signed_in: true, user: "ben" }));
     if (p === "/office/figures") {

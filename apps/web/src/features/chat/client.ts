@@ -7,14 +7,21 @@ type Success<K extends "Chat_list" | "Chat_create" | "Chat_pair" | "Chat_revoke"
   operations[K]["responses"][200]["content"]["application/json"];
 
 export type Source = Schema["Chat.ChatSource"];
+export type Picture = Schema["Chat.ChatPicture"];
+/** One attachment of a saved question. While it is being sent, a picture is shown from memory. */
+export type TurnFile = Schema["Chat.ChatFile"] & { shown?: string };
 export type Depth = NonNullable<Schema["Chat.ChatStart"]["depth"]>;
+export type Place = Schema["Chat.ChatPlace"];
+export type WorkStatus = Schema["Chat.ChatStatus"];
+export type Page = Schema["Chat.ChatPage"];
 export type Citation = Schema["Chat.ChatPassage"] | Schema["Chat.ChatCell"];
 export type Proposal = Schema["Chat.ChatProposal"];
-type ChatEvent = Schema["Chat.ChatFrame"];
+export type ChatEvent = Schema["Chat.ChatFrame"];
 type SavedTurn = Schema["Chat.ChatTurn"];
 
 // Auto and a pending turn exist only during the optimistic local echo.
-export type Turn = Omit<SavedTurn, "depth" | "reason" | "state"> & {
+export type Turn = Omit<SavedTurn, "depth" | "reason" | "state" | "files"> & {
+  files?: TurnFile[];
   depth: Depth;
   reason?: string;
   state: SavedTurn["state"] | "pending";
@@ -35,6 +42,15 @@ export const chat = {
     call<Schema["Chat.ChatAttempt"]>("POST", "/chat/threads/" + enc(id) + "/turns", body),
   attempt: (id: string, key: string) =>
     call<Schema["Chat.ChatAttempt"]>("GET", "/chat/threads/" + enc(id) + "/attempts/" + enc(key)),
+  file: async (id: string) => {
+    const response = await openResponse("/chat/files/" + enc(id), { cache: "no-store" });
+    if (!response.ok) throw new ApiError(response.status, "unavailable", "Cannot read this attachment.");
+    return response.blob();
+  },
+  places: () => call<{ places: Place[] }>("GET", "/chat/places"),
+  status: () => call<WorkStatus>("GET", "/chat/status"),
+  page: (turn: string, path: string, line: number) =>
+    call<Page>("GET", "/chat/turns/" + enc(turn) + "/page?path=" + enc(path) + "&line=" + line),
   stop: (id: string) => call<Success<"Chat_cancel">>("POST", "/chat/turns/" + enc(id) + "/cancel", {}),
   hold: (thread: string, turnId: string, title: string, body: string) =>
     call<Schema["Chat.ChatHold"]>("POST", "/chat/briefs/" + enc(thread) + "/proposals", { turnId, title, body }),
@@ -42,6 +58,30 @@ export const chat = {
   pair: () => call<Success<"Chat_pair">>("POST", "/chat/devices", {}),
   revoke: () => call<Success<"Chat_revoke">>("DELETE", "/chat/devices"),
 };
+
+/** An acknowledgement has only an ID. For an existing conversation refresh its
+ * saved turn, bypassing both the query cache and the browser cache. */
+export async function resumeTurn(thread: string, current: Turn, signal: AbortSignal): Promise<SavedTurn | undefined> {
+  const byId = current.seq === 0;
+  const path = byId ? "/chat/turns/" + enc(current.turnId) : "/chat/threads/" + enc(thread);
+  const response = await openResponse(path, {
+    cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(QUIET_MS)]),
+  });
+  if (!response.ok) throw new ApiError(response.status, "unavailable", "Cannot read the answer.");
+  let turn: SavedTurn | undefined;
+  if (byId) turn = await response.json();
+  else {
+    const saved: Schema["Chat.ChatThread"] = await response.json();
+    if (saved.id !== thread) throw new Error("Invalid conversation.");
+    turn = saved.turns.find(t => t.turnId === current.turnId);
+    // An older thread view cannot establish which frames are new.
+    if (!turn || turn.seq < current.seq) return undefined;
+  }
+  if (!turn || turn.turnId !== current.turnId || !Number.isSafeInteger(turn.seq) || turn.seq < 0 ||
+      !["running", "completed", "failed", "cancelled", "interrupted"].includes(turn.state) ||
+      typeof turn.answer !== "string" || !Array.isArray(turn.citations)) throw new Error("Invalid answer snapshot.");
+  return turn;
+}
 
 /** A read is replayable. A generation is never retried by the reader. */
 export async function stream(id: string, after: number, signal: AbortSignal, emit: (event: ChatEvent) => void) {
@@ -83,7 +123,7 @@ export async function readEvents(body: ReadableStream<Uint8Array>, after: number
         const event: ChatEvent = JSON.parse(data);
         if (!event || !Number.isSafeInteger(event.seq) || event.seq < 1 ||
           turnId !== undefined && event.turnId !== turnId ||
-          !["stage", "source", "delta", "finished", "reply", "challenge", "link"].includes(event.kind) ||
+          !["stage", "source", "delta", "finished", "reply", "challenge", "link", "look"].includes(event.kind) ||
           typeof event.text !== "string" || event.text.length > 65536 ||
           (event.kind === "reply" || event.kind === "challenge") && typeof event.seat !== "string" ||
           event.kind === "link" && (typeof event.link?.title !== "string" || !/^https?:\/\//.test(event.link.url)) ||

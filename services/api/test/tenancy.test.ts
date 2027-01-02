@@ -25,6 +25,8 @@ import { WORKFLOW_SPECS_DOWN_SQL } from "../src/db/migrations/029-workflow-specs
 import { CONTROL_ROOM_V2_DOWN_SQL } from "../src/db/migrations/030-control-room-v2.js";
 import { EVENT_SUBJECT_INDEX_DOWN_SQL } from "../src/db/migrations/031-event-subject-index.js";
 import { CHAT_DOWN_SQL } from "../src/db/migrations/033-chat.js";
+import { RUN_LOG_CHUNKS_DOWN_SQL } from "../src/db/migrations/035-run-log-chunks.js";
+import { CHAT_FILES_DOWN_SQL } from "../src/db/migrations/034-chat-files.js";
 import { RUN_LOG_TOTAL_DOWN_SQL } from "../src/db/migrations/032-run-log-total.js";
 import { verifyChain } from "../src/events.js";
 import { digest } from "../src/kernel.js";
@@ -73,6 +75,8 @@ describe("migration 009", () => {
     expect((await verifyChain(h.db)).ok).toBe(true);
 
     // Migrations reverse newest first: the workbench tables depend on tenancy.
+    await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
+    await h.admin.query(CHAT_FILES_DOWN_SQL);
     await h.admin.query(CHAT_DOWN_SQL);
     await h.admin.query(RUN_LOG_TOTAL_DOWN_SQL);
     await h.admin.query(EVENT_SUBJECT_INDEX_DOWN_SQL);

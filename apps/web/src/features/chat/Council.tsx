@@ -11,14 +11,14 @@ function state(r: Reply, live: boolean, steps: Steps) {
 }
 
 /** Each assistant's own answer, whole and side by side. */
-export function SeatAnswers({ turn, steps }: { turn: Turn; steps?: Steps }) {
+export function SeatAnswers({ turn, steps, openPlace }: { turn: Turn; steps?: Steps; openPlace?: ((path: string, line: number) => void) | undefined }) {
   const live = running(turn);
   if (!turn.replies?.length) return null;
   return <section className="chat-seats" aria-label="Each answer">
     {turn.replies.map(r => <article key={r.seat} aria-label={r.name} data-state={r.state}>
       <header><h3>{r.name}</h3><span role="status">{state(r, live, steps)}</span></header>
-      {r.text && <div className="chat-seat-text" tabIndex={0} role="region" aria-label={r.name + "'s answer"}><Answer text={r.text} /></div>}
-      {r.challenge && <details><summary>After reading the others</summary><Answer text={r.challenge} /></details>}
+      {r.text && <div className="chat-seat-text" tabIndex={0} role="region" aria-label={r.name + "'s answer"}><Answer text={r.text} openPlace={openPlace} /></div>}
+      {r.challenge && <details><summary>After reading the others</summary><Answer text={r.challenge} openPlace={openPlace} /></details>}
       {r.text && !live && <CopyAnswer text={r.text} />}
     </article>)}
   </section>;

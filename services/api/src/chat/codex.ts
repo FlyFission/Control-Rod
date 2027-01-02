@@ -129,6 +129,7 @@ export function chatGptSeat(home: string, model?: string): Seat {
     by: "OpenAI",
     place: "cloud",
     web: true,
+    pictures: true,
     async status() {
       const program = findProgram("codex");
       if (!program) return { ready: false, note: "Install Codex on this computer, then sign in with ChatGPT." };
@@ -183,10 +184,19 @@ export function chatGptSeat(home: string, model?: string): Seat {
             items: talk.map((m: Message) => ({
               type: "message",
               role: m.role,
-              content: [{ type: m.role === "user" ? "input_text" : "output_text", text: m.content }],
+              content: [
+                ...(m.images ?? []).map((i) => ({ type: "input_image", image_url: `data:${i.type};base64,${i.data}` })),
+                { type: m.role === "user" ? "input_text" : "output_text", text: m.content },
+              ],
             })),
           });
-        const turn = line.post("turn/start", { threadId, input: [{ type: "text", text: question?.content ?? "" }] });
+        const turn = line.post("turn/start", {
+          threadId,
+          input: [
+            ...(question?.images ?? []).map((i) => ({ type: "image", url: `data:${i.type};base64,${i.data}` })),
+            { type: "text", text: question?.content ?? "" },
+          ],
+        });
         let refused: Error | undefined;
         turn.catch((error: Error) => {
           refused = error;

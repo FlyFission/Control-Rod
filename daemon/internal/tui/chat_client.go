@@ -346,7 +346,7 @@ func (c *ChatClient) read(ctx context.Context, r chatResult, cursor *int, out ch
 			return badChatResponse
 		}
 		switch e.Kind {
-		case "stage", "delta", "source", "reply", "challenge", "link":
+		case "stage", "delta", "source", "reply", "challenge", "link", "look":
 		case "finished":
 			if !terminalChatState(e.State) {
 				return badChatResponse

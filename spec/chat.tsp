@@ -46,6 +46,9 @@ namespace Chat {
       cost: "local" | "subscription",
       challenge: boolean,
 
+      /** This person may let assistants look into their work and repositories. */
+      work?: true,
+
       /** Everyone at the table, the default first. Absent when only the local pair is set up. */
       @maxItems(12) seats?: ChatSeat[],
     },
@@ -72,7 +75,92 @@ namespace Chat {
 
     /** The seat can search the web. */
     web: boolean;
+
+    /** The seat can see pictures. */
+    pictures?: true;
+
+    /** How much attached text the seat reads in one question, in bytes, when that is less than Chat allows. */
+    room?: int32;
   }
+
+  /** Something Chat can look into: the owner's work in Control Rod, or one git repository in their Repo folders. */
+  model ChatPlace {
+    @pattern("^(work|repo-[0-9a-f]{24})$") id: string;
+    name: string;
+    kind: "work" | "repo";
+  }
+
+  /** What the owner of this computer can pick. Empty for anyone else. */
+  @route("/places")
+  @get
+  op places():
+    | {
+        @maxItems(201) places: ChatPlace[];
+      }
+    | Failure;
+
+  /** One line of status, in words already recorded. */
+  model ChatStatusItem {
+    title: string;
+    detail: string;
+    at?: string;
+
+    /** The card it belongs to. */
+    card?: string;
+    run?: string;
+  }
+
+  model ChatPull {
+    repo: string;
+    number: int32;
+    title: string;
+    url: string;
+    draft: boolean;
+    checks: "failing" | "running" | "passing" | "none";
+
+    /** GitHub's review decision, empty when there is none. */
+    review: string;
+    branch: string;
+    updated: string;
+  }
+
+  model ChatStatus {
+    readAt: string;
+    needsYou: ChatStatusItem[];
+    running: ChatStatusItem[];
+
+    /** Agent runs that ended in the last 24 hours, newest first. */
+    @maxItems(40) finished: ChatStatusItem[];
+
+    /** Open pull requests of the repositories used last. */
+    pulls: ChatPull[];
+
+    /** Repositories whose pull requests were read. */
+    read: string[];
+
+    /** Repositories whose pull requests could not be read just now. */
+    unread: string[];
+  }
+
+  /** What is running, what is done and what needs the owner, from recorded facts. No assistant is asked. */
+  @route("/status")
+  @get
+  op status(): ChatStatus | Failure;
+
+  /** Part of one file at the version a turn's assistants read. */
+  model ChatPage {
+    path: string;
+    commit: string;
+    @minValue(1) from: int32;
+    @minValue(1) to: int32;
+    @minValue(1) total: int32;
+    @maxItems(600) lines: string[];
+  }
+
+  /** The lines behind a place named in an answer. Files that usually hold secrets are refused. */
+  @route("/turns/{id}/page")
+  @get
+  op page(@path id: string, @query path: string, @query @minValue(1) line?: int32): ChatPage | Failure;
 
   /** Replace this member’s existing grants and pending codes with a one-time pairing code. */
   @useAuth(ChatBrowser)
@@ -157,9 +245,47 @@ namespace Chat {
     /** Nonblank, at most 512 UTF-8 bytes. */
     @minLength(1) @maxLength(512) title: string;
 
-    /** Nonblank, at most 32768 UTF-8 bytes. */
-    @minLength(1) @maxLength(32768) text: string;
+    /** Nonblank. One question carries at most 400,000 characters of attached text in all. */
+    @minLength(1) @maxLength(400000) text: string;
   }
+
+  alias PictureType = "image/png" | "image/jpeg" | "image/webp";
+
+  /** A picture for assistants that can see. Its bytes must match its type. */
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatPicture {
+    /** Nonblank, at most 512 UTF-8 bytes. */
+    @minLength(1) @maxLength(512) title: string;
+
+    type: PictureType;
+
+    /** Base64. At most 1,500,000 bytes once decoded. */
+    @minLength(1) @maxLength(2000000) @pattern("^[A-Za-z0-9+/]+={0,2}$") data: string;
+  }
+
+  /** Something attached to a question. It stays with the conversation, so later questions can be about it. */
+  model ChatFile {
+    id: string;
+    title: string;
+    kind: "text" | "image";
+
+    /** Media type of the stored content. */
+    type: string;
+
+    /** Characters of a text, bytes of a picture. */
+    @minValue(0) size: int32;
+  }
+
+  /** The stored content of one attachment, for the person who attached it. */
+  @route("/files/{id}")
+  @get
+  op file(@path id: string):
+    | {
+        @header contentType: "application/octet-stream";
+        @body content: bytes;
+      }
+    | Failure;
 
   alias EffectiveDepth = "quick" | "grounded" | "research" | "council" | "deep";
   alias Terminal = "completed" | "failed" | "cancelled" | "interrupted";
@@ -201,6 +327,15 @@ namespace Chat {
     challengeOf?: string;
 
     @maxItems(6) sources?: ChatSource[];
+
+    /**
+     * A place from /places the chosen seats may look things up in. Look-ups only read, and what they
+     * return goes to those seats. For Chat and Council, with web search off.
+     */
+    @pattern("^(work|repo-[0-9a-f]{24})$") about?: string;
+
+    /** Sent only to seats that can see pictures. Not for Deep research. */
+    @maxItems(6) pictures?: ChatPicture[];
   }
 
   /** Submission and identical replays both return the same turn ID with status 202. */
@@ -278,11 +413,27 @@ namespace Chat {
     /** Web search was allowed for this turn. */
     web?: true;
 
+    /** What the assistants could look into. A repository is read at one commit by all of them. */
+    about?: ChatAbout;
+
+    /** Every look-up made for this answer, in order. */
+    @maxItems(400) looked?: string[];
+
+    /** What the person attached, in order. */
+    @maxItems(12) files?: ChatFile[];
+
     /** Council: each seat's own answer. Deep research: each reading track's notes. The answer field then holds what was made of them. */
     @maxItems(8) replies?: ChatReply[];
 
     /** Pages the seats opened or cited, in the order found. */
     @maxItems(200) links?: ChatLink[];
+  }
+
+  model ChatAbout {
+    id: string;
+    name: string;
+    branch?: string;
+    commit?: string;
   }
 
   model ChatReply {
@@ -352,6 +503,13 @@ namespace Chat {
       ...ChatEventBase,
       kind: "challenge",
       seat: string,
+    },
+    look: {
+      ...ChatEventBase,
+      kind: "look",
+
+      /** Present when one of several assistants made the look-up. */
+      seat?: string,
     },
     link: {
       ...ChatEventBase,

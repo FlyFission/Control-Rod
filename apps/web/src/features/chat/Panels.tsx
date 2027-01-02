@@ -1,12 +1,16 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { MAX_FILES, MAX_TEXT } from "./attach.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
 import { modelName, type Seat } from "./seats.js";
+import { atWork } from "./working.js";
+import { forgetThread, useThreadSpace } from "./threads.js";
+import { ProjectThreads } from "./ProjectThreads.js";
 import { threadKey, useChat } from "./session.js";
 
 export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -33,41 +37,124 @@ export function ChatRail() {
   </>;
 }
 
-export function History({ open, current, rail = false }: { open: (id: string) => void; current: string; rail?: boolean }) {
+type HistoryProps = { open: (id: string) => void; current: string; rail?: boolean };
+
+export function History(props: HistoryProps) {
+  const { space } = useThreadSpace();
+  return <ScopedHistory key={JSON.stringify([space?.user, space?.scope])} {...props} />;
+}
+
+function ScopedHistory({ open, current, rail = false }: HistoryProps) {
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
   const qc = useQueryClient();
-  const chatting = useChat()?.run.view;
-  const [removing, setRemoving] = useState("");
-  const [issue, setIssue] = useState("");
-  async function remove(id: string) {
+  const router = useRouter();
+  const session = useChat();
+  const chatting = session?.run.view;
+  const { space, resume } = useThreadSpace();
+  const [filteredFailure, setFilteredFailure] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [removing, setRemoving] = useState<{ id: string; title: string; failed?: boolean }>();
+  useEffect(() => { setRemoving(undefined); setFilteredFailure(false); }, [current]);
+  async function remove(id: string, button: HTMLButtonElement) {
+    if (deleting || removing?.id !== id) return;
+    setDeleting(true);
+    session?.setDeleted(false);
+    setFilteredFailure(false);
+    if (removing.failed) setRemoving({ id, title: removing.title });
     const generation = sessionGeneration();
-    setIssue("");
+    const visit = router.state.location;
     try {
       await chat.remove(id);
       if (!stillCurrent(generation)) return;
-      setRemoving("");
-      if (chatting?.thread === id || id === current) open("");
+      if (space) forgetThread(space, id, resume);
+      if (search.current && visit === router.state.location) session?.setDeleted(true);
+      // Only move focus if this confirmation still owns it. Row buttons
+      // stay mounted by ID when a parent disappears or the list shortens.
+      if (visit === router.state.location && button === document.activeElement) {
+        const list = button.closest(".chat-rail, .chat-panel");
+        const rows = Array.from(list?.querySelectorAll(".chat-saved") ?? []);
+        const index = rows.findIndex(row => row.contains(button));
+        const neighbor = rows[index + 1] ?? rows[index - 1];
+        (neighbor?.querySelector<HTMLButtonElement>(".chat-row") ?? search.current)?.focus();
+      }
+      setRemoving(undefined);
+      // A delayed acknowledgement must not pull the reader out of a different chat.
+      if (search.current && visit === router.state.location && visit.pathname === "/chat/" + encodeURIComponent(id)) open("");
+      qc.setQueryData<Awaited<ReturnType<typeof chat.history>>>(["chat", "history"], data =>
+        data && { ...data, threads: data.threads.filter(t => t.id !== id) });
       qc.removeQueries({ queryKey: threadKey(id) });
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
-    } catch (error) { if (stillCurrent(generation)) setIssue(explain(error, "Could not delete the conversation.")); }
+    } catch {
+      if (stillCurrent(generation) && visit === router.state.location) {
+        if (button.isConnected) setRemoving({ ...removing, failed: true });
+        else setFilteredFailure(true);
+      }
+    } finally { if (stillCurrent(generation)) setDeleting(false); }
   }
-  const matches = list.data?.threads.filter(t => t.title.toLowerCase().includes(query.trim().toLowerCase()));
   return <>
-    <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span><input type="search" placeholder={rail ? "Find a conversation" : undefined} value={query} onChange={e => setQuery(e.target.value)} /></label>
+    <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span>
+      <input ref={search} type="search" placeholder={rail ? "Find chats" : undefined} value={query}
+        onChange={e => { setRemoving(undefined); setQuery(e.target.value); }} />
+    </label>
+    {filteredFailure && <p role="alert">Couldn’t confirm deletion. Check history or try again.</p>}
     {list.isPending ? "Loading conversations…" : list.isError ?
       <p role="alert">Could not load history. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>
-      : matches?.length ? matches.map(t => <div key={t.id} className="chat-saved">
-        <button className="chat-row" aria-current={t.id === current ? "true" : undefined} onClick={() => open(t.id)}>{t.title || "Untitled chat"}</button>
-        {removing === t.id ? <span className="chat-remove">
-          <button className="link danger" onClick={() => void remove(t.id)}>Delete for good</button>
-          <button className="link" onClick={() => setRemoving("")}>Keep</button></span> :
-          <button className="link" aria-label={"Delete " + (t.title || "untitled chat")} onClick={() => { setIssue(""); setRemoving(t.id); }}>Delete</button>}
-      </div>)
-      : <p>{query ? "No titles match." : "Your first question starts a conversation."}</p>}
-    {issue && <p role="alert">{issue}</p>}
+      : <ProjectThreads rail={rail} threads={list.data.threads} query={query} live={atWork(chatting) && chatting?.projectScope === space?.scope ? chatting?.thread : undefined}
+        render={(t, detail, depth = 0) => <SavedChat key={t.id} title={t.title || "Untitled chat"} depth={depth}
+          current={t.id === current} open={() => open(t.id)} detail={detail}
+          confirming={removing?.id === t.id && removing.title === t.title} deleting={deleting} failed={!!removing?.failed}
+          remove={button => void remove(t.id, button)}
+          confirm={yes => { setFilteredFailure(false); setRemoving(yes ? t : undefined); }} />} />}
     {!rail && <details><summary>Connect a terminal</summary><DeviceAccess /></details>}
   </>;
+}
+
+function SavedChat({ title, detail, depth, current, open, confirming, deleting, failed, confirm, remove }: {
+  title: string; detail: ReactNode; depth: number; current: boolean; open: () => void;
+  confirming: boolean; deleting: boolean; failed: boolean; confirm: (yes: boolean) => void; remove: (button: HTMLButtonElement) => void;
+}) {
+  const titleId = useId();
+  const group = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (failed && group.current?.contains(document.activeElement)) group.current.scrollIntoView({ block: "nearest" });
+  }, [failed]);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+  useEffect(() => {
+    if (!confirming && restore.current) {
+      restore.current = false;
+      trigger.current?.focus();
+    }
+  }, [confirming]);
+  function keep() {
+    if (deleting) return;
+    restore.current = true;
+    confirm(false);
+  }
+  return <div className={depth && !confirming ? "chat-saved thread-child" : "chat-saved"}
+    style={depth && !confirming ? { marginLeft: 12 * Math.min(depth, 3) } : undefined}>
+    {confirming ? <div ref={group} className="thread-confirm" role="group" aria-label={"Delete " + title}
+      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); keep(); } }}>
+      <span>Delete this chat permanently?</span>
+      <strong id={titleId}>{title}</strong>
+      {failed && <div role="alert">Couldn’t confirm deletion. Check history or try again.</div>}
+      <div className="chat-remove">
+        <button type="button" className="link" autoFocus disabled={deleting} onClick={keep}>Keep</button>
+        <button type="button" className="btn small danger" aria-describedby={titleId} aria-disabled={deleting} onClick={e => remove(e.currentTarget)}>Delete for good</button>
+      </div>
+    </div> : <>
+      <button type="button" className="chat-row" title={title} aria-current={current ? "true" : undefined}
+        onClick={open}><span>{title}</span>{detail}</button>
+      <button type="button" ref={trigger} className="thread-delete" disabled={deleting}
+        aria-label={"Delete " + title} title={"Delete " + title} onClick={() => confirm(true)}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M3 5h14M7 5V2h6v3M5 5l1 13h8l1-13M8 8v7m4-7v7" />
+        </svg>
+      </button>
+    </>}
+  </div>;
 }
 
 function DeviceAccess() {
@@ -115,55 +202,32 @@ function DeviceAccess() {
   </>;
 }
 
-export function Sources({ sources, change, close }: { sources: Source[]; change: (s: Source[]) => void; close: () => void }) {
+/** What is attached, word for word as it will be sent, and a place to paste more. */
+export function Sources({ sources, change, close, choose }: { sources: Source[]; change: (s: Source[]) => void; close: () => void; choose: () => void }) {
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [issue, setIssue] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function file(f: File | undefined) {
-    if (!f) return;
-    setBusy(true);
-    try {
-      if (f.size > 32768) throw new Error();
-      const content = new TextDecoder("utf-8", { fatal: true }).decode(await f.arrayBuffer());
-      if (!content.trim() || content.includes("\0")) throw new Error();
-      setText(content);
-      setTitle(f.name);
-      setIssue("");
-    } catch { setIssue("Choose a nonempty UTF-8 text file of at most 32 KiB."); }
-    finally { setBusy(false); }
-  }
   function add() {
-    const bytes = (s: string) => new TextEncoder().encode(s).length;
-    if (bytes(text) > 32768 || bytes(title) > 512) {
-      setIssue("Use up to 32 KiB of text and 512 bytes for the title.");
-      return;
-    }
-    if (text.includes("\0") || /[\p{Cc}]/u.test(title)) {
-      setIssue("Remove control characters from the source title and any null characters from the text.");
-      return;
-    }
-    if (sources.length && [...sources.map(s => s.title), title.trim()].some(name => /\.tsv$/i.test(name))) {
-      setIssue("A TSV lookup uses one table. Remove the other sources first.");
-      return;
-    }
+    if (sources.reduce((n, s) => n + s.text.length, text.length) > MAX_TEXT) return setIssue("That is too long to add. Paste only the part that matters.");
+    if (new TextEncoder().encode(title).length > 512 || /[\p{Cc}]/u.test(title) || text.includes("\0")) return setIssue("Use a short title and plain text.");
+    if (sources.length && [...sources.map(s => s.title), title.trim()].some(name => /\.tsv$/i.test(name)))
+      return setIssue("A TSV table is looked up by itself. Remove the other files first.");
     change([...sources, { title: title.trim() || "Pasted text", text }]);
     setTitle("");
     setText("");
     setIssue("");
   }
   return <>
-    <p>Attached text goes with your next question, to the assistant shown beside Send. A long text is sent as the passages that match the question.</p>
-    <p>To look up a recorded value, attach one <code>.tsv</code> table and ask for a row key and a column. The value comes straight from the table.</p>
-    <p className="muted">{sources.length} of 6 attached</p>
-    {sources.map((s, i) => <details key={i}><summary>{s.title}</summary><p className="chat-plain">{s.text}</p>
+    <p>Goes with your next question and stays with this conversation, so you can ask more about it.</p>
+    {sources.map((s, i) => <details key={i}><summary>{s.title}</summary><p className="chat-plain">{s.text.slice(0, 20_000)}{s.text.length > 20_000 && "\n\n… " + (s.text.length - 20_000).toLocaleString("en-US") + " more characters are attached"}</p>
       <button className="link" onClick={() => change(sources.filter((_, j) => j !== i))}>Remove</button></details>)}
-    {sources.length < 6 && <>
-      <label>Read a text file<input type="file" accept="text/*,.md,.tsv,.csv,.json" disabled={busy} onChange={e => void file(e.target.files?.[0])} /></label>
+    {sources.length < MAX_FILES && <>
+      <button className="btn" onClick={choose}>Choose files</button>
       <label>Source title<input value={title} onChange={e => setTitle(e.target.value)} /></label>
-      <label>Paste or review text<textarea rows={7} value={text} onChange={e => setText(e.target.value)} /></label>
+      <label>Paste text<textarea rows={7} value={text} onChange={e => setText(e.target.value)} /></label>
+      <p className="muted">Name a pasted table <code>.tsv</code> to look up one value by row and column, straight from the table.</p>
       {issue && <p role="alert">{issue}</p>}
-      <button className="btn" disabled={busy || !text.trim()} onClick={add}>Attach text</button>{" "}
+      <button className="btn" disabled={!text.trim()} onClick={add}>Attach text</button>{" "}
     </>}
     <button className="btn" onClick={close}>Done</button>
   </>;

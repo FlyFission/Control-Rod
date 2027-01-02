@@ -1,6 +1,6 @@
 # Ship: local models that take cards
 
-Release decision: **waiting for the owner's yes**.
+Release decision: **merge when green**, on the owner's yes of 2027-01-02.
 
 ## Signature
 
@@ -8,8 +8,11 @@ Release decision: **waiting for the owner's yes**.
 |---|---|
 | Surface | `daemon/internal/runner/`, `docs/adr/`, `scripts/` |
 | Decision | Merge local models that take cards, and ADR 0028 |
-| Question | not asked yet |
-| Answer | pending |
+| Question | "Merge PR 663 (local models) too, once green? It changes protected daemon/internal/runner/, docs/adr/ and scripts/." Asked on a decision card with two options; the other was to wait for the real-issue trial. |
+| Answer | "Yes, merge 663 when green" (the option the owner pressed) |
+| Date and place | 2027-01-02 00:58 UTC, a decision card in the owner's chat with the agent |
+| Commit asked about | `2cb46b36ee2363ba8d3c1c6d4b3731224c9665ae`; no protected file of this change was edited after the yes |
+| Recorded by | The implementing agent, from the owner's answer. Not a typed signature. |
 
 ## Known limits
 
@@ -27,7 +30,7 @@ Release decision: **waiting for the owner's yes**.
 
 ## Exit criteria
 
-A card whose author is OpenCode with a `local/NAME` model is written by that model on the model server the person named on the same computer, with the internet off, behind the fences OpenCode already has and with that server as the run's only destination. OpenCode starts on macOS. Another vendor's agent can check the work and have the check count, when the model's name plainly says whose open weights it is. A local model never counts as the check. One real issue has been finished this way on a Mac, and the owner has made the merge decision.
+A card whose author is OpenCode with a `local/NAME` model is written by that model on the model server the person named on the same computer, with the internet off, behind the fences OpenCode already has and with that server as the run's only destination. OpenCode starts on macOS. Another vendor's agent can check the work and have the check count, when the model's name plainly says whose open weights it is. A local model never counts as the check. The owner has made the merge decision. The trial on one real issue on a Mac (E-06) was still running when the owner chose to merge without waiting for it, and its result is added afterwards.
 
 ## Source-lineage note
 

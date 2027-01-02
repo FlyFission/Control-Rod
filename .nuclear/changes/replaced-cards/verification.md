@@ -1,6 +1,6 @@
 # Verification: Stopped cards leave the Inbox once another card finishes their issue
 
-- Status: pass. `@control-rod/web` `vitest run`: 2599 passed.
+- Status: pass. `@control-rod/web` `vitest run`: 25910 passed.
 - Status: pass. `services/api/test/replaced.test.ts`: 9 passed.
 - CI on the pull request runs every suite.
 

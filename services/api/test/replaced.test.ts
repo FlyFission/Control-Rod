@@ -21,9 +21,9 @@ const ago = (hours: number) => new Date(Date.now() - hours * 3600e3).toISOString
 let n = 0;
 
 /** A request in one repository, `hours` ago. */
-async function capture(text: string, hours: number, repo = "acme/app") {
+async function capture(text: string, hours: number, repo = "acme/app", root = "/work") {
   const id = `C-rep${++n}`;
-  const body = { schema_version: "0.1.0", id, text, source: "web", created_at: ago(hours), disposition: "packaged", checkout: { repo } };
+  const body = { schema_version: "0.1.0", id, text, source: "web", created_at: ago(hours), disposition: "packaged", checkout: { repo, root } };
   await h.admin.query("insert into captures (id, body, created_at) values ($1, $2, $3)", [id, body, ago(hours)]);
   return id;
 }
@@ -95,6 +95,16 @@ describe("a card that stays in the Inbox", () => {
   it("is for another issue, another repository, or no issue", async () => {
     await accepted("Fix #21", 5, 1);
     for (const id of [await stopped("Fix #22", 10), await stopped("Fix #21", 10, "acme/other"), await stopped("Tidy the docs, step #21", 10)]) expect(await inInbox(id)).toBe(true);
+  });
+
+  it("is in another workspace folder's repository of the same name", async () => {
+    const inRoot = async (root: string, hours: number) => card(await capture("Fix #28", hours, "app", root), "in-work");
+    const same = await inRoot("/work/one", 10);
+    const other = await inRoot("/work/two", 10);
+    for (const id of [same, other]) await run(id, "failed");
+    await accept(await inRoot("/work/one", 5), 1);
+    expect(await inInbox(other)).toBe(true);
+    expect(await inInbox(same)).toBe(false);
   });
 
   it("was asked for after the issue was finished: a new try", async () => {

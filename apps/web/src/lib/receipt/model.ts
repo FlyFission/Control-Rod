@@ -1,6 +1,7 @@
 // The acceptance receipt model: built only from what the existing package API already returns.
 // A line the API does not carry is null here and shows as "Not recorded" on the page.
 import type { Decision, PackageProof, PackageView } from "../../api/types.js";
+import { type EgressRead, receiptEgressLines } from "../egress.js";
 
 /** Thrown when a receipt is asked for a package that was not accepted. */
 export class ReceiptRefused extends Error {
@@ -51,8 +52,8 @@ export interface ReceiptModel {
     authorReason: string | null;
     checker: boolean | null;
   };
-  /** Slot for the egress summary. Not available yet, so always null. */
-  egress: { summary: string } | null;
+  /** What the runs' egress records say; null when the receipt was made without reading them. */
+  egress: { lines: string[] } | null;
   digests: {
     subject: string;
     decisionSubject: string;
@@ -67,6 +68,8 @@ export interface ReceiptInput {
   view: PackageView;
   /** The package's downloaded inclusion proof, when the page has it. */
   proof?: PackageProof | null;
+  /** What was read of each run's egress record, by run id, when the page has read them. */
+  egress?: ReadonlyMap<string, EgressRead>;
 }
 
 export const LIMITS: readonly string[] = [
@@ -184,7 +187,9 @@ export function buildReceiptModel(input: ReceiptInput): ReceiptModel {
       authorReason: run?.attestation_reason ?? null,
       checker: pc ? (pc.attestation_verified ?? null) : null,
     },
-    egress: null,
+    egress: input.egress
+      ? { lines: [...receiptEgressLines(view.runs, input.egress), `This covers the runs on revision ${pkg.revision} only.`] }
+      : null,
     digests: {
       subject: digestText(view.subject_digest),
       decisionSubject: digestText(decision.subject_digest),

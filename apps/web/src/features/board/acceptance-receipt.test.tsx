@@ -5,7 +5,7 @@ import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { renderPage } from "../../test/render.js";
 import { view } from "../../test/fixtures.js";
-import type { Decision, PackageView } from "../../api/types.js";
+import type { Decision, PackageView, Run } from "../../api/types.js";
 import { buildReceiptModel } from "../../lib/receipt/model.js";
 import { REMOVABLE_FIELD_IDS, REMOVABLE_FIELDS } from "../../lib/receipt/fields.js";
 import { renderReceiptHtml } from "../../lib/receipt/render.js";
@@ -62,7 +62,7 @@ describe("the acceptance receipt action", () => {
     for (const f of REMOVABLE_FIELDS) expect((within(dialog).getByRole("checkbox", { name: f.label }) as HTMLInputElement).checked).toBe(true);
     const frame = within(dialog).getByTitle("Receipt preview") as HTMLIFrameElement;
     expect(frame.getAttribute("sandbox")).toBe("");
-    const expected = renderReceiptHtml(buildReceiptModel({ view: acceptedView() }), REMOVABLE_FIELD_IDS);
+    const expected = renderReceiptHtml(buildReceiptModel({ view: acceptedView(), egress: new Map() }), REMOVABLE_FIELD_IDS);
     expect(frame.getAttribute("srcdoc")).toBe(expected);
     expect(expected).toContain("cannot be checked on its own");
   });
@@ -92,7 +92,7 @@ describe("the acceptance receipt action", () => {
     const after = frame.getAttribute("srcdoc");
     expect(after).not.toBe(before);
     const without = REMOVABLE_FIELD_IDS.filter((id) => id !== "digests");
-    expect(after).toBe(renderReceiptHtml(buildReceiptModel({ view: acceptedView() }), without));
+    expect(after).toBe(renderReceiptHtml(buildReceiptModel({ view: acceptedView(), egress: new Map() }), without));
     await userEvent.click(within(dialog).getByRole("checkbox", { name: "Digests" }));
     expect(frame.getAttribute("srcdoc")).toBe(before);
   });
@@ -119,7 +119,7 @@ describe("the acceptance receipt action", () => {
       r.onload = () => res(String(r.result));
       r.readAsText(blob!);
     });
-    expect(text).toBe(renderReceiptHtml(buildReceiptModel({ view: acceptedView() }), REMOVABLE_FIELD_IDS.filter((id) => id !== "findings")));
+    expect(text).toBe(renderReceiptHtml(buildReceiptModel({ view: acceptedView(), egress: new Map() }), REMOVABLE_FIELD_IDS.filter((id) => id !== "findings")));
     expect(names).toEqual(["acceptance-receipt-WP-1-r2.html"]);
     expect(revoke).toHaveBeenCalledWith("blob:receipt");
   });
@@ -135,7 +135,7 @@ describe("the acceptance receipt action", () => {
     const temp = document.body.querySelector<HTMLIFrameElement>(":scope > iframe[aria-hidden]");
     expect(temp).not.toBeNull();
     expect(temp!.getAttribute("sandbox")).not.toMatch(/allow-scripts/);
-    expect(temp!.getAttribute("srcdoc")).toBe(renderReceiptHtml(buildReceiptModel({ view: acceptedView() }), REMOVABLE_FIELD_IDS));
+    expect(temp!.getAttribute("srcdoc")).toBe(renderReceiptHtml(buildReceiptModel({ view: acceptedView(), egress: new Map() }), REMOVABLE_FIELD_IDS));
     await waitFor(() => expect(win.print).toHaveBeenCalledTimes(1));
     temp!.remove();
   });
@@ -182,6 +182,48 @@ describe("the acceptance receipt action", () => {
       await clickPrint(() => {});
       vi.advanceTimersByTime(10 * 60 * 1000);
       expect(frames()).toBe(0);
+    });
+  });
+
+  describe("what left the machine", () => {
+    const run = (id: string, role: string) => ({ id, package_id: "WP-1", package_revision: 2, role, status: "succeeded", round: 1, queued_at: "2026-11-30T09:10:00Z", started_at: "2026-11-30T09:11:00Z", runtime: { kind: "subscription", provider: "claude", model: "m" } }) as unknown as Run;
+    const withRuns = () => ({ ...acceptedView(), runs: [run("R-a", "author"), run("R-c", "pre-check")] });
+    const record = { package: "WP-1", role: "author", coverage: "only-proxy-honouring-programs", lane: "internal", not_itemised: 0,
+      connections: [{ host: "api.example.com", port: 443, decision: "allowed", bytes_sent: 1, bytes_received: 1, started_at: "2026-11-30T09:11:30Z", end: "completed" }] };
+    const open = async () => {
+      await renderPage(<BoardReviewDrawer packageId="WP-1" mode="software" onClose={() => {}} />);
+      await userEvent.click(await screen.findByRole("button", { name: "Acceptance receipt" }));
+      const dialog = await screen.findByRole("dialog", { name: "Acceptance receipt" });
+      return { dialog, button: (name: string) => within(dialog).getByRole("button", { name }) as HTMLButtonElement, html: () => within(dialog).getByTitle("Receipt preview").getAttribute("srcdoc")! };
+    };
+
+    it("is filled from each run's record, and nothing can be handed over before they are read", async () => {
+      serve(withRuns());
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      server.use(
+        http.get("*/packages/WP-1/runs/R-a/egress", () => HttpResponse.json({ recorded: true, egress: record })),
+        http.get("*/packages/WP-1/runs/R-c/egress", async () => { await held; return HttpResponse.json({ recorded: false }); }),
+      );
+      const { button, html } = await open();
+      expect(button("Download HTML").disabled).toBe(true);
+      expect(button("Print").disabled).toBe(true);
+      release();
+      await waitFor(() => expect(button("Download HTML").disabled).toBe(false));
+      expect(button("Print").disabled).toBe(false);
+      expect(html()).toContain("Data lane internal, 1 run recorded. Connected to: api.example.com (1 connection).");
+      expect(html()).toContain("Not recorded for 1 of 2 runs: 1 has no record. This does not mean nothing left the machine.");
+    });
+
+    it("says a record could not be read, and the receipt can still be made", async () => {
+      serve(withRuns());
+      server.use(
+        http.get("*/packages/WP-1/runs/R-a/egress", () => HttpResponse.json({ recorded: true, egress: { ...record, coverage: "filter-off", connections: [] } })),
+        http.get("*/packages/WP-1/runs/R-c/egress", () => HttpResponse.json({ code: "boom" }, { status: 500 })),
+      );
+      const { button, html } = await open();
+      await waitFor(() => expect(button("Download HTML").disabled).toBe(false));
+      expect(html()).toContain("Not recorded for 2 of 2 runs: the filter was off for 1; the record of 1 could not be read when this receipt was made.");
     });
   });
 

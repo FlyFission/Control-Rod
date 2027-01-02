@@ -86,6 +86,17 @@ afterEach(() => {
 });
 
 describe("BoardView", () => {
+  it("lists a stopped card another card replaced under Closed cards, and the card says which one finished the issue", async () => {
+    api({ packages: [pkg({ id: "WP-1", title: "First try", status: "in-work" }), pkg({ id: "WP-2", title: "The one that worked", status: "accepted" }), pkg({ id: "WP-3", title: "Another issue", status: "in-work" })] });
+    server.use(http.get("*/packages/replaced", () => HttpResponse.json([{ package_id: "WP-1", replaced_by: "WP-2", title: "The one that worked", issue: 12 }])));
+    await renderPage(<Page />);
+    const closed = (await screen.findByText("Closed cards (1)")).closest("details")!;
+    expect(within(closed).getByText("First try")).toBeTruthy();
+    expect(within(closed).getByText(/Issue #12 finished by The one that worked/)).toBeTruthy();
+    expect(screen.getAllByText("First try")).toHaveLength(1);
+    expect(within(closed).queryByText("Another issue")).toBeNull();
+  });
+
   it("says when one agent checks its own work, and lets a ready second agent check with one press", async () => {
     localStorage.setItem("cr.firstRunGuide.hidden:ben", "1"); // The columns are out of the way on the first screen.
     api({ packages: [] });

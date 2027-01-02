@@ -654,7 +654,24 @@ model RunOutputPreview {
 
 @route("/packages")
 namespace Packages {
+  /**
+   * A stopped card whose GitHub issue another card has since finished. Read from the record each time,
+   * never a decision: running the card again brings it back.
+   */
+  model ReplacedCard {
+    package_id: string;
+
+    /** The accepted card that finished the issue, and its title. */
+    replaced_by: string;
+    title: string;
+    issue: int32;
+  }
+
   @get op list(): WorkPackage[];
+
+  /** Stopped cards that another card has replaced; they leave the Inbox and stay under Closed cards. */
+  @route("/replaced") @get op replaced(): ReplacedCard[];
+
   @get op read(@path id: string): PackageView | Refused;
 
   /** Edit a draft. Released revisions are never edited; return them to make a new draft. Requires If-Match with the current draft_etag: 428 without it, 409 when stale. */

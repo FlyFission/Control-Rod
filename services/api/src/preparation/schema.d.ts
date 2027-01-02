@@ -914,6 +914,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/replaced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Stopped cards that another card has replaced; they leave the Inbox and stay under Closed cards. */
+        get: operations["Packages_replaced"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/{id}": {
         parameters: {
             query?: never;
@@ -5501,6 +5518,18 @@ export interface components {
             criteria: string[];
             /** @enum {string} */
             outcome: "pass" | "fail" | "inconclusive";
+        };
+        /**
+         * @description A stopped card whose GitHub issue another card has since finished. Read from the record each time,
+         *     never a decision: running the card again brings it back.
+         */
+        "Packages.ReplacedCard": {
+            package_id: string;
+            /** @description The accepted card that finished the issue, and its title. */
+            replaced_by: string;
+            title: string;
+            /** Format: int32 */
+            issue: number;
         };
         /** @description A recorded person verification with the package revision it verified. */
         PersonVerificationEntry: {
@@ -10493,6 +10522,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ControlRod.Records.WorkPackage"][];
+                };
+            };
+        };
+    };
+    Packages_replaced: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Packages.ReplacedCard"][];
                 };
             };
         };

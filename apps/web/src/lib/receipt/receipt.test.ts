@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Decision, PackageProof, PackageView } from "../../api/types.js";
+import type { Decision, PackageProof, PackageView, RunEgressEvent } from "../../api/types.js";
 import { view } from "../../test/fixtures.js";
+import type { EgressRead } from "../egress.js";
 import { REMOVABLE_FIELDS, REMOVABLE_FIELD_IDS } from "./fields.js";
 import { ReceiptRefused, buildReceiptModel } from "./model.js";
 import { renderReceiptHtml } from "./render.js";
@@ -72,11 +73,18 @@ function accepted(over: Partial<PackageView> = {}): PackageView {
 }
 
 const ALL = REMOVABLE_FIELD_IDS;
+const conn = (host: string, decision: "allowed" | "refused") => ({
+  host, port: 443, decision, bytes_sent: 10, bytes_received: 20, started_at: "2026-11-30T09:11:00Z", end: decision === "refused" ? "refused" : "completed",
+});
+const egress = new Map<string, EgressRead>([
+  ["RUN-0007", { package: "WP-0001", role: "author", coverage: "only-proxy-honouring-programs", lane: "internal", package_lane: "internal", not_itemised: 0,
+    connections: [conn("api.anthropic.com", "allowed"), conn("telemetry.example.com", "refused")] } as RunEgressEvent],
+]);
 const proof = { ok: true } as unknown as PackageProof;
 
 describe("receipt model", () => {
   it("renders a full sample receipt", async () => {
-    const html = renderReceiptHtml(buildReceiptModel({ view: accepted(), proof }), ALL);
+    const html = renderReceiptHtml(buildReceiptModel({ view: accepted(), proof, egress }), ALL);
     await expect(html).toMatchFileSnapshot("./__snapshots__/full-receipt.html");
   });
 
@@ -94,9 +102,28 @@ describe("receipt model", () => {
     expect(b).toBe(a);
   });
 
-  it("shows egress and outside authoring honestly as not recorded yet", () => {
+  const left = (html: string) => /<section id="egress">(.*?)<\/section>/s.exec(html)![1]!;
+
+  it("says what left the machine from the runs' records, with the limits of the record and of the receipt", () => {
+    const block = left(renderReceiptHtml(buildReceiptModel({ view: accepted(), egress }), ALL));
+    expect(block).toContain("Data lane internal, 1 run recorded. Connected to: api.anthropic.com (1 connection). Refused: 1 connection. Refused hosts: telemetry.example.com (1 connection).");
+    expect(block).toContain("It is not everything that left the machine.");
+    expect(block).toContain("This covers the runs on revision 2 only.");
+  });
+
+  it("says not recorded, never nothing, when the filter was off or no record was read", () => {
+    const off = new Map<string, EgressRead>([["RUN-0007", { ...(egress.get("RUN-0007") as RunEgressEvent), coverage: "filter-off", connections: [] }]]);
+    for (const input of [{ view: accepted(), egress: off }, { view: accepted(), egress: new Map() }]) {
+      const block = left(renderReceiptHtml(buildReceiptModel(input), ALL));
+      expect(block).toContain("Not recorded for 1 of 1 run");
+      expect(block).toContain("This does not mean nothing left the machine.");
+      expect(block).not.toContain("no host");
+    }
+    expect(left(renderReceiptHtml(buildReceiptModel({ view: accepted() }), ALL))).toContain("Not recorded on this receipt. It was made without reading the runs&#39; egress records.");
+  });
+
+  it("shows outside authoring honestly as not recorded yet", () => {
     const html = renderReceiptHtml(buildReceiptModel({ view: accepted() }), ALL);
-    expect(html).toContain("Not recorded yet. Control Rod does not produce this summary yet.");
     expect(html).toContain("Authored outside Control Rod");
   });
 

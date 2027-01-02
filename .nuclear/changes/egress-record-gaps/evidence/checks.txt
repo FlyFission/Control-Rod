@@ -1,0 +1,96 @@
+Checks run on 2027-01-01 on branch claude/egress-record-129 (base 5e78db12), in a Linux container as root, with bubblewrap installed.
+
+BEFORE: the new and changed tests against the code on main
+
+$ cd daemon && go test ./internal/runner -count=1 -run 'LocalOnlyLane|RestrictedLane'
+--- FAIL: TestCheckerRunOnTheRestrictedLaneReachesNothing (2.32s)
+    checker_egress_linux_test.go:193: status="succeeded" err="" verification={"outcome":"pass","findings":[]} attested=true
+--- FAIL: TestEgressLocalOnlyLaneRefusesEveryConnectionAndRecordsIt (0.05s)
+    daemon_egress_test.go:771: status="succeeded" err="" connect=403
+--- FAIL: TestEgressLocalOnlyLaneKeepsAFailedRunsOwnReason (0.05s)
+    daemon_egress_test.go:809: status="failed" err="agent exited with status 3"
+
+$ cd services/api && npx vitest run test/verify-bundle.test.ts
+     x names both lanes when they differ, and reads as not recorded, never as zero, when the filter was off
+     x says not recorded for every run that started and has no record, and does not fail the bundle
+     x in a window export, points to a record the window leaves out instead of calling it missing
+     x prints a run id and a role from the file safely when the run has no record
+      Tests  4 failed | 26 passed (30)
+
+$ cd apps/web && npx vitest run src/lib/egress.test.ts src/lib/receipt src/features/board/acceptance-receipt.test.tsx
+      Tests  11 failed | 53 passed (64)
+
+AFTER
+
+$ cd daemon && test -z "$(gofmt -l .)" && go vet ./... && GOOS=darwin go vet ./internal/runner
+(no output)
+
+$ cd daemon && go test ./internal/runner -count=1 -run 'Egress|CheckerRun|Lane'
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	11.308s
+
+$ cd daemon && CI=1 go test -race ./internal/runner -count=1 -run 'Egress|CheckerRun|Lane|Bridge'
+ok  	github.com/flyfission/control-rod/daemon/internal/runner	21.201s
+
+$ cd daemon && go test ./internal/runner -count=1
+--- FAIL: TestRunCheckGitDiffNeutralizesTextconvOverridesAndReadsBaseCriteria (0.32s)
+    check_test.go:362: precondition failed: plain git diff did not execute repo textconv
+The only failure. It fails the same way at 5e78db12 on this machine: its precondition needs git to run a repository's configured command, which this machine's git does not do.
+
+$ pnpm --filter @control-rod/api run test
+ Test Files  1 failed | 179 passed | 3 skipped (183)
+      Tests  1 failed | 2189 passed | 4 skipped (2194)
+The failure is terminal-status.test.ts "never follows a .git an agent re-pointed at a Git folder of its own". It fails the same way at 5e78db12 on this machine, for the same kind of reason.
+
+$ pnpm --filter @control-rod/api run typecheck
+(no errors)
+
+$ cd apps/web && npx vitest run
+ Test Files  185 passed (185)
+      Tests  2457 passed (2457)
+
+$ pnpm --filter @control-rod/web run typecheck
+(no errors)
+
+Repository checks
+
+$ python3 tools/check_public_claims.py
+public claims check passed
+exit 0
+$ python3 tools/check_originality.py
+originality check passed
+exit 0
+$ python3 tools/check_offline_assets.py
+offline assets check passed
+exit 0
+$ python3 tools/check_agents_map.py
+agent map check passed
+exit 0
+$ python3 tools/check_owner_decisions.py
+owner decision check passed
+exit 0
+$ python3 tools/check_evidence_manifest.py
+OK  .nuclear/changes
+exit 0
+$ python3 tools/check_governance_ontology.py
+governance ontology check passed
+exit 0
+$ python3 tools/check_workflow_timeouts.py
+workflow timeouts check passed (7 file(s))
+exit 0
+$ python tools/check_redteam.py
+38 red-team cases (9 active, 29 pending)
+$ ng.py validate --strict-custody .nuclear/changes/egress-record-gaps
+OK: .nuclear/changes/egress-record-gaps
+
+After the independent review (connections past the 1000 itemised ones)
+
+BEFORE
+$ cd apps/web && npx vitest run src/lib/egress.test.ts
+     x never says no host when connections past the itemised ones were only counted
+      Tests  1 failed | 16 passed (17)
+
+AFTER
+$ cd apps/web && npx vitest run
+      Tests  2458 passed (2458)
+$ pnpm --filter @control-rod/web run typecheck
+(no errors)

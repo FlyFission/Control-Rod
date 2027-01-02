@@ -149,7 +149,7 @@ export function renderReceiptHtml(model: ReceiptModel, includedFieldIds: readonl
       block(
         "egress",
         "What left the machine",
-        `<p>${e(model.egress ? model.egress.summary : "Not recorded yet. Control Rod does not produce this summary yet.")}</p>`,
+        (model.egress?.lines ?? ["Not recorded on this receipt. It was made without reading the runs' egress records."]).map((l) => `<p>${e(l)}</p>`).join(""),
       ),
     );
   }

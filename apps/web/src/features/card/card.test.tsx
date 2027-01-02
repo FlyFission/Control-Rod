@@ -9,6 +9,7 @@ import { view } from "../../test/fixtures.js";
 import { server } from "../../test/server.js";
 import { USAGE_INCOMPLETE, USAGE_UNAVAILABLE, attestationLines, noteKey, readAllRunEvents, stopState, sumUsage, type SeqEvent } from "../../lib/usage.js";
 import { CardView, laterRevision, tabForHash } from "./CardView.js";
+import { resumeLink, resumeNote } from "./ResumeCard.js";
 import { defaultRun } from "./Activity.js";
 
 /** Board redesign M5: the card view and its honest Activity tab. */
@@ -154,6 +155,24 @@ async function renderCard(v: PackageView, events: SeqEvent[] = [], path = "/pack
 }
 
 describe("card view", () => {
+  it("carries only a card and revision hint on the original HTTPS host", () => {
+    const now = Date.now();
+    expect(resumeLink("https://work.example:8443/chat?secret=x#runs", "WP-0001", 2, now))
+      .toBe("https://work.example:8443/packages/WP-0001#resume-2-" + now);
+    for (const host of ["http://work.example", "https://localhost.", "https://app.localhost", "https://127.0.0.1", "https://[::1]", "null"])
+      expect(resumeLink(host, "WP-0001", 1)).toBeUndefined();
+    expect(resumeLink("https://work.example", "../other", 0)).toBeUndefined();
+    expect(resumeNote("resume-2-" + now, 2, now)).toContain("Showing version 3");
+    expect(resumeNote("resume-2-" + now, 2, now + 31 * 60_000)).toContain("out of date");
+    expect(resumeNote("resume-2-foo", 2, now)).toBeUndefined();
+  });
+
+  it("shows the current authorized version with a warning when the shared card changed", async () => {
+    await renderCard(view({ runs: [] }, { status: "draft", revision: 3 }), [], "/packages/WP-0001#resume-0-" + Date.now());
+    expect(await screen.findByText(/changed from version 1 to 4/)).toBeTruthy();
+    expect(screen.getByText(/search for WP-0001/)).toBeTruthy();
+  });
+
   it("opens on Activity with honest usage, the claims and no cost", async () => {
     const v = view({ runs: [run({ status: "running" })] }, { status: "in-work", revision: 1 });
     await renderCard(v, seq([{ kind: "message", at: "t", text: "Reading the brief" }, use({ input_tokens: 12, output_tokens: 4 })]));

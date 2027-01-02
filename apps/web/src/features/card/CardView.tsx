@@ -22,6 +22,7 @@ import { NextStep, stepFor, stepKey } from "../board/BoardReviewDrawer.js";
 import { Criteria, Decisions, Objective, PackagePage, PreCheck, Preparation } from "../../pages/PackagePage.js";
 import { useDestinationMemory } from "../chat/session.js";
 import { Activity } from "./Activity.js";
+import { ResumeCard, resumeNote } from "./ResumeCard.js";
 import "./card.css";
 
 export type CardTab = "activity" | "plan" | "review" | "evidence";
@@ -53,11 +54,13 @@ export const GRADE_LABEL: Record<string, string> = { safety: "Safety", material:
 export function CardView({ id }: { id: string }) {
   const hash = useRouterState({ select: (st) => st.location.hash });
   if (hash.startsWith("run-")) return <PackagePage id={id} />;
-  return <CardBody id={id} hash={hash} />;
+  return <CardBody key={hash.startsWith("resume-") ? hash : ""} id={id} hash={hash} />;
 }
 
 function CardBody({ id, hash }: { id: string; hash: string }) {
-  const q = useQuery({ queryKey: ["package", id], queryFn: () => api.packageView(id) });
+  const resuming = hash.startsWith("resume-");
+  const q = useQuery({ queryKey: ["package", id], queryFn: () => api.packageView(id),
+    ...(resuming ? { refetchOnMount: "always" as const } : {}) });
   const chat = useDestinationMemory();
   const [tab, setTab] = useState<CardTab>(() => tabForHash(hash) ??
     TABS.find(t => t.id === chat?.memory.cardTabs.get(id))?.id ?? "activity");
@@ -74,9 +77,14 @@ function CardBody({ id, hash }: { id: string; hash: string }) {
     document.getElementById(hash)?.scrollIntoView?.({ block: "start" });
   }, [loaded, hash, tab]);
 
-  if (q.isLoading) return <p className="muted">Loading</p>;
+  if (resuming && q.isPaused) return <p role="status">Reconnect to check the current card.</p>;
+  if (q.isLoading || (resuming && !q.isFetchedAfterMount && !q.isError)) return <p className="muted">Loading</p>;
   if (q.isError || q.data === undefined) return <PackageLoadError id={id} error={q.error} retry={() => void q.refetch()} />;
-  return <LoadedCard key={id} view={q.data} tab={tab} onTab={setTab} />;
+  const note = resumeNote(hash, q.data.package.revision);
+  return <>
+    {note && <p className="panel small" role="status">{note}</p>}
+    <LoadedCard key={id} view={q.data} tab={tab} onTab={setTab} />
+  </>;
 }
 
 function LoadedCard({ view, tab, onTab }: { view: PackageView; tab: CardTab; onTab: (t: CardTab) => void }) {
@@ -151,6 +159,8 @@ function CardHeader({ view }: { view: PackageView }) {
         <dl className="case-about-list small">
           <dt>Card</dt>
           <dd className="mono">{pkg.id}</dd>
+          <dt>Continue elsewhere</dt>
+          <dd><ResumeCard key={pkg.revision} id={pkg.id} revision={pkg.revision} /></dd>
           <dt>Project</dt>
           <dd>{projectDisplayName(pkg.project, projects)}</dd>
           <dt>Version</dt>

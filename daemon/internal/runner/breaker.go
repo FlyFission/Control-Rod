@@ -32,8 +32,9 @@ type Breaker struct {
 	edits map[string]bool
 }
 
-// editTools are the tools whose successful result is a change to a file.
-var editTools = map[string]bool{"Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true}
+// editTools are the tools whose successful result is a change to a file. The lower-case names are the
+// tools Control Rod gives OpenCode.
+var editTools = map[string]bool{"Edit": true, "MultiEdit": true, "Write": true, "NotebookEdit": true, "edit": true, "write": true}
 
 // maxOpenEdits bounds the edit calls the breaker remembers while waiting for their results.
 const maxOpenEdits = 256
@@ -49,6 +50,21 @@ type BreakerPolicy struct {
 
 // DefaultBreakerPolicy is generous: it stops only clear runaways.
 var DefaultBreakerPolicy = BreakerPolicy{VelocityWarn: 60, VelocityTrip: 120, RepeatWarn: 5, RepeatTrip: 8, StallCalls: 40, StallFor: 10 * time.Minute}
+
+// localStall gives a model on the person's own computer longer to read before its first edit: a step
+// there can take fifteen seconds. The speed and repetition limits are the same for every model.
+func (p BreakerPolicy) localStall() BreakerPolicy {
+	p.StallCalls, p.StallFor = max(p.StallCalls, 100), max(p.StallFor, 25*time.Minute)
+	return p
+}
+
+// AgentStarts begins the no-progress clock. Setup and the base tests run first, and their time is not
+// the agent's.
+func (b *Breaker) AgentStarts(now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sinceWork, b.lastWork = 0, now
+}
 
 // NewBreaker returns a breaker for one run.
 func NewBreaker(p BreakerPolicy, start time.Time) *Breaker {

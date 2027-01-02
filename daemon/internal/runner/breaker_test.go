@@ -121,3 +121,43 @@ func TestTheBreakerSeesEventsAdmissionDrops(t *testing.T) {
 		t.Fatalf("a flood admission refuses must still trip the breaker: %q", tripped)
 	}
 }
+
+// OpenCode's tools are named edit and write: a succeeded one is progress too.
+func TestOpencodeEditsCountAsProgress(t *testing.T) {
+	yes := true
+	for _, tool := range []string{"edit", "write"} {
+		b := NewBreaker(BreakerPolicy{StallCalls: 5, StallFor: time.Minute}, t0)
+		at := t0.Add(2 * time.Minute)
+		for i := 0; i < 4; i++ {
+			b.Observe([]Event{call("read", string(rune('a'+i)))}, at)
+		}
+		// OpenCode reports a call once it has ended, so its start and end arrive together.
+		b.Observe([]Event{{Kind: EvToolStart, Tool: tool, InputDigest: "w", CallID: "w"}, {Kind: EvToolEnd, Tool: tool, CallID: "w", OK: &yes}}, at)
+		if v := b.Observe([]Event{call("read", "z")}, at); v.Trip != "" {
+			t.Fatalf("a succeeded %s is progress: %q", tool, v.Trip)
+		}
+	}
+}
+
+func TestSetupTimeIsNotTheAgents(t *testing.T) {
+	b := NewBreaker(BreakerPolicy{StallCalls: 2, StallFor: time.Minute}, t0)
+	started := t0.Add(5 * time.Minute)
+	b.AgentStarts(started)
+	for i := 0; i < 6; i++ {
+		if v := b.Observe([]Event{call("read", string(rune('a'+i)))}, started.Add(time.Duration(i)*time.Second)); v.Trip != "" {
+			t.Fatalf("setup time was charged to the agent: %s", v.Trip)
+		}
+	}
+	if v := b.Observe([]Event{call("read", "z")}, started.Add(2*time.Minute)); v.Trip == "" {
+		t.Fatal("the agent's own stall must still trip")
+	}
+}
+
+func TestLocalModelsGetLongerToReadAndKeepTheOtherLimits(t *testing.T) {
+	p := DefaultBreakerPolicy.localStall()
+	want := DefaultBreakerPolicy
+	want.StallCalls, want.StallFor = 100, 25*time.Minute
+	if p != want {
+		t.Fatalf("policy %+v, want %+v", p, want)
+	}
+}

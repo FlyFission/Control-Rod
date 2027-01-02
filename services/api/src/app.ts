@@ -133,10 +133,8 @@ import {
   reconcileRun,
   updateDraft,
   checkoutsHeld,
-  publishAccepted,
-  resumePublishing,
-  undoLanded,
 } from "./work.js";
+import { publishAccepted, resumePublishing, undoLanded } from "./work-publish.js";
 import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { activeRuns, activeRunSummaries, ifNoneMatchTags, requireOwnedRun, runDetail, runEgress, runEvents, runLogRead, type RunEventQuery } from "./run-reads.js";

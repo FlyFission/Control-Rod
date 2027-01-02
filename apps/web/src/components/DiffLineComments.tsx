@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import type { DiffLine } from "../lib/diff.js";
 import { type DiffComment, type DiffCommenting, commentPlace, sameComment } from "../lib/diffComments.js";
 
@@ -45,6 +45,7 @@ export function CommentRows({
   path,
   l,
   open,
+  draft,
   onClose,
   colSpan,
 }: {
@@ -52,6 +53,7 @@ export function CommentRows({
   path: string;
   l: DiffLine;
   open: boolean;
+  draft: RefObject<string | undefined>;
   onClose: () => void;
   colSpan: number;
 }) {
@@ -94,6 +96,7 @@ export function CommentRows({
           <td colSpan={colSpan}>
             <CommentBox
               place={commentPlace({ path, ...t })}
+              draft={draft}
               onSave={(text, el) => {
                 const c: DiffComment = { path, ...t, code: l.text, text };
                 if (!commenting.comments.some((x) => sameComment(x, c))) commenting.add(c);
@@ -112,10 +115,22 @@ export function CommentRows({
   );
 }
 
-function CommentBox({ place, onSave, onCancel }: { place: string; onSave: (text: string, el: Element) => void; onCancel: (el: Element) => void }) {
-  const [text, setText] = useState("");
+function CommentBox({ place, draft, onSave, onCancel }: {
+  place: string;
+  draft: RefObject<string | undefined>;
+  onSave: (text: string, el: Element) => void;
+  onCancel: (el: Element) => void;
+}) {
+  // Preserve the pending draft if a filter or preview jump temporarily removes this row.
+  const [text, setText] = useState(() => draft.current ?? "");
   const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => {
+    // Restoring a hidden draft must not take focus from the search field.
+    if (draft.current === undefined) {
+      draft.current = "";
+      ref.current?.focus();
+    }
+  }, [draft]);
   const save = () => {
     if (text.trim() !== "" && ref.current) onSave(text.trim(), ref.current);
   };
@@ -129,7 +144,10 @@ function CommentBox({ place, onSave, onCancel }: { place: string; onSave: (text:
         aria-label={`Your comment on ${place}`}
         placeholder="What should change here?"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          draft.current = e.target.value;
+          setText(e.target.value);
+        }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             e.preventDefault();

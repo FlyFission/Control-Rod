@@ -20,7 +20,7 @@ Follow-up of 2026-12-23 (interrupted and broken updates): changes `daemon/intern
 
 ## PR #610 follow-up, 2026-12-30
 
-Draft only. The owner authorized adding a macOS verification workflow in the PR #610 chat on 2026-12-30. Approval of the published protected diff and release remain pending. Reverting the follow-up restores the previous layout and removes the PR check.
+Draft only. The owner authorized adding a macOS verification workflow in the PR #610 chat on 2026-12-30. The workflow ran for PR #610 only and passed for npm and Homebrew at `588b036` (run 52767017815). Its job was done, so it and its live test were removed on 2027-01-02, before merge. The PR now changes no protected file. Release remains pending. Reverting the follow-up restores the previous layout.
 
 ## Required links
 

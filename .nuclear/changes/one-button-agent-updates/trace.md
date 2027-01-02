@@ -14,7 +14,7 @@
 
 ## PR #610 follow-up, 2026-12-30
 
-OB-01, OB-03 and OB-04. The browser regression is in `apps/web/e2e/agent-update-notices.spec.ts`. The macOS test in `apps/web/e2e/live/codex-update.spec.ts` covers the click through the API, daemon and installer.
+OB-01, OB-03 and OB-04. The browser regression is in `apps/web/e2e/agent-update-notices.spec.ts`. The one-time macOS test covered the click through the API, daemon and installer. It is in the history of PR #610 at `588b036`.
 
 ## Required links
 

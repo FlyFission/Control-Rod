@@ -38,7 +38,7 @@ CI on PR #557 failed once in `TestFinalFlushSendsEveryLineBeforeCompletion` (107
 
 ## PR #610 follow-up, 2026-12-30
 
-The old layout intercepted the button center in a Chromium fixture. The stacked layout sent one Codex request. The two existing component suites passed 23 tests. A separate Linux npm run advanced the CLI from 0.179.0 to 0.180.0. Require both macOS job logs on the current PR commit before claiming macOS verification.
+The old layout intercepted the button center in a Chromium fixture. The stacked layout sent one Codex request. The two existing component suites passed 23 tests. A separate Linux npm run advanced the CLI from 0.179.0 to 0.180.0. Both macOS jobs passed at `588b036` (run 52767017815). The notice code has not changed since that run.
 
 ## Required links
 

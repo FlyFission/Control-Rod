@@ -1,9 +1,11 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client.js";
+import { AttentionTarget } from "../../components/AttentionTarget.js";
 import { CardLink, useCardPanel } from "../../components/CardPanel.js";
 import { useDestinationMemory } from "./session.js";
 import { changeNote, observation } from "./reviewState.js";
+import { notificationKey } from "../../lib/attention.js";
 import { STATUS_LABEL } from "../../lib/format.js";
 import { useLastCard } from "../../lib/lastCard.js";
 import { usePopover } from "../../lib/popover.js";
@@ -41,12 +43,30 @@ function useObservation(scope: string | undefined, row?: NextWork) {
   };
 }
 
+export function OtherRequests({ row }: { row: NextWork }) {
+  if (!row.additional || row.state === "stale") return null;
+  const { mine, others } = row.additional;
+  return <details className="work-requests">
+    <summary>Also on {row.task.id} · {[
+      mine.length ? mine.length + " more for you" : "",
+      others.length ? others.length + " waiting on others" : "",
+    ].filter(Boolean).join(" · ")}</summary>
+    <ul>
+      {mine.map(item => <li key={JSON.stringify([notificationKey(item), item.since, item.href])}>
+        {item.detail}{" "}
+        {item.href.to === "/packages/$id" && item.href.id === row.task.id &&
+          <AttentionTarget item={item} className="link" />}
+      </li>)}
+      {others.map((reason, i) => <li key={"other-" + i}>{reason}</li>)}
+    </ul>
+  </details>;
+}
+
 function WorkRow({ row, last, scope }: { row: NextWork; last: boolean; scope: string }) {
   const { note, record } = useObservation(scope, row);
   const { task, state, agents, run, item } = row;
   const since = item && new Date(item.since);
-  const target = item?.href.to === "/packages/$id" ? item.href.hash : !item && run ? "run-" + run.id : "";
-  return <CardLink id={task.id} className="work-row" onOpen={record} {...(target ? { hash: target } : {})}>
+  const content = <>
     <small><b data-state={state}>{row.label}</b> · {task.id}{state !== "stale" && " · Rev " + task.revision}{last && " · Last opened"}</small>
     {note && <strong className="work-change">{note} since you opened this task</strong>}
     <strong>{task.title}</strong>
@@ -54,7 +74,12 @@ function WorkRow({ row, last, scope }: { row: NextWork; last: boolean; scope: st
     {since && Number.isFinite(since.getTime()) && <small>Waiting on you since <time dateTime={since.toISOString()}>{since.toLocaleString()}</time></small>}
     {!!agents.length && <small>{run ? "Agent" : "Assigned"} · {agents.join(", ")}</small>}
     <span className="work-action">{row.action} →</span>
-  </CardLink>;
+  </>;
+  return <>
+    {item ? <AttentionTarget item={item} className="work-row" onOpen={record} label={content} />
+      : <CardLink id={task.id} className="work-row" onOpen={record} {...(run ? { hash: "run-" + run.id } : {})}>{content}</CardLink>}
+    <OtherRequests row={row} />
+  </>;
 }
 
 // The example is local. Opening it only brings the evidence into view on short screens.
@@ -92,8 +117,8 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
   const { droppedAt, status } = useLiveStatus();
   const fresh = (at: number) => droppedAt === undefined || at > droppedAt;
   const rows = nextWork({ packages: tasks, mode, project, lastId: last?.id,
-    inbox: inbox.isSuccess ? inbox.data : undefined, stale: status === "unknown" || !fresh(list.dataUpdatedAt) || !fresh(inbox.dataUpdatedAt),
-    runs: runs.isSuccess && fresh(runs.dataUpdatedAt) && Array.isArray(runs.data) ? runs.data : undefined });
+    inbox: inbox.isSuccess ? inbox.data : undefined, stale: status === "unknown" || list.isPaused || inbox.isPaused || !fresh(list.dataUpdatedAt) || !fresh(inbox.dataUpdatedAt),
+    runs: runs.isSuccess && !runs.isPaused && fresh(runs.dataUpdatedAt) && Array.isArray(runs.data) ? runs.data : undefined });
   const empty = <>{children}{!ready && <SampleReview />}</>;
   if (!key) return empty;
   const paired = thread && tasks.find(t => t.id === readString(key + ":" + thread.id));
@@ -143,7 +168,7 @@ function TaskPicker({ storage, open }: { storage: string; open: (id: string) => 
   const inbox = useQuery({ queryKey: ["inbox", user ?? "", "badge"], queryFn: () => api.inbox(), enabled: false });
   const { status, droppedAt } = useLiveStatus();
   const observedAt = Math.min(list.dataUpdatedAt, inbox.dataUpdatedAt);
-  const stale = status === "unknown" || !inbox.isSuccess || observedAt <= (droppedAt ?? 0);
+  const stale = status === "unknown" || list.isPaused || inbox.isPaused || !inbox.isSuccess || observedAt <= (droppedAt ?? 0);
   const row = selected && nextWork({ packages: [selected], mode, project, inbox: inbox.data, stale })[0];
   const { note, record } = useObservation(key, row);
   const label = stale ? "Status unavailable" : row?.label ?? (selected && STATUS_LABEL[selected.status]);

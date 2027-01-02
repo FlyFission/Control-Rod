@@ -59,3 +59,8 @@
 .work-sample summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .work-sample small { display: block; color: var(--text-2); margin-bottom: 6px; }
 .work-sample p { margin: 6px 0; line-height: 1.5; }
+
+.work-resume .work-requests { border: 0; overflow-wrap: anywhere; }
+.work-requests summary { padding: 4px 4px 12px; }
+.work-requests ul { margin: 0 0 12px; padding-inline-start: 22px; }
+.work-requests li { margin-bottom: 8px; }

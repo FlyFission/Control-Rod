@@ -376,7 +376,8 @@ describe("the atom in a conversation", () => {
     send({ kind: "delta", seq: 4, text: newer.answer });
     send({ kind: "reply", seq: 5, seat: "one", state: "failed", text: "First failed" });
     await screen.findByText("First failed");
-    expect(screen.getByText(newer.answer)).toBeTruthy();
+    // The answer is drawn at a lower priority than the status beside it.
+    expect(await screen.findByText(newer.answer)).toBeTruthy();
     expectIdle("Reconnecting");
     send({ kind: "stage", seq: 6, seat: "two", text: "Checking again" });
     expect((await screen.findByText("Waiting for Second")).querySelector(".atom")).toBeTruthy();
@@ -433,7 +434,8 @@ describe("the atom in a conversation", () => {
       events.enqueue(frame({ kind: "delta", seq: 2, text: newer.answer }));
       events.enqueue(frame({ ...link, seq: 3 }));
       await screen.findByText("Report");
-      expect(screen.getByText(newer.answer)).toBeTruthy();
+      // The answer is drawn at a lower priority than the status beside it.
+    expect(await screen.findByText(newer.answer)).toBeTruthy();
       expectIdle("Reconnecting");
       events.enqueue(frame({ kind: "delta", seq: 4, text: " and new" }));
       expect((await screen.findByText("Writing")).querySelector(".atom")).toBeTruthy();

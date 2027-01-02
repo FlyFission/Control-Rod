@@ -897,6 +897,8 @@
 .shell[data-phone][data-chat][data-keyboard] .chat-bottom {
   padding-bottom: 8px;
 }
+/* The Inbox link returns when the keyboard closes. Until then the top bar stays one row tall. */
+.shell[data-phone][data-chat][data-keyboard] .phone-waiting,
 .shell[data-phone][data-chat][data-keyboard] .chat-hint {
   display: none;
 }

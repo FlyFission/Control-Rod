@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { json, mockApi, noPlaces } from "./mock-api.js";
 
 test("project threads keep drafts, request links and follow-ups separate", async ({ page }) => {
   await mockApi(page);
@@ -27,6 +27,7 @@ test("project threads keep drafts, request links and follow-ups separate", async
       return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
     }
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (!path.startsWith("/chat/")) return route.fallback();
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "Local", challenge: false }));
     if (path === "/chat/threads") {
@@ -132,6 +133,7 @@ test("a delayed side chat stays in the background while the original scroll posi
       return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
     }
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (req.method() !== "GET") writes.push(path);
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "Local", challenge: false }));
     if (path === "/chat/threads" && req.method() === "POST") {
@@ -208,6 +210,7 @@ test("before sending, the side chat explains context, links and drafts above the
       return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
     }
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (req.method() !== "GET") writes.push(path);
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "Local", challenge: false }));
     if (path === "/chat/threads") return route.fulfill(json({ threads: [{ id: "parent", title: "Inspection plan" }] }));
@@ -225,7 +228,7 @@ test("before sending, the side chat explains context, links and drafts above the
   await expect(input).toBeFocused();
   const note = page.locator("#side-chat-context");
   await expect(note).toBeInViewport({ ratio: 1 });
-  await expect(input).toHaveAccessibleDescription(/won’t see the original messages or files.*browser saves a link back after you send.*Drafts stay when you switch chats.*Reloading clears them/);
+  await expect(input).toHaveAccessibleDescription(/won’t see the original messages or files.*saves a link back after you send.*Drafts stay when you switch chats.*Reloading clears them/);
   await input.fill("Separate question");
   await page.evaluate(() => {
     Object.assign(window.visualViewport!, { height: 480, offsetTop: 60 });

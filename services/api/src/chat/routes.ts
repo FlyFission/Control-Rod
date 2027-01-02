@@ -118,7 +118,8 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     delete options.challenger;
   const validateStart = schemas.getSchema("ChatStart.json");
   const validateExchange = schemas.getSchema("ChatExchange.json");
-  if (!validateStart || !validateExchange) throw new Error("Regenerate the Chat API contract before starting.");
+  const validatePlace = schemas.getSchema("ChatFiling.json");
+  if (!validateStart || !validateExchange || !validatePlace) throw new Error("Regenerate the Chat API contract before starting.");
   const generate = options.provider ?? ollama;
   const table = options.seats ?? [];
   if (new Set(table.map((s) => s.id)).size !== table.length) throw new Error("Each Chat seat needs its own ID.");
@@ -413,11 +414,33 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
     return {
       threads: (
         await db.query(
-          "select id,title from chat_threads t where org=$1 and member=$2 and exists(select 1 from chat_turns where thread=t.id) order by touched desc limit 100",
+          "select id,title,place from chat_threads t where org=$1 and member=$2 and exists(select 1 from chat_turns where thread=t.id) order by touched desc limit 100",
           scope(a),
         )
-      ).rows,
+      ).rows.map(({ place, ...t }) => (place ? { ...t, place } : t)),
     };
+  });
+  app.put("/threads/:id/place", async (req) => {
+    const a = await actor(req),
+      id = param(req),
+      place = payload(req);
+    if (!validatePlace(place)) reject("Name the mode, and the project and request if there are any.");
+    const { project, origin } = place as { project?: string; origin?: { thread: string; turn: string } };
+    return writeChat(async (c) => {
+      await thread(c, a, id, true);
+      const { rows } = await c.query("select place from chat_threads where id=$1", [id]);
+      if (rows[0].place) return rows[0].place;
+      if (project && !(await c.query("select id from projects where id=$1 and org_id=$2", [project, a.orgId])).rowCount) missing();
+      if (origin) {
+        if (origin.thread === id) reject("A chat cannot be its own side chat.");
+        const asked = await c.query("select id from chat_turns where org=$1 and member=$2 and thread=$3 and id=$4", [
+          ...scope(a), origin.thread, origin.turn,
+        ]);
+        if (!asked.rowCount) missing();
+      }
+      await c.query("update chat_threads set place=$2 where id=$1", [id, place]);
+      return place;
+    });
   });
   app.delete("/threads/:id", async (req) => {
     const a = await actor(req),

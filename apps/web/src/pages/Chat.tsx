@@ -485,7 +485,7 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly, pathname }: {
       {waiting ? <p role="status">Opening conversation…</p> : newSideChat ?
         <div className="chat-empty thread-intro">
           <h2>New side chat</h2>
-          <p id="side-chat-context">The assistant won’t see the original messages or files. This browser saves a link back after you send if storage is available. Drafts stay when you switch chats. Reloading clears them.</p>
+          <p id="side-chat-context">The assistant won’t see the original messages or files. Control Rod saves a link back after you send. Drafts stay when you switch chats. Reloading clears them.</p>
         </div> :
         !displayed.length ?
         <div className="chat-empty"><ContinueWork open={openThread} ready={seats.some(s => s.ready)}><h2>What would you like to know?</h2>
@@ -564,7 +564,7 @@ function Conversation({ thread, scope, resumeKey, origin, tabOnly, pathname }: {
         })}
     </div>
     <div className="chat-bottom">
-      {active?.unsavedLink && <p role="status">Could not save the link in this browser. Sent messages stay in Chat.</p>}
+      {active?.unsavedLink && <p role="status">Could not save the link back. Sent messages stay in Chat.</p>}
       {tabOnly && <p role="status">{origin ? "Link back saved only in this tab." : "Project shortcut saved only in this tab."}</p>}
       {origin && <OriginLink origin={origin} open={openThread} />}
       {thread && snapshot.isSuccess && turns.length > 0 && <TaskShortcut thread={thread} resumeKey={resumeKey} />}

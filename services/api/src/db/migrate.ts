@@ -36,6 +36,7 @@ import { RUN_LOG_TOTAL_SQL } from "./migrations/032-run-log-total.js";
 import { CHAT_SQL } from "./migrations/033-chat.js";
 import { CHAT_FILES_SQL } from "./migrations/034-chat-files.js";
 import { RUN_LOG_CHUNKS_SQL } from "./migrations/035-run-log-chunks.js";
+import { CHAT_PLACE_SQL } from "./migrations/036-chat-place.js";
 export const MIGRATIONS = [
   { version: "000-legacy-baseline", sql: SCHEMA },
   { version: "001-preparation", sql: PREPARATION_SQL },
@@ -73,6 +74,7 @@ export const MIGRATIONS = [
   { version: "033-chat", sql: CHAT_SQL },
   { version: "034-chat-files", sql: CHAT_FILES_SQL },
   { version: "035-run-log-chunks", sql: RUN_LOG_CHUNKS_SQL },
+  { version: "036-chat-place", sql: CHAT_PLACE_SQL },
 ] as const;
 
 /** Transactional, ordered and checksum-locked. Unknown newer migrations refuse startup. */

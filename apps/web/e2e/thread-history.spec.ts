@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { json, mockApi, noPlaces } from "./mock-api.js";
 
 const target = "Turbine inspection instructions for the north site";
 const titles = ["Main planning", "Survey", "Milestones", target];
@@ -28,6 +28,7 @@ async function historyFixture(page: Page, legacy = false) {
       return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
     }
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (req.method() !== "GET") fixture.writes.push(req.method() + " " + path);
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "Local", challenge: false }));
     if (path === "/chat/threads") return fixture.status === 200
@@ -522,7 +523,7 @@ test("a submitted but refused first turn retains only navigation IDs and offers 
   const writes: string[] = [];
   page.on("request", req => {
     const path = new URL(req.url()).pathname;
-    if (path.startsWith("/chat/") && req.method() !== "GET") writes.push(req.method() + " " + path);
+    if (path.startsWith("/chat/") && !path.endsWith("/place") && req.method() !== "GET") writes.push(req.method() + " " + path);
   });
   await page.route("**/chat/threads/refused/turns", route => {
     return route.fulfill({ status: 409 });
@@ -1035,4 +1036,23 @@ test("old responses cannot restore history, content or drafts when another viewe
     late.resolve();
     fresh.resolve();
   }
+});
+
+test("a browser that has never seen these chats groups them where the server filed them", async ({ page }) => {
+  const f = await historyFixture(page);
+  await page.addInitScript(() => {
+    for (let i = 0; i < 4; i++) localStorage.removeItem("cr.thread.v1:" + JSON.stringify(["reader", "c" + i]));
+  });
+  const place = { mode: "software" };
+  Object.assign(f.threads[0]!, { place });
+  Object.assign(f.threads[1]!, { place: { ...place, origin: { thread: "c0", turn: "t0" } } });
+  Object.assign(f.threads[2]!, { place: { mode: "capital-projects" } });
+  await page.goto("/chat/c1");
+  const filed = page.getByRole("region", { name: "Project threads" });
+  await expect(filed).toContainText("Main planning");
+  await expect(filed).toContainText("Survey");
+  await expect(filed).toContainText("1 branch");
+  await expect(page.getByRole("region", { name: "Unassigned chats" })).toContainText(target);
+  await expect(page.getByText("Milestones")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "← Main planning" })).toBeVisible();
 });

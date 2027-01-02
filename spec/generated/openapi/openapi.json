@@ -3940,6 +3940,132 @@
         ]
       }
     },
+    "/chat/threads/{id}/place": {
+      "put": {
+        "operationId": "Chat_place",
+        "description": "File a chat that is not filed yet. One that is stays where it is. Returns where the chat is filed.\nThe origin must be a request in another of this person's chats.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The request has succeeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Chat.ChatFiling"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The server could not understand the request due to invalid syntax.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access is unauthorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access is forbidden.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The server cannot find the requested resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with the current state of the server.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Chat.ChatFiling"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ChatBrowser": []
+          },
+          {
+            "ChatDevice": []
+          }
+        ]
+      }
+    },
     "/chat/threads/{id}/turns": {
       "post": {
         "operationId": "Chat_start",
@@ -15254,6 +15380,34 @@
         },
         "description": "Something attached to a question. It stays with the conversation, so later questions can be about it."
       },
+      "Chat.ChatFiling": {
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "software",
+              "capital-projects",
+              "nuclear-grade"
+            ],
+            "description": "The mode it was opened in, as the sidebar names them."
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The workspace project. Absent for a chat that belongs to no project."
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Chat.ChatOrigin",
+            "description": "For a side chat: the request it was opened from."
+          }
+        },
+        "description": "Where a chat is filed, so every computer groups it the same way. IDs only."
+      },
       "Chat.ChatFrame": {
         "anyOf": [
           {
@@ -15570,6 +15724,25 @@
           "title": {
             "type": "string",
             "maxLength": 512
+          }
+        }
+      },
+      "Chat.ChatOrigin": {
+        "type": "object",
+        "required": [
+          "thread",
+          "turn"
+        ],
+        "properties": {
+          "thread": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "turn": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
           }
         }
       },
@@ -16097,6 +16270,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "place": {
+            "$ref": "#/components/schemas/Chat.ChatFiling",
+            "description": "Absent until the chat is filed."
           }
         }
       },

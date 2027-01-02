@@ -1,7 +1,7 @@
 /** Looking into work: status, a picked repository, and the lines behind an answer. */
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { json, mockApi, noPlaces } from "./mock-api.js";
 
 const repo = "repo-" + "a".repeat(24);
 const about = { id: repo, name: "pump-tools", branch: "main", commit: "0123456789abcdef0123456789abcdef01234567" };
@@ -28,6 +28,7 @@ async function open(page: Page) {
     if (req.resourceType() === "document") return route.fallback();
     const url = new URL(req.url());
     const path = url.pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     const answer = "The limit is 4 (`src/pump.ts:3`), set with `npm test`.";
     const turns = sent.map((s, i) => ({ turnId: "a" + i, parentTurnId: i ? "a" + (i - 1) : null, question: s.question, model: "Claude", depth: "quick", reason: "", state: "completed", seq: 4, answer, citations: [],
       ...(s.about ? { about, looked: ["Searched for “limit”", "Read src/pump.ts lines 1 to 6"] } : {}) }));

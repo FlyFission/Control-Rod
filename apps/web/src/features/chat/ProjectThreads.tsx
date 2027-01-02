@@ -1,8 +1,8 @@
-import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useLayoutEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { ApiError } from "../../api/client.js";
-import { chat, type Turn } from "./client.js";
+import type { Turn } from "./client.js";
+import { useHistory } from "./history.js";
 import { families, isOrigin, placement, useThreadSpace, type Origin } from "./threads.js";
 import "./threads.css";
 
@@ -12,8 +12,8 @@ export function ProjectThreads({ rail, threads, query, live, render }: {
   rail: boolean; threads: Summary[]; query: string; live: string | undefined;
   render: (item: Summary, detail?: ReactNode, depth?: number) => ReactNode;
 }) {
-  const { name, space } = useThreadSpace();
-  const { rows, other } = useMemo(() => space ? families(space, threads) : { rows: [], other: threads }, [space, threads]);
+  const { name, space, places } = useThreadSpace();
+  const { rows, other } = useMemo(() => space ? families(space, threads) : { rows: [], other: threads }, [space, threads, places]);
   const Heading = rail ? "h2" : "h3";
   const search = query.trim().toLowerCase();
   const matches = (t: Summary) => t.title.toLowerCase().includes(search);
@@ -41,7 +41,7 @@ export function OriginLink({ origin, open }: { origin: Origin; open: (id: string
   const navigate = useNavigate();
   const parent = space && placement(space, origin.thread);
   const inScope = space && (!parent || parent.scope === space.scope);
-  const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, enabled: !!inScope, retry: false });
+  const list = useHistory(!!inScope);
   const denied = list.error instanceof ApiError && [401, 403].includes(list.error.status);
   // Keep a confirmed button mounted during refresh. Never promote cached
   // data from a different scope or an errored query while retrying.

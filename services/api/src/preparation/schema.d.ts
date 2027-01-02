@@ -608,6 +608,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/threads/{id}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * @description File a chat that is not filed yet. One that is stays where it is. Returns where the chat is filed.
+         *     The origin must be a request in another of this person's chats.
+         */
+        put: operations["Chat_place"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/threads/{id}/turns": {
         parameters: {
             query?: never;
@@ -2915,6 +2935,18 @@ export interface components {
              */
             size: number;
         };
+        /** @description Where a chat is filed, so every computer groups it the same way. IDs only. */
+        "Chat.ChatFiling": {
+            /**
+             * @description The mode it was opened in, as the sidebar names them.
+             * @enum {string}
+             */
+            mode: "software" | "capital-projects" | "nuclear-grade";
+            /** @description The workspace project. Absent for a chat that belongs to no project. */
+            project?: string;
+            /** @description For a side chat: the request it was opened from. */
+            origin?: components["schemas"]["Chat.ChatOrigin"];
+        };
         /** @description The JSON payload of a single SSE data field. */
         "Chat.ChatFrame": {
             turnId: string;
@@ -2995,6 +3027,10 @@ export interface components {
         "Chat.ChatLink": {
             url: string;
             title: string;
+        };
+        "Chat.ChatOrigin": {
+            thread: string;
+            turn: string;
         };
         /** @description Part of one file at the version a turn's assistants read. */
         "Chat.ChatPage": {
@@ -3157,6 +3193,8 @@ export interface components {
         "Chat.ChatThreadSummary": {
             id: string;
             title: string;
+            /** @description Absent until the chat is filed. */
+            place?: components["schemas"]["Chat.ChatFiling"];
         };
         "Chat.ChatTurn": {
             turnId: string;
@@ -9595,6 +9633,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Chat.ChatAttempt"];
+                };
+            };
+            /** @description The server could not understand the request due to invalid syntax. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is unauthorized. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Access is forbidden. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The server cannot find the requested resource. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The request conflicts with the current state of the server. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Client error */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Server error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    Chat_place: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Chat.ChatFiling"];
+            };
+        };
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Chat.ChatFiling"];
                 };
             };
             /** @description The server could not understand the request due to invalid syntax. */

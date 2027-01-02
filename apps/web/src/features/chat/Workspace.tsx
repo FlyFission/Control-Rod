@@ -9,7 +9,7 @@ import { useLastCard } from "../../lib/lastCard.js";
 import { usePopover } from "../../lib/popover.js";
 import { packageMatchesScope, selectProject, useProjects, WorkspaceProjectUser } from "../../lib/projects.js";
 import { readString, writeString } from "../../lib/storage.js";
-import { chat } from "./client.js";
+import { useHistory } from "./history.js";
 import { placement, useThreadSpace } from "./threads.js";
 import { nextWork, type NextWork } from "./nextWork.js";
 import { liveFallback, useLiveStatus } from "../../lib/live.js";
@@ -82,7 +82,7 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
   const remembered = key && readString(key);
   const saved = space && remembered ? placement(space, remembered) : undefined;
   const id = saved && saved.scope !== space?.scope ? undefined : remembered;
-  const history = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, enabled: !!id, retry: false });
+  const history = useHistory(!!id);
   const thread = id && history.isSuccess ? history.data.threads.find(t => t.id === id) : undefined;
   const { list, tasks } = useTasks(!!user);
   const last = useLastCard(tasks);

@@ -217,7 +217,39 @@ namespace Chat {
   model ChatThreadSummary {
     id: string;
     title: string;
+
+    /** Absent until the chat is filed. */
+    place?: ChatFiling;
   }
+
+  /** Where a chat is filed, so every computer groups it the same way. IDs only. */
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatFiling {
+    /** The mode it was opened in, as the sidebar names them. */
+    mode: "software" | "capital-projects" | "nuclear-grade";
+
+    /** The workspace project. Absent for a chat that belongs to no project. */
+    @minLength(1) @maxLength(200) project?: string;
+
+    /** For a side chat: the request it was opened from. */
+    origin?: ChatOrigin;
+  }
+
+  @jsonSchema
+  @extension("unevaluatedProperties", false)
+  model ChatOrigin {
+    @minLength(1) @maxLength(200) thread: string;
+    @minLength(1) @maxLength(200) turn: string;
+  }
+
+  /**
+   * File a chat that is not filed yet. One that is stays where it is. Returns where the chat is filed.
+   * The origin must be a request in another of this person's chats.
+   */
+  @route("/threads/{id}/place")
+  @put
+  op place(@path id: string, @body body: ChatFiling): ChatFiling | Failure;
 
   /** Refused while this thread has a running turn. */
   @route("/threads/{id}")

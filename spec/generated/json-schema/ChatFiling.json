@@ -1,0 +1,39 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "ChatFiling.json",
+    "type": "object",
+    "properties": {
+        "mode": {
+            "anyOf": [
+                {
+                    "type": "string",
+                    "const": "software"
+                },
+                {
+                    "type": "string",
+                    "const": "capital-projects"
+                },
+                {
+                    "type": "string",
+                    "const": "nuclear-grade"
+                }
+            ],
+            "description": "The mode it was opened in, as the sidebar names them."
+        },
+        "project": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The workspace project. Absent for a chat that belongs to no project."
+        },
+        "origin": {
+            "$ref": "ChatOrigin.json",
+            "description": "For a side chat: the request it was opened from."
+        }
+    },
+    "required": [
+        "mode"
+    ],
+    "description": "Where a chat is filed, so every computer groups it the same way. IDs only.",
+    "unevaluatedProperties": false
+}

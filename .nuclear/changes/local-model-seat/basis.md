@@ -13,9 +13,9 @@ Every agent that can take a card today uses a hosted model, so work stops at a u
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |
 |---|---|---|---|---|---|
-| D1 | Make Control Rod the all-day workspace, and build a local model that takes cards. | "Yes, start both tracks", on a card whose option read: "I ready the open pull requests and build a local model that takes cards. The December 8 direction gets rewritten. Merges still need your yes." | 2027-01-01T23:51:32Z, project thread | Build this change and write ADR 0028. | Merging: protected paths are touched, so the owner's recorded yes is needed. |
-| D2 | The server must be on the same computer. | none: authoring agent's choice, open to the owner | 2027-01-01 | The same rule Chat has. Pairing computers is a later change with its own record. | Model servers on other machines. |
-| D3 | Work by a local model is judged by the vendor of its open weights, so another vendor's check counts. | none: authoring agent's choice, open to the owner | 2027-01-01 | Without it every local card stops at its check, because OpenCode has no family. | The checker's side, which never gets this reading. |
+| D1 | Make Control Rod the all-day workspace, and build a local model that takes cards. | "Yes, start both tracks" | 2027-01-01, decision card in the project thread (23:51 UTC) | The option he picked read: I ready the open pull requests and build a local model that takes cards; the December 8 direction gets rewritten; merges still need your yes. So: build this change and write ADR 0028. | Merging: protected paths are touched, so the owner's recorded yes is needed. |
+| D2 | The server must be on the same computer. | none: authoring agent's choice, open to the owner | 2027-01-01, this thread | The same rule Chat has. Pairing computers is a later change with its own record. | Model servers on other machines. |
+| D3 | Work by a local model is judged by the vendor of its open weights, so another vendor's check counts. | none: authoring agent's choice, open to the owner | 2027-01-01, this thread | Without it every local card stops at its check, because OpenCode has no family. | The checker's side, which never gets this reading. |
 
 ## Measured facts (Linux x86_64 container, 2027-01-01)
 

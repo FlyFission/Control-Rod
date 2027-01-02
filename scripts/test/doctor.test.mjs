@@ -210,16 +210,15 @@ test("OpenCode is ok and startable on Linux when on PATH", () => {
   assert.ok(only.agentLines.includes("ok    opencode (OpenCode, open models): 1.19.6"));
 });
 
-test("on macOS, OpenCode warns about issue #505 and does not count as startable", () => {
+test("on macOS, OpenCode counts as startable", () => {
   const r = checkMachine(fake({ os: "darwin", path: { ...tools, "sandbox-exec": "", opencode: "1.19.6" } }));
-  assert.equal(r.agentsOk, false);
-  const row = r.agentLines.find((l) => l.includes("opencode"));
-  assert.match(row, /^-- {4}opencode \(OpenCode, open models\):.*#505/);
+  assert.equal(r.agentsOk, true);
+  assert.ok(r.agentLines.includes("ok    opencode (OpenCode, open models): 1.19.6"));
 });
 
 test("on Windows, OpenCode reports non-ok and does not count as startable", () => {
   const r = checkMachine(fake({ os: "win32", uid: undefined, path: { ...tools, opencode: "1.19.6" } }));
   assert.equal(r.agentsOk, false);
   const row = r.agentLines.find((l) => l.includes("opencode"));
-  assert.match(row, /^-- {4}opencode \(OpenCode, open models\):.*Linux only.*#505/);
+  assert.match(row, /^-- {4}opencode \(OpenCode, open models\):.*macOS and Linux only/);
 });

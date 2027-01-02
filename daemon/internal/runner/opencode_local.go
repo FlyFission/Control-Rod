@@ -117,10 +117,14 @@ type listedModel struct {
 	Max     int    `json:"max_context_length"`
 }
 
+// maxLocalWindow is the most context a local seat uses. Some servers list a million tokens that the
+// computer cannot hold; OpenCode shortens its history when it nears this.
+const maxLocalWindow = 128 << 10
+
 func (m listedModel) window() int {
 	for _, n := range []int{m.Len, m.Context, m.Max} {
-		if n >= 1024 && n <= 16<<20 {
-			return n
+		if n >= 1024 {
+			return min(n, maxLocalWindow)
 		}
 	}
 	return 0

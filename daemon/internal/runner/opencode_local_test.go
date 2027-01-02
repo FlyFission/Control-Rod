@@ -251,6 +251,18 @@ func TestOpencodeBridgeRefusesAMismatchedServer(t *testing.T) {
 	}
 }
 
+func TestListedModelWindow(t *testing.T) {
+	for raw, want := range map[string]int{
+		`{"id":"m","max_model_len":32768}`: 32768, `{"id":"m","context_length":8192}`: 8192,
+		`{"id":"m","max_model_len":1048576}`: maxLocalWindow, `{"id":"m"}`: 0, `{"id":"m","max_model_len":-1}`: 0,
+	} {
+		var m listedModel
+		if err := json.Unmarshal([]byte(raw), &m); err != nil || m.window() != want {
+			t.Errorf("%s: %d, want %d (%v)", raw, m.window(), want, err)
+		}
+	}
+}
+
 // A call to a tool that does not exist ran nothing, so the model may try again. Every other answer
 // from a tool that is not the bridge's ends the run.
 func TestOpencodeMissedToolIsNotAForeignTool(t *testing.T) {

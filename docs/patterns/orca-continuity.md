@@ -1,0 +1,24 @@
+# Returning to interrupted work
+
+[Control Rod #672](https://github.com/FlyFission/Control-Rod/issues/672) covers the web client.
+These open and closed Orca reports supplied scenarios. The reported symptoms belong to Orca.
+The tests use Control Rod's existing server contracts and synthetic data.
+
+| Scenario | What Control Rod checks | Regression coverage in apps/web |
+|---|---|---|
+| C-001 and C-004. [Wrong workspace](https://github.com/stablyai/orca/issues/22217), [answered elsewhere](https://github.com/stablyai/orca/issues/79220) | A second asking run on the same revision can alert. A single browser alert rechecks the session and Inbox before opening a card. Batch and ambiguous arrivals use Inbox. An active editor or changed viewer can block navigation. Desktop keeps its fixed Inbox route. | attention, useAttentionSignals, shell, question-handoff |
+| C-002. [Later edits hidden](https://github.com/stablyai/orca/issues/43053), [case and punctuation](https://github.com/stablyai/orca/issues/99869), [unnamed filter](https://github.com/stablyai/orca/issues/67267) | Search the parsed file list, including old paths. Give the chosen file priority within the rendering limit. Preserve exact paths and unsent comments. The client cannot reconstruct patch data the server omitted. | diff-view, diff-line-comments |
+| C-003. [Input dropped](https://github.com/stablyai/orca/issues/20802), [reattachment](https://github.com/stablyai/orca/issues/38433) | Hold first-connect input for at most 10 seconds, 256 frames and 256 KiB. Discard the entire unsent batch on overflow, timeout or interruption. Never replay outage typing. WebSocket submission cannot prove shell acceptance. | terminal-socket |
+| C-005. [Shortcut conflict](https://github.com/stablyai/orca/issues/78573), [lost place](https://github.com/stablyai/orca/issues/91872), [mobile recents](https://github.com/stablyai/orca/issues/45134) | Reuse Cards in an empty command palette. Remember at most eight IDs per local viewer and promote up to three eligible cards. Explicit keyboard selection follows its target when results change. | recentCards, command-palette-recent, places |
+| C-006. [Stale status](https://github.com/stablyai/orca/issues/83798), [activity hides a request](https://github.com/stablyai/orca/issues/98093) | Preserve the highest-risk request and expand any additional items the viewer actually receives for that revision. Other people's holds have no action. Current office projection generally emits one question per card. Multiple requests are tested synthetically. No parent or worker hierarchy is inferred. | nextWork, otherRequests, reviewState |
+| C-007. [Same ID on two hosts](https://github.com/stablyai/orca/issues/102266), [duplicate sessions](https://github.com/stablyai/orca/issues/87123) | Under About this card, copy the existing HTTPS card address with a revision and timestamp fragment. The hint is treated as stale after 30 minutes. Access still depends on the destination session. Local installations give manual lookup instructions. No sync service, relay or automatic answer. | card, question-handoff, e2e/resume-card.spec.ts |
+| C-008. [Lost reply](https://github.com/stablyai/orca/issues/85580), [duplicate run](https://github.com/stablyai/orca/issues/100973), [lost draft](https://github.com/stablyai/orca/issues/87201) | A dropped create reply leaves the question unsent. Retry restores the draft and attachments within the session. For an uncertain turn, read its original key at most twice within five seconds. Never replay the write automatically. An empty thread can remain hidden from history. | conversation, restoration |
+
+## Device qualification
+
+1. Use two independently signed-in devices on the same authorized host. With notifications enabled, put the first device in the background and have a test agent ask a question. Verify the notification contains no card title, question or evidence.
+2. On the other device, check the card, version and evidence, then answer once. Wake the first device and click the old alert. Check the server log for a single answer and the expected follow-up run. Repeat after switching accounts. The old alert must never open the former viewer's card.
+3. During a disposable shell session, interrupt the connection. Type while disconnected. Confirm the warning is visible and no input is replayed. Check the real shell before retyping anything.
+4. With three open cards, compare navigation through Today and the command palette. Check both the selected project and the all-projects view. Stop promotion if it leads to wrong-project selections or hides higher-priority work.
+
+The browser fixtures cover the user interface and request counts. Physical device delivery, live terminal transport and database retention need separate verification before making claims about them.

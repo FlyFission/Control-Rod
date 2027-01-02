@@ -1,6 +1,7 @@
 import { liveRunModel } from "../src/terminal-status.js";
 import { roleUrl, WRITER } from "../src/db/roles.js";
 import { migrate, MIGRATIONS } from "../src/db/migrate.js";
+import { CHAT_PLACE_DOWN_SQL } from "../src/db/migrations/036-chat-place.js";
 import { RUN_LOG_CHUNKS_DOWN_SQL } from "../src/db/migrations/035-run-log-chunks.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import pg from "pg";
@@ -42,6 +43,7 @@ async function freshRun() {
 }
 // Seed history on the schema that allowed array updates, then run the real upgrade.
 async function seedLegacy(id: string, lines: string[]) {
+  await h.admin.query(CHAT_PLACE_DOWN_SQL);
   await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
   await h.admin.query("update runs set log = $2 where id = $1", [id, lines]);
   await migrate(h.admin);
@@ -348,6 +350,7 @@ it("keeps masking subsequent batches after trimming away the opening line", asyn
 describe("upgrading retained logs from migration 034", () => {
   it("keeps an empty log unconverted until the first nonempty append", async () => {
     const run = await freshRun();
+    await h.admin.query(CHAT_PLACE_DOWN_SQL);
     await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
     await migrate(h.admin);
     await expect(migrate(h.admin, MIGRATIONS.slice(0, -1))).rejects.toThrow("refusing startup");
@@ -360,6 +363,7 @@ describe("upgrading retained logs from migration 034", () => {
 
   it("waits for an old writer, rejects stale appends and preserves the exact bounded suffix", async () => {
     const run = await freshRun();
+    await h.admin.query(CHAT_PLACE_DOWN_SQL);
     await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
     const count = MAX_RUN_LOG_BYTES / MAX_RUN_LOG_LINE_BYTES;
     const history = Array.from({ length: count }, (_, i) => String(i).padEnd(MAX_RUN_LOG_LINE_BYTES, "x"));
@@ -407,6 +411,7 @@ describe("upgrading retained logs from migration 034", () => {
       expect(await run.stored()).toEqual(expected);
       expect(expected.length).toBeLessThanOrEqual(MAX_RUN_LOG_LINES);
       expect(expected.reduce((n, line) => n + bytes(line), 0)).toBeLessThanOrEqual(MAX_RUN_LOG_BYTES);
+      await h.admin.query(CHAT_PLACE_DOWN_SQL);
       await h.admin.query(RUN_LOG_CHUNKS_DOWN_SQL);
       expect((await writer.query("select log from runs where id = $1", [run.id])).rows[0].log).toEqual(expected);
       await migrate(h.admin);

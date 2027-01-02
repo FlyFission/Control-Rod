@@ -23,6 +23,7 @@ import (
 //   - The bridge runs each of those tools under the command fence: no network, no home folder,
 //     login or run home, and writes only where the role may write.
 //   - The bridge reads OpenCode's JSON stream: a tool that is not the bridge's ends the run.
+//   - A local model ("local/NAME") is reached through the bridge too: see opencode_local.go.
 
 const (
 	opencodeBridgeCommand = "opencode-bridge"
@@ -35,6 +36,16 @@ const (
 
 // opencodeTools are the bridge's tools, as OpenCode names them (server name, "_", tool name).
 var opencodeTools = []string{"bash", "read", "write", "edit"}
+
+// opencodeToolMissed reports a call to a tool that does not exist: OpenCode ran nothing and told the
+// model which tools it has, in these words (measured: 1.19.6, then 2.7.0). Smaller models make this
+// mistake and recover, so it does not end the run. Any other answer from a foreign tool does.
+func opencodeToolMissed(l opencodeLine) bool {
+	s := l.Part.State
+	return s.Status == "error" && s.Output == "" &&
+		(strings.HasPrefix(s.Error, "Model tried to call unavailable tool ") ||
+			strings.HasPrefix(s.Error, "No tool named ") && strings.Contains(s.Error, " is currently available."))
+}
 
 func opencodeToolAllowed(name string) bool {
 	rest, ok := strings.CutPrefix(name, opencodeMCPName+"_")
@@ -84,6 +95,9 @@ func opencodeModel(m string) (provider string, ok bool) {
 	if !found || provider == "" || model == "" || strings.ContainsAny(m, " \t\r\n\x00") || strings.HasPrefix(m, "-") {
 		return "", false
 	}
+	if provider == opencodeLocalProvider {
+		return provider, localModelIDRE.MatchString(model) && !localVendorModel(model)
+	}
 	if _, known := opencodeProviders[provider]; !known || opencodeVendorModel(model) {
 		return provider, false
 	}
@@ -101,6 +115,14 @@ type opencodeBridgeConfig struct {
 	Model    string `json:"model"`
 	// Token is the bearer the bridge's tool server requires, so no other local program can call it.
 	Token string `json:"token"`
+	// Server is the model server of a local seat, and nil for every other.
+	Server *modelServer `json:"server,omitempty"`
+
+	// window is the local model's context window in tokens, when its server states one (0 when not).
+	window int
+	// serverPort is the one loopback port OpenCode's own server listens on, set by the bridge where the
+	// fence does not give OpenCode a loopback of its own (macOS). 0 where it does.
+	serverPort int
 }
 
 func (c *opencodeBridgeConfig) fence() *grokBridgeConfig { return &c.grokBridgeConfig }
@@ -129,6 +151,19 @@ func opencodeConfigContent(c *opencodeBridgeConfig, mcpURL string) string {
 			"headers": map[string]string{"Authorization": "Bearer " + c.Token},
 		}},
 	}
+	if c.Server != nil {
+		name := strings.TrimPrefix(c.Model, opencodeLocalProvider+"/")
+		m := map[string]any{"name": name}
+		if c.window > 0 {
+			m["limit"] = map[string]int{"context": c.window, "output": min(c.window/4, 32000)}
+		}
+		cfg["provider"] = map[string]any{provider: map[string]any{
+			"npm": "@ai-sdk/openai-compatible", "name": "Local model",
+			"options": map[string]string{"baseURL": strings.TrimSuffix(mcpURL, "/mcp") + "/model/v1", "apiKey": c.Token},
+			"models":  map[string]any{name: m},
+		}}
+		cfg["small_model"] = c.Model
+	}
 	raw, _ := json.Marshal(cfg)
 	return string(raw)
 }
@@ -155,6 +190,14 @@ func opencodeProcessEnv(base []string, c *opencodeBridgeConfig, proxy, mcpURL st
 		"OPENCODE_DISABLE_EXTERNAL_SKILLS=1", "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_LSP_DOWNLOAD=1",
 		"OPENCODE_DISABLE_TERMINAL_TITLE=1",
 	)
+	if c.Server != nil {
+		// A local run asks no model list on the internet; its filter would refuse it.
+		env = append(env, "OPENCODE_DISABLE_MODELS_FETCH=1")
+	}
+	if c.serverPort != 0 {
+		// Other programs on this computer can reach that port, so OpenCode's server asks for the token.
+		env = append(env, "OPENCODE_PASSWORD="+c.Token, "OPENCODE_SERVER_PASSWORD="+c.Token)
+	}
 	// The tool server is on loopback, which the proxy (rightly) refuses: OpenCode reaches it
 	// directly, and loopback holds nothing else it may reach (the relay's ports on Linux, the two
 	// ports the profile allows on macOS).
@@ -163,12 +206,20 @@ func opencodeProcessEnv(base []string, c *opencodeBridgeConfig, proxy, mcpURL st
 
 // opencodeProcessProfile is the Seatbelt profile OpenCode runs under on macOS: grokProcessProfile's
 // shape, with OpenCode's data and cache folders in place of Grok's named login files, and its
-// network to the proxy and the bridge's tool server only.
+// network to the proxy, the bridge's tool server and its own server's one port only. Never
+// "localhost:*": that would reach every other program's server on this computer, OpenCode's desktop
+// service among them (issue #505).
 func opencodeProcessProfile(c *opencodeBridgeConfig, exe string, proxyPort, mcpPort int) string {
 	var b strings.Builder
 	b.WriteString("(version 1)\n(allow default)\n")
 	b.WriteString("(deny network-outbound)\n")
-	b.WriteString(fmt.Sprintf("(allow network-outbound\n    (remote ip \"localhost:%d\")\n    (remote ip \"localhost:%d\"))\n", proxyPort, mcpPort))
+	b.WriteString("(allow network-outbound")
+	for _, port := range []int{proxyPort, mcpPort, c.serverPort} {
+		if port != 0 {
+			fmt.Fprintf(&b, "\n    (remote ip \"localhost:%d\")", port)
+		}
+	}
+	b.WriteString(")\n")
 	b.WriteString("(deny file-write*)\n")
 	sbplRule(&b, "deny", "file-read*", "subpath", c.Denied)
 	sbplRule(&b, "deny", "file-read*", "regex", prefixRegexes(c.DeniedPrefixes))

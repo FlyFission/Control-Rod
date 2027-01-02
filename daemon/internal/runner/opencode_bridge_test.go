@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,6 +27,28 @@ const helperFakeOpencode = "CONTROLROD_TEST_FAKE_OPENCODE"
 // with the bearer from its MCP headers), and prints OpenCode-shaped JSON lines. It writes what it
 // saw, one line per check, to $CONTROLROD_TEST_FAKE_OPENCODE_REPORT.
 func fakeOpencode(scenario string) int {
+	if slices.Contains(os.Args, "--version") {
+		v := os.Getenv("CONTROLROD_TEST_FAKE_OPENCODE_VERSION")
+		if v == "" {
+			v = "1.19.6"
+		}
+		fmt.Println(v)
+		return 0
+	}
+	if slices.Contains(os.Args, "serve") {
+		// OpenCode 2's server: it holds its port until the bridge stops it.
+		ln, err := net.Listen("tcp", "127.0.0.1:"+os.Args[len(os.Args)-1])
+		if err != nil || os.Getenv("OPENCODE_PASSWORD") == "" {
+			return 1
+		}
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return 1
+			}
+			c.Close()
+		}
+	}
 	report, _ := os.OpenFile(os.Getenv("CONTROLROD_TEST_FAKE_OPENCODE_REPORT"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	defer report.Close()
 	note := func(format string, a ...any) { fmt.Fprintf(report, format+"\n", a...) }
@@ -113,6 +136,11 @@ func fakeOpencode(scenario string) int {
 		}
 		note("tools %s", strings.Join(names, ","))
 	}
+	if scenario == "local" {
+		fakeOpencodeLocal(note, tool)
+		emit(map[string]any{"type": "step_finish", "part": map[string]any{"type": "step-finish"}})
+		return 0
+	}
 	if scenario == "rogue" {
 		// A built-in tool OpenCode should never have run.
 		emit(map[string]any{"type": "tool_use", "part": map[string]any{"type": "tool", "tool": "bash", "callID": "c1",
@@ -150,6 +178,8 @@ func init() { fakeOpencodeMain = fakeOpencode }
 // passOpencodeFence runs OpenCode and its tools with no sandbox, for tests of everything but the
 // fence.
 type passOpencodeFence struct{ passFence }
+
+func (passOpencodeFence) PrivateLoopback() bool { return true }
 
 func (passOpencodeFence) OpencodeProcess(_ *opencodeBridgeConfig, argv []string, proxyAddr, mcpAddr string) (*exec.Cmd, string, string, func(), error) {
 	return exec.Command(argv[0], argv[1:]...), "http://" + proxyAddr, "http://" + mcpAddr + "/mcp", func() {}, nil

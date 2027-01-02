@@ -202,8 +202,13 @@ func (p *bwrapPlan) program(exe, mountAt string) (string, []*os.File, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("verified program %q", exe)
 	}
+	// A copy, because the bridge may start the program more than once and each start closes its own.
+	dup, err := syscall.Dup(n)
+	if err != nil {
+		return "", nil, fmt.Errorf("verified program %q: %w", exe, err)
+	}
 	p.add("--ro-bind-fd", "3", mountAt)
-	return mountAt, []*os.File{os.NewFile(uintptr(n), filepath.Base(mountAt))}, nil
+	return mountAt, []*os.File{os.NewFile(uintptr(dup), filepath.Base(mountAt))}, nil
 }
 
 func (f *bwrapFence) Process(c *grokBridgeConfig, argv []string, proxyAddr string) (*exec.Cmd, string, func(), error) {
@@ -258,6 +263,9 @@ func (f *bwrapFence) Process(c *grokBridgeConfig, argv []string, proxyAddr strin
 	cmd.ExtraFiles = extra
 	return cmd, "http://127.0.0.1:" + strconv.Itoa(grokRelayPort), cleanup, nil
 }
+
+// PrivateLoopback: the network namespace has a loopback of its own.
+func (f *bwrapFence) PrivateLoopback() bool { return true }
 
 // OpencodeProcess is OpenCode's sandbox: Grok's process fence with OpenCode's data and cache
 // folders writable in place of Grok's login files, and a second relayed port for the bridge's

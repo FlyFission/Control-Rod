@@ -2,6 +2,7 @@
 
 - Status: Accepted 2026-12-08 by the owner's recorded yes in the `Signature` table of `.nuclear/changes/adr-gate-over-outside-workspaces/ship.md` (`0025-sole-maintainer-sign-off`, `docs/collaboration.md`).
 - Date: 2026-12-07
+- Direction changed by: ADR 0028 (proposed 2027-01-01), which makes Control Rod the place people work all day and keeps this gate and record.
 - Relates to: ADR 0019 (own workbench, clean room), ADR 0023 (role casting), ADR 0024 (council first). Issue #128.
 
 ## Context

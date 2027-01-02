@@ -8,6 +8,23 @@
     "practice": "Practice author",
     "practice-check": "Practice checker"
   },
+  "local_families": {
+    "qwen": "Alibaba",
+    "qwq": "Alibaba",
+    "deepseek": "DeepSeek",
+    "glm": "Z.ai",
+    "kimi": "Moonshot AI",
+    "minimax": "MiniMax",
+    "mistral": "Mistral AI",
+    "mixtral": "Mistral AI",
+    "ministral": "Mistral AI",
+    "magistral": "Mistral AI",
+    "devstral": "Mistral AI",
+    "codestral": "Mistral AI",
+    "llama": "Meta",
+    "gemma": "Google",
+    "gpt-oss": "OpenAI"
+  },
   "models": [
     {
       "id": "claude-sonnet-5-5",

@@ -2,7 +2,7 @@ import type { Json } from "../work-types.js";
 import type { RuntimeIdentity } from "../kernel.js";
 import { CHECKER_ORDER, RUNNABLE, withFake } from "../runtimes.js";
 import { PRACTICE_AUTHOR, PRACTICE_CHECKER } from "../practice.js";
-import { mayBeSameRuntime } from "../vendor-families.js";
+import { localAuthorProvider, mayBeSameRuntime } from "../vendor-families.js";
 import { captureTags } from "../workflow.js";
 
 /** Runtime name for a provider, as the daemon names them. */
@@ -50,6 +50,17 @@ export function identityOf(run: Json, trace?: Json): RuntimeIdentity {
     provider: runtimeName(run?.runtime?.provider),
     model: String(trace?.reported_model || run?.runtime?.model || "default"),
   };
+}
+
+/**
+ * identityOf for the run that wrote the work. OpenCode can serve any vendor's model, so it has no
+ * family of its own; a model on the person's own server is judged by the vendor of its weights. The
+ * checker's side never gets this reading.
+ */
+export function authorIdentityOf(run: Json, trace?: Json): RuntimeIdentity {
+  const id = identityOf(run, trace);
+  const local = id.provider === "opencode" ? localAuthorProvider(id.model) : undefined;
+  return local ? { ...id, provider: local } : id;
 }
 
 /** The kernel's rule: the same provider or vendor family may be the same runtime, whatever the models. For the record only. */

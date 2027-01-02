@@ -3,7 +3,8 @@ import { type DaemonReply, sealDaemonPayload } from "./counted-check.js";
 import { type Harness, ORIGIN, VirtualAuthenticator, b64, claims, daemonHeaders, signIn, startHarness, withClaim } from "./harness.js";
 import { type KernelRequest, decide } from "../src/kernel.js";
 import { RUNTIME_FAMILIES, distinctFamily } from "../src/runtimes.js";
-import { familyOf, mayBeSameRuntime, vendorFamilies } from "../src/vendor-families.js";
+import { authorIdentityOf, identityOf } from "../src/work/runtime-selection.js";
+import { familyOf, localAuthorProvider, mayBeSameRuntime, vendorFamilies } from "../src/vendor-families.js";
 
 /**
  * The kernel boundary (change record kernel-boundary): one vendor-family table, passed to the
@@ -62,6 +63,46 @@ describe("the one vendor-family table", () => {
 
   it("refuses a pre-check submitted by an agent other than the checker it names", () => {
     expect(decide(preCheck("claude", "codex", { actor_id: "checker-y" })).reason).toBe("forbidden");
+  });
+});
+
+describe("work a local model wrote (change record local-model-seat)", () => {
+  it("is judged by the vendor of the model's weights, and by nothing when the name is not plain", () => {
+    for (const [model, want] of [
+      ["local/Qwen4-35B-A3B-oQ4e-mtp", "local-qwen"],
+      ["local/mlx-community/Qwen3.8-27B", "local-qwen"],
+      ["local/openai/gpt-oss-120b", "local-gpt-oss"],
+      ["local/gemma-4-27b", "local-gemma"],
+      ["local/Devstral-Small-24B", "local-devstral"],
+      // Two vendors, a hosted model's student, a hosted name, an unknown name, and not local at all.
+      ["local/DeepSeek-R1-Distill-Qwen-32B", undefined],
+      ["local/DeepSeek-Qwen-32B", undefined],
+      ["local/Qwen3-Claude-Opus-Reasoning", undefined],
+      ["local/gpt-6", undefined],
+      ["local/my-model", undefined],
+      ["openrouter/qwen/qwen3-coder", undefined],
+      ["qwen3", undefined],
+      ["default", undefined],
+      [undefined, undefined],
+    ] as const) expect(localAuthorProvider(model), String(model)).toBe(want);
+  });
+
+  it("can be checked by another vendor's agent, never by the same vendor's or by a local model", () => {
+    const run = (provider: string, model: string) => ({ runtime: { kind: "subscription", provider, model } });
+    const check = (author: ReturnType<typeof run>, checker: ReturnType<typeof run>) =>
+      decide({ ...preCheck("", ""), author_runtime: authorIdentityOf(author), checker_runtime: identityOf(checker) }).allowed;
+    const qwen = run("opencode", "local/Qwen4-35B");
+    expect(check(qwen, run("claude", "claude-opus-5-6"))).toBe(true);
+    expect(check(qwen, run("codex", "default"))).toBe(true);
+    expect(check(run("opencode", "local/gpt-oss-120b"), run("codex", "default"))).toBe(false);
+    expect(check(run("opencode", "local/gpt-oss-120b"), run("claude", "default"))).toBe(true);
+    expect(check(run("opencode", "local/gemma-4-27b"), run("agy", "default"))).toBe(false);
+    // An unclear name, and every online OpenCode model, still needs the owner's signed policy.
+    expect(check(run("opencode", "local/my-model"), run("claude", "default"))).toBe(false);
+    expect(check(run("opencode", "opencode/big-pickle"), run("claude", "default"))).toBe(false);
+    // As the checker, a local model has no family, whoever wrote the work.
+    expect(check(run("claude", "default"), qwen)).toBe(false);
+    expect(check(run("opencode", "local/GLM-5"), qwen)).toBe(false);
   });
 });
 

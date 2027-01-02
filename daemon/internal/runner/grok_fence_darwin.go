@@ -54,6 +54,9 @@ func grokFenceCheck() error {
 // GrokRelayMain exists on Linux only.
 func GrokRelayMain(_ []string) int { return 2 }
 
+// PrivateLoopback: Seatbelt shares this computer's loopback, so OpenCode's own server gets one port.
+func (f *seatbeltFence) PrivateLoopback() bool { return false }
+
 func (f *seatbeltFence) OpencodeProcess(c *opencodeBridgeConfig, argv []string, proxyAddr, mcpAddr string) (*exec.Cmd, string, string, func(), error) {
 	port := func(addr string) (int, error) {
 		_, s, _ := strings.Cut(addr, ":")

@@ -358,6 +358,8 @@ test("follows new lines while at the tail, and holds still once the reader scrol
   await box.hover();
   await page.mouse.wheel(0, -900);
   await expect(page.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+  // The button shows on the wheel event, which can come before the browser has moved the box.
+  await expect.poll(() => gap(box)).toBeGreaterThan(800);
   await shot(page, "run-full-scrolled-up");
   const held = await box.evaluate((el) => el.scrollTop);
   for (let i = 0; i < 3; i++) mock.lines.push(JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: `TAIL-MARKER-LATER-${i}` }] } }));

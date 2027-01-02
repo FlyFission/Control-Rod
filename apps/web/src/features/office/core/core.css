@@ -1,0 +1,402 @@
+/* The Plant as a live pool (CoreView.tsx). Its own dark room whatever the look, so its colours are set here. */
+.content:has(.core-view) {
+  padding: 0;
+  overflow: hidden auto;
+}
+.place:has(> .core-view) {
+  height: 100%;
+}
+.core-view {
+  --glass: rgb(9 15 17 / 0.84);
+  --edge: rgb(190 220 226 / 0.18);
+  --rod: #ffb020;
+  --glow: #58b8ff;
+  position: relative;
+  container-type: inline-size;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(144px, 1fr) auto auto;
+  overflow: hidden auto;
+  background: #05080a;
+  color: #edf4fc;
+}
+/* Let the top bar and any SCRAM banner take their actual height. */
+.shell[data-phone] .main:has(.core-view) {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 56px - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+}
+/* Stacked warnings can fill a short screen. Scroll to the pool below them. */
+.shell[data-phone] .work-panes:has(.core-view) {
+  min-height: 50dvh;
+}
+.shell[data-phone] .content:has(.core-view),
+.shell[data-phone] .work-panes:has(.core-view) > [data-panel],
+.shell[data-phone] .work-panes:has(.core-view) > [data-panel] > div {
+  height: 100% !important;
+}
+.shell[data-phone] .core-view {
+  min-height: 0;
+}
+.core-view p {
+  margin: 0;
+}
+.core-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: pan-y pinch-zoom;
+  cursor: grab;
+}
+.core-canvas[data-pointing] {
+  cursor: pointer;
+}
+.core-canvas:focus-visible {
+  outline: 3px solid var(--glow);
+  outline-offset: -3px;
+}
+.core-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #c8d6e5;
+  pointer-events: none;
+}
+.core-view button,
+.core-view a.core-go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--glass);
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-ui);
+  text-decoration: none;
+  cursor: pointer;
+}
+.core-view button:hover:not(:disabled) {
+  border-color: rgb(190 220 226 / 0.45);
+}
+.core-view button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.core-view button[aria-pressed="true"] {
+  border-color: var(--glow);
+  color: #9ad4ff;
+}
+.core-view .core-go {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  background: var(--rod);
+  color: #1d1200;
+  font-weight: 650;
+}
+.core-head {
+  grid-row: 1;
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  padding: 12px 20px 8px;
+  background: linear-gradient(rgb(5 8 10 / 0.75), transparent);
+  pointer-events: none;
+}
+.core-head button,
+.core-head a {
+  pointer-events: auto;
+}
+.core-say {
+  flex: 1;
+  min-width: 0;
+}
+.core-say > h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.4vw, 34px);
+  line-height: 1.14;
+  font-weight: 640;
+  letter-spacing: normal;
+  text-wrap: balance;
+  max-width: 100%;
+}
+.core-say > p {
+  margin-top: 4px;
+  color: #c8d6e5;
+}
+.core-say > .core-go,
+.core-ask {
+  margin-top: 8px;
+}
+.core-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.core-ask > p {
+  flex-basis: 100%;
+}
+.core-tools {
+  display: flex;
+  gap: 6px;
+}
+/* Labels occupy their own row so no camera angle can put them over the crew or trace. */
+.core-canvas, .core-loading, .core-unknown {
+  grid-area: 2 / 1 / 3 / 2;
+}
+.core-unknown {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: repeating-linear-gradient(135deg, #25344388 0 8px, #0e192655 8px 18px);
+  border: 2px dashed #a5c4de;
+  pointer-events: none;
+}
+.core-unknown span {
+  padding: 8px 16px;
+  font-weight: 600;
+  background: #0b1520;
+  border: 1px solid #a5c4de;
+}
+.core-view[data-unknown]:not([data-known-hold]) .core-canvas {
+  opacity: 0;
+  pointer-events: none;
+}
+.core-view[data-unknown] .core-loading {
+  visibility: hidden;
+}
+.core-view[data-known-hold] .core-unknown {
+  align-items: end;
+}
+.core-tags {
+  grid-row: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 12px;
+  background: #0b1319;
+}
+.core-tags:not(:empty) {
+  padding: 6px 12px;
+}
+.core-view .core-tag {
+  min-width: 0;
+  white-space: nowrap;
+  font-size: var(--fs-small);
+  font-weight: 600;
+}
+.core-tag > span {
+  margin-left: 4px;
+  font-weight: 450;
+  color: #c8d6e5;
+}
+.core-changed, .core-tip[data-state="changed"] {
+  color: #cfb0ff;
+}
+.core-view .core-project {
+  min-height: 32px;
+  padding: 0 10px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: none;
+  pointer-events: auto;
+}
+.core-view .core-project:hover,
+.core-view .core-project[aria-pressed="true"] {
+  background: var(--glass);
+}
+.core-view .core-tip {
+  max-width: min(280px, 100%);
+  display: flex;
+  flex-wrap: wrap;
+  padding: 6px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  background: var(--glass);
+}
+.core-tip > b {
+  font-weight: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.core-tip > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.core-tip[data-state="hold"] {
+  border-color: var(--rod);
+}
+.core-tip[hidden] {
+  display: none;
+}
+/* Keep a short request readable even when the header wraps. The Plant
+   scrolls below stacked warnings, and longer requests scroll in the panel. */
+.core-view:has(.core-panel) {
+  grid-template-rows: auto minmax(12rem, 1fr) auto auto;
+}
+.core-panel {
+  grid-area: 2 / 1 / 3 / 2;
+  position: absolute;
+  /* The SCRAM frame can cross the canvas while a short view scrolls. */
+  z-index: 1;
+  top: 0;
+  max-height: 100%;
+  overflow: auto;
+  scroll-padding-block: 8px;
+  overflow-wrap: anywhere;
+  right: 20px;
+  width: min(360px, calc(100% - 40px));
+  padding: 20px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--glass);
+  backdrop-filter: blur(18px);
+}
+.core-panel > .close-x {
+  float: right;
+  margin-inline-start: 8px;
+}
+.core-panel > p {
+  margin-bottom: 12px;
+  color: #c8d6e5;
+}
+.core-strip {
+  grid-row: 4;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: center;
+  padding: 8px 20px 10px;
+  background: linear-gradient(transparent, rgb(5 8 10 / 0.9) 55%);
+  pointer-events: none;
+}
+#shift-note {
+  grid-column: 1 / -1;
+  color: #c8d6e5;
+  font-size: var(--fs-small);
+}
+.core-strip > * {
+  pointer-events: auto;
+}
+.core-strip > button {
+  flex: none;
+  min-width: 142px;
+  min-height: 44px;
+}
+.core-trace {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: clamp(56px, 9vh, 88px);
+}
+.core-trace > canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.core-trace > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+.core-trace:has(input:focus-visible) {
+  outline: 2px solid var(--glow);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+/* A real SCRAM frames the room in red; a drill is striped amber and never wears the trip's red. */
+.core-view[data-alarm]::after,
+.core-view[data-project-stop]::after,
+.core-view[data-drill]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 6px solid #ff5a45;
+  box-shadow: inset 0 0 120px rgb(255 40 20 / 0.35);
+  pointer-events: none;
+}
+.core-view[data-drill]::after {
+  border-image: repeating-linear-gradient(-45deg, #ffb020 0 14px, #1d1200 14px 28px) 6;
+  box-shadow: none;
+}
+/* The big screen: the picture, one line, and a way out. */
+.core-view[data-big] .core-head {
+  grid-row: 4;
+  align-items: center;
+  padding: 18px 32px;
+  background: linear-gradient(transparent, rgb(5 8 10 / 0.88));
+}
+.core-view[data-big] .core-say > h2 {
+  font-size: clamp(28px, 3.8vw, 56px);
+  max-width: none;
+}
+.core-view[data-big] .core-leave {
+  background: #10191d;
+  color: #edf4fc;
+}
+.core-view[data-big] .core-leave:is(:hover, :focus-visible) {
+  border-color: var(--glow);
+}
+.core-view[data-project-stop] .core-say h2,
+.core-view .core-tip[data-state="trip"]:not([data-drill]) {
+  color: #ff968a;
+}
+.core-canvas:focus-visible ~ .core-tags .core-tip,
+.core-view :is(button, a):focus-visible {
+  outline: 2px solid var(--glow);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .core-head, .core-view[data-big] .core-head {
+    padding: 10px 14px;
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .core-tools {
+    flex-wrap: wrap;
+  }
+  .core-strip {
+    gap: 4px 10px;
+    padding: 6px 12px 8px;
+  }
+  .core-strip > button {
+    min-width: 0;
+    max-width: 110px;
+    padding-inline: 8px;
+  }
+  .core-tags {
+    column-gap: 8px;
+  }
+}
+@media (max-height: 640px) {
+  .core-view {
+    grid-template-rows: auto minmax(124px, 1fr) auto auto;
+  }
+  .core-head {
+    gap: 6px;
+    padding: 6px 12px;
+  }
+  .core-say > h2 {
+    font-size: 20px;
+  }
+  .core-ask {
+    margin-top: 6px;
+  }
+}

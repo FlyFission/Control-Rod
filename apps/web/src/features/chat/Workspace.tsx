@@ -6,36 +6,25 @@ import { useDestinationMemory } from "./session.js";
 import { changeNote, observation } from "./reviewState.js";
 import { STATUS_LABEL } from "../../lib/format.js";
 import { useLastCard } from "../../lib/lastCard.js";
-import { useMode } from "../../lib/mode.js";
 import { usePopover } from "../../lib/popover.js";
-import { packageMatchesScope, selectProject, useProjects, useActiveProject, WorkspaceProjectUser } from "../../lib/projects.js";
+import { packageMatchesScope, selectProject, useProjects, WorkspaceProjectUser } from "../../lib/projects.js";
 import { readString, writeString } from "../../lib/storage.js";
 import { chat } from "./client.js";
-import { resumeKey } from "./restoration.js";
+import { placement, useThreadSpace } from "./threads.js";
 import { nextWork, type NextWork } from "./nextWork.js";
 import { liveFallback, useLiveStatus } from "../../lib/live.js";
 import "./workspace.css";
 
-// This is a private navigation shortcut, never a source or instruction for a model.
-// Only IDs live on this device. Resolve them against the signed-in user's current data.
-function useScope() {
-  const user = useContext(WorkspaceProjectUser);
-  const project = useActiveProject();
-  const mode = useMode();
-  const key = resumeKey(user, mode, project?.id);
-  return { project, mode, key, user };
-}
-
 // A change of project while a thread stays on screen is not a visit in the new project.
 export function useResumeKey(thread: string) {
-  const { key } = useScope();
+  const { resume: key } = useThreadSpace();
   const [visit, setVisit] = useState({ thread, key });
   if (visit.thread !== thread || (!thread && visit.key !== key)) setVisit({ thread, key });
   return visit.thread === thread && visit.key === key ? key : undefined;
 }
 
 function useTasks(enabled: boolean) {
-  const { mode, project } = useScope();
+  const { mode, project } = useThreadSpace();
   const list = useQuery({ queryKey: ["packages"], queryFn: api.packages, enabled, retry: false });
   const tasks = list.isSuccess ? list.data.filter(p => packageMatchesScope(p, mode, project)) : [];
   return { list, tasks };
@@ -67,9 +56,12 @@ function WorkRow({ row, last, scope }: { row: NextWork; last: boolean; scope: st
 }
 
 export function ContinueWork({ children, open, ready }: { ready: boolean; children: ReactNode; open: (id: string) => void }) {
-  const { key, project, mode, user } = useScope();
+  const user = useContext(WorkspaceProjectUser);
+  const { resume: key, space, project, mode } = useThreadSpace();
   const projects = useProjects();
-  const id = key && readString(key);
+  const remembered = key && readString(key);
+  const saved = space && remembered ? placement(space, remembered) : undefined;
+  const id = saved && saved.scope !== space?.scope ? undefined : remembered;
   const history = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, enabled: !!id, retry: false });
   const thread = id && history.isSuccess ? history.data.threads.find(t => t.id === id) : undefined;
   const { list, tasks } = useTasks(!!user);
@@ -109,7 +101,7 @@ export function ContinueWork({ children, open, ready }: { ready: boolean; childr
 }
 
 export function TaskShortcut({ thread, resumeKey }: { thread: string; resumeKey: string | undefined }) {
-  const { key } = useScope();
+  const { resume: key } = useThreadSpace();
   const open = useCardPanel();
   useEffect(() => { if (resumeKey) writeString(resumeKey, thread); }, [resumeKey, thread]);
   if (!key || !open) return null;
@@ -125,7 +117,8 @@ function TaskPicker({ storage, open }: { storage: string; open: (id: string) => 
   usePopover(ref);
   const { list, tasks } = useTasks(expanded || !!id);
   const selected = tasks.find(p => p.id === id);
-  const { key, mode, project, user } = useScope();
+  const user = useContext(WorkspaceProjectUser);
+  const { resume: key, mode, project } = useThreadSpace();
   const inbox = useQuery({ queryKey: ["inbox", user ?? "", "badge"], queryFn: () => api.inbox(), enabled: false });
   const { status, droppedAt } = useLiveStatus();
   const observedAt = Math.min(list.dataUpdatedAt, inbox.dataUpdatedAt);

@@ -1,6 +1,33 @@
 # The Plant
 
-The Plant is the default look of the office view. It draws one facility in plan: the same 13 places as the office floor (`FigurePlace` in `spec/api.tsp` is unchanged), arranged in zones with plain names. The design and the reviews that shaped it are in [the plant view design](../superpowers/specs/2026-11-23-plant-view-design.md).
+The Plant shows every card at once, live, as an open-pool reactor. Where the computer's graphics can carry it, that is the 3D pool below. Everywhere else, and for anyone who prefers it, it is the flat drawing described after it. **Advanced**, **Plant drawing** on the List page picks one.
+
+## The pool
+
+| In the pool | It means | Where it comes from |
+|---|---|---|
+| A fuel assembly | One card | `GET /office/figures`, `GET /packages` |
+| Blue glow | An agent is working on it now. A white frame means a second agent is checking it. | A figure in state `working` |
+| An amber control rod | It waits on you. Settling the card lifts the rod. | `GET /inbox` |
+| A dark assembly with no rod | It waits on something else | Any other card under way |
+| The rack on the left | Up next | Drafts and queued work |
+| The rack on the right | Done this shift, its glow fading with time | `decision.accept` events |
+| The magenta and yellow cage | Stopped, and someone else has to settle it | A `stuck` figure |
+| Red rods, red room | An organization SCRAM. A drill keeps the amber and is striped. | `GET /scrams` |
+
+- **Truth**: `core/model.ts` and `core/shift.ts` are pure functions of what the control plane reported. A card glows only while an agent works on it, and a reading that is no longer current says when it was taken.
+- **Answering**: a card opens in the same side panel as everywhere else. Settling it opens the next one like it. Cards stopped by the same thing run again with one press, through the calls the Inbox uses.
+- **The shift**: the trace is the last 12 hours rebuilt from the event log, running in blue and waiting in amber. Drag it, or press Replay the shift, to see the pool as it was.
+- **Big screen**: the picture and one line, for a wall or a meeting. It is presenting mode: internal work only.
+- **Sound**: off until pressed. A hum follows the work and a knock marks each rod.
+- **Access**: the arrow keys move between cards and Enter opens one, reduced motion holds the scene still, and List has every card as text.
+- **Cost**: the scene (`core/engine.ts`, three.js, MIT) loads on its own and only here. It draws at half rate while nothing moves, stops in a hidden tab, and uses fewer pixels where frames come slowly. If the graphics are lost the flat drawing takes over.
+
+A core holds 37, 69, 121 or 193 cards, growing with the work; past that it says how many more are in the list. A card keeps its position until it leaves the core.
+
+## The flat drawing
+
+The flat drawing shows one facility in plan: the same 13 places as the office floor (`FigurePlace` in `spec/api.tsp` is unchanged), arranged in zones with plain names. The design and the reviews that shaped it are in [the plant view design](../superpowers/specs/2026-11-23-plant-view-design.md).
 
 | Zone | Places (label on the plate) |
 |---|---|

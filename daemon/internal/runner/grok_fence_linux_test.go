@@ -396,6 +396,24 @@ func TestOpencodeLinuxBridgeDrivesOneTurn(t *testing.T) {
 	}
 }
 
+// A local seat through the real Linux fence: the chosen model on the named server answers, and no other
+// server, on this computer or off it, can be reached by OpenCode or by a command it runs.
+func TestOpencodeLinuxLocalSeatReachesOnlyItsModelServer(t *testing.T) {
+	lab := newFenceLab(t, false)
+	user := filepath.Dir(lab.canary)
+	srv, other := newFakeModelServer(t, qwenList), newFakeModelServer(t, qwenList)
+	cfg := &opencodeBridgeConfig{grokBridgeConfig: *lab.cfg, DataDir: filepath.Join(user, ".local", "share", "opencode"),
+		CacheDir: filepath.Join(user, ".cache", "opencode"), Model: "local/org/Qwen-Test", Token: strings.Repeat("cd", 24),
+		Server: &modelServer{Addr: srv.addr()}}
+	cfg.Hosts = []string{srv.addr()}
+	stream, report, _ := runFakeOpencode(t, "local", cfg, lab.fence.(*bwrapFence), lab.probe,
+		"CONTROLROD_TEST_FAKE_OPENCODE_ADDRS="+srv.addr()+","+other.addr())
+	if !strings.Contains(stream, `"ok":true`) {
+		t.Fatalf("the run did not finish:\n%s", stream)
+	}
+	checkLocalTurn(t, srv, other, report, true)
+}
+
 // A Grok or OpenCode author in a checkout: the checkout's Git folders sit in a denied folder (the
 // home folder, as on a real install) and are shown read-only to commands and to the agent, so git
 // status and git diff work while history, hooks and settings stay unwritable.

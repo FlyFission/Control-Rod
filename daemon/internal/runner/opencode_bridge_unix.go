@@ -4,6 +4,7 @@ package runner
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/base64"
@@ -28,6 +29,8 @@ import (
 // Grok's in what it reads and writes, and in its second network port (the bridge's tool server).
 type opencodeFence interface {
 	grokFence
+	// PrivateLoopback reports whether the sandbox gives OpenCode a loopback no other program shares.
+	PrivateLoopback() bool
 	OpencodeProcess(c *opencodeBridgeConfig, argv []string, proxyAddr, mcpAddr string) (cmd *exec.Cmd, proxyURL, mcpURL string, cleanup func(), err error)
 }
 
@@ -87,6 +90,10 @@ func parseOpencodeBridgeArgs(args []string) (*opencodeBridgeConfig, []string, er
 	if _, ok := opencodeModel(cfg.Model); !ok {
 		return nil, nil, fmt.Errorf("model %q is not one an OpenCode seat may run", cfg.Model)
 	}
+	if local := strings.HasPrefix(cfg.Model, opencodeLocalProvider+"/"); local != (cfg.Server != nil) ||
+		local && (!cfg.Server.valid() || cfg.Checker || !slices.Equal(cfg.Hosts, []string{cfg.Server.Addr})) {
+		return nil, nil, fmt.Errorf("model %q and its model server do not fit together", cfg.Model)
+	}
 	argv := args[i+1:]
 	if !filepath.IsAbs(argv[0]) {
 		return nil, nil, fmt.Errorf("opencode program %q is not the verified absolute path", argv[0])
@@ -103,6 +110,7 @@ type opencodeBridge struct {
 	outM    sync.Mutex
 	fence   opencodeFence
 	baseEnv []string
+	model   *http.Client // reaches a local seat's model server; nil for every other
 
 	refusedM sync.Mutex
 	refused  string   // the first tool OpenCode ran that is not the bridge's
@@ -150,29 +158,49 @@ func (b *opencodeBridge) run(ctx context.Context, argv []string, stderr io.Write
 	if err != nil {
 		return err
 	}
+	if err := b.startModel(ctx, proxyAddr); err != nil {
+		_ = mcp.Close()
+		return err
+	}
 	srv := &http.Server{Handler: b, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(mcp) }()
 	defer srv.Close()
 
-	full := append(slices.Clone(argv), "--model", b.cfg.Model, b.cfg.Prompt)
-	cmd, proxyURL, mcpURL, cleanup, err := b.fence.OpencodeProcess(b.cfg, full, proxyAddr, mcp.Addr().String())
-	if err != nil {
-		return fmt.Errorf("fence OpenCode: %w", err)
-	}
-	defer cleanup()
 	for _, d := range []string{opencodeConfigDir, opencodeStateDir, grokTmpDir} {
 		if err := os.MkdirAll(filepath.Join(b.cfg.RunHome, d), 0o700); err != nil {
 			return err
 		}
 	}
-	cmd.Dir = b.cfg.Workspace
-	cmd.Env = opencodeProcessEnv(b.baseEnv, b.cfg, proxyURL, mcpURL)
 	logf, err := os.OpenFile(filepath.Join(b.cfg.RunHome, opencodeStderrLog), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err
 	}
 	defer logf.Close()
-	cmd.Stderr = logf
+	// process builds one fenced OpenCode command, with its error output in the run's log.
+	process := func(args ...string) (*exec.Cmd, func(), error) {
+		cmd, proxyURL, mcpURL, cleanup, err := b.fence.OpencodeProcess(b.cfg, append([]string{argv[0]}, args...), proxyAddr, mcp.Addr().String())
+		if err != nil {
+			return nil, nil, fmt.Errorf("fence OpenCode: %w", err)
+		}
+		cmd.Dir = b.cfg.Workspace
+		cmd.Env = opencodeProcessEnv(b.baseEnv, b.cfg, proxyURL, mcpURL)
+		cmd.Stderr = logf
+		return cmd, cleanup, nil
+	}
+	serverArgs, stopServer, err := b.opencodeServer(ctx, process)
+	if err != nil {
+		tailLog("opencode", filepath.Join(b.cfg.RunHome, opencodeStderrLog), stderr)
+		return err
+	}
+	defer stopServer()
+	full := append(slices.Clone(argv[1:]), serverArgs...)
+	// A title of its own saves a model call that only names the session.
+	full = append(full, "--title", "Control Rod run", "--model", b.cfg.Model, b.cfg.Prompt)
+	cmd, cleanup, err := process(full...)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	outPipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -215,6 +243,88 @@ func (b *opencodeBridge) run(ctx context.Context, argv []string, stderr io.Write
 	return nil
 }
 
+// opencodeServer settles which OpenCode server this run talks to, and returns the arguments that say
+// so. OpenCode's command always talks to an OpenCode server over loopback. Version 2 looks for one
+// shared with every other OpenCode on the computer, which runs outside the fence, so each run gets
+// its own. Where the fence gives the run a loopback of its own, OpenCode picks the port. Where it does
+// not (macOS), the bridge picks one port and the fence allows that one alone (issue #505).
+func (b *opencodeBridge) opencodeServer(ctx context.Context, process func(...string) (*exec.Cmd, func(), error)) (args []string, stop func(), err error) {
+	none := func() {}
+	cmd, cleanup, err := process("--version")
+	if err != nil {
+		return nil, none, err
+	}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err = cmd.Start(); err == nil {
+		vctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		killer := context.AfterFunc(vctx, func() { killTree(cmd.Process.Pid) })
+		err = cmd.Wait()
+		killer()
+		cancel()
+	}
+	cleanup()
+	version := firstLine(out.String())
+	if err != nil || !opencodeQualifiedVersion(version) {
+		return nil, none, errors.New(opencodeVersionReason(version))
+	}
+	second, _ := agentVersionAtLeast(version, "2.0.0")
+	if b.fence.PrivateLoopback() {
+		if second {
+			return []string{"--standalone"}, none, nil
+		}
+		return nil, none, nil
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, none, err
+	}
+	addr := ln.Addr().String()
+	b.cfg.serverPort = ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	port := fmt.Sprint(b.cfg.serverPort)
+	if !second {
+		return []string{"--port", port}, none, nil
+	}
+	srv, cleanup, err := process("serve", "--hostname", "127.0.0.1", "--port", port)
+	if err != nil {
+		return nil, none, err
+	}
+	if err := srv.Start(); err != nil {
+		cleanup()
+		return nil, none, fmt.Errorf("start OpenCode's server: %w", err)
+	}
+	gone := make(chan struct{})
+	go func() { _ = srv.Wait(); close(gone) }()
+	stop = func() {
+		killTree(srv.Process.Pid)
+		<-gone
+		cleanup()
+	}
+	for deadline := time.Now().Add(opencodeServerWait); ; {
+		if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			c.Close()
+			return []string{"--server", "http://" + addr}, stop, nil
+		}
+		select {
+		case <-gone:
+			cleanup()
+			return nil, none, errors.New("OpenCode's server ended before it was ready")
+		case <-ctx.Done():
+			stop()
+			return nil, none, errors.New("the run was stopped")
+		case <-time.After(100 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			stop()
+			return nil, none, errors.New("OpenCode's server did not start in time")
+		}
+	}
+}
+
+// opencodeServerWait bounds the start of OpenCode's own server.
+const opencodeServerWait = 45 * time.Second
+
 type opencodeSummary struct {
 	finished bool
 	errText  string
@@ -233,7 +343,7 @@ func (b *opencodeBridge) stream(r io.Reader, kill func()) opencodeSummary {
 		}
 		switch l.Type {
 		case "tool_use":
-			if !opencodeToolAllowed(l.Part.Tool) {
+			if !opencodeToolAllowed(l.Part.Tool) && !opencodeToolMissed(l) {
 				b.refusedM.Lock()
 				if b.refused == "" {
 					b.refused = l.Part.Tool
@@ -257,6 +367,10 @@ func (b *opencodeBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	want := "Bearer " + b.cfg.Token
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(want)) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, opencodeModelRoute+"/") {
+		b.serveModel(w, r)
 		return
 	}
 	if r.URL.Path != "/mcp" {

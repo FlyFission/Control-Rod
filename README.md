@@ -73,7 +73,7 @@ Seat the agents on your machine once in **Setup**. Pick who writes and who check
 | **Codex** | OpenAI | Plans, builds in your repo, checks blind |
 | **Antigravity** | Google | Checks blind, and builds in a scratch folder (macOS) |
 | **Grok** | xAI | Checks blind, and builds in your repo when you pick it (macOS, Linux) |
-| **OpenCode** | Open models | Builds in your repo when you pick it (Linux; [macOS is being fixed](https://github.com/FlyFission/Control-Rod/issues/505)) |
+| **OpenCode** | Open models | Builds in your repo when you pick it (macOS and Linux), also with a model on your own computer |
 
 When an agent has a new version, press **Update** in Setup (or **Update all**). Control Rod waits until the agent is between runs, then it's ready at once. From the terminal: `controlrod agents update`.
 

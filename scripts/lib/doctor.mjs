@@ -133,9 +133,8 @@ export function agentCliRows(d) {
   }
   const opencode = d.which("opencode");
   if (opencode) {
-    if (os === "linux") rows.push(`ok    opencode (OpenCode, open models): ${d.version("opencode") ?? "found"}`);
-    else if (os === "darwin") rows.push("--    opencode (OpenCode, open models): found, but not yet runnable on macOS (client fenced off from its local server; issue #505)");
-    else rows.push("--    opencode (OpenCode, open models): found, but Control Rod runs it on Linux only (macOS pending issue #505)");
+    if (os === "linux" || os === "darwin") rows.push(`ok    opencode (OpenCode, open models): ${d.version("opencode") ?? "found"}`);
+    else rows.push("--    opencode (OpenCode, open models): found, but Control Rod runs it on macOS and Linux only");
   }
   return rows;
 }
@@ -193,7 +192,7 @@ export function checkMachine(d, { me = "controlrod", packaged = false } = {}) {
   agentLines.push(...cliRows);
   // At least one agent Control Rod can start here, found on PATH.
   const os = d.platform();
-  const startable = os === "darwin" ? ["claude", "codex", "agy", "grok"] : os === "linux" ? ["claude", "codex", "grok", "opencode"] : ["claude", "codex", "grok"];
+  const startable = os === "darwin" ? ["claude", "codex", "agy", "grok", "opencode"] : os === "linux" ? ["claude", "codex", "grok", "opencode"] : ["claude", "codex", "grok"];
   if (!startable.some((c) => d.which(c))) agentsOk = false;
   const notes = [];
   if (problems.some((p) => !p.blocking)) {

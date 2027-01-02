@@ -79,7 +79,8 @@ func opencodeModels(out string) []string {
 	var ms []string
 	for _, line := range strings.Split(out, "\n") {
 		m := strings.TrimSpace(line)
-		if _, ok := opencodeModel(m); ok && !slices.Contains(ms, m) {
+		// A provider the person's own settings call "local" is not the named model server's.
+		if p, ok := opencodeModel(m); ok && p != opencodeLocalProvider && !slices.Contains(ms, m) {
 			ms = append(ms, m)
 		}
 	}
@@ -96,7 +97,7 @@ func (a opencodeAdapter) Probe(ctx context.Context, _ string, run CommandRunner)
 		// needs a login the user has not made fails its run with OpenCode's own words.
 		out, code, err := call("models")
 		st.LoginChecked = err == nil && code == 0
-		st.Models = opencodeModels(out)
+		st.Models = append(opencodeModels(out), localSeatModels(ctx, os.Getenv)...)
 		if _, newer := agentVersionAtLeast(st.Version, opencodeTestedVersion); newer {
 			st.Note = newerThanTestedNote("OpenCode", st.Version, opencodeTestedVersion)
 		}
@@ -198,7 +199,20 @@ func opencodeBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths
 	}
 	provider, ok := opencodeModel(model)
 	if !ok {
-		return nil, refuse("OpenCode runs here only on open models through providers like OpenCode Zen, Z.ai, DeepSeek, Moonshot or OpenRouter; %q is not one. Claude, GPT, Gemini and Grok models have their own seats.", model)
+		return nil, refuse("OpenCode runs here only on open models through providers like OpenCode Zen, Z.ai, DeepSeek, Moonshot or OpenRouter, or on your own model server as local/NAME; %q is not one. Claude, GPT, Gemini and Grok models have their own seats.", model)
+	}
+	var server *modelServer
+	if provider == opencodeLocalProvider {
+		if ws.Checker {
+			return nil, refuse("A local model can write work here, but it cannot be the independent check.")
+		}
+		s, err := namedModelServer(os.Getenv)
+		if errors.Is(err, errNoModelServer) {
+			return nil, refuse("No model server is named for %q. Put its address in chat.json as \"server\", or in %s, such as http://127.0.0.1:8000.", model, localModelURLEnv)
+		} else if err != nil {
+			return nil, refuse("%q cannot run: %v.", model, err)
+		}
+		server = &s
 	}
 	dir, err := canonicalPath(ws.Dir)
 	if err != nil {
@@ -296,9 +310,12 @@ func opencodeBridgeFor(run Run, ws *Workspace, p *SandboxPolicy, at SandboxPaths
 	if _, err := rand.Read(tok); err != nil {
 		return nil, err
 	}
-	cfg := &opencodeBridgeConfig{DataDir: own[0], CacheDir: own[1], Model: model, Token: hex.EncodeToString(tok)}
+	cfg := &opencodeBridgeConfig{DataDir: own[0], CacheDir: own[1], Model: model, Token: hex.EncodeToString(tok), Server: server}
 	cfg.Workspace, cfg.Denied, cfg.DeniedPrefixes, cfg.Checker, cfg.Prompt = dir, deny, prefixes, ws.Checker, Prompt
 	cfg.Hosts = opencodeHosts(provider)
+	if server != nil {
+		cfg.Hosts = []string{server.Addr}
+	}
 	ws.EgressHosts = cfg.Hosts
 	cfg.ReadDirs = reads
 	if ws.Checkout != nil {

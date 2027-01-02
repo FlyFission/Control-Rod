@@ -24,7 +24,7 @@ This page is a map, not a ledger. The evidence for each item is in its change re
 - `policies/` (Cedar floors and QA overlays), `connectors/`, `runtimes/` and `deploy/` are placeholders.
 - `packs/software/` is populated with shared software roles (`software-author`, `software-author.tools`, `software-pre-check`), `templates/`, `typicals/`, and depth-2 `bugfix`, `feature`, and `migration` intake playbooks (`roles/intake.md`). Capital-projects domain playbooks beyond the test fixture remain to be added.
 - Board redesign slice M5 (the card view with its Activity tab) is built; slices M6 to M8 (code and document review, the visual pass) are designed in `docs/superpowers/plans/2026-11-06-board-redesign.md` and not yet built. The Activity tab shows every sandbox attestation claim as "not established" until the daemon's attestation probes (workbench plan task 6.5) record per-claim results. The program gap analysis (`docs/superpowers/specs/2026-11-08-program-gap-analysis.md`) ranks what comes after them.
-- In `New work`, 4 of the 9 CLI ecosystems are disabled ("Not yet runnable"): Cursor Agent, GitHub Copilot CLI, Aider and Cline CLI (`runnable` in `apps/web/src/lib/runtimes.ts`). Antigravity runs on macOS only, Grok on macOS and Linux, and OpenCode on Linux (it does not start on macOS yet, #505). `claude` and `codex` author in a repository checkout on their own; `grok` and `opencode` do when picked (change record `checkout-authors`); Antigravity never does. Workspace and branch selections bind into daemon runs through typed checkout custody (linked worktrees only, #135); the selected author and checker runtime, model and reasoning effort travel as typed claim fields (#175).
+- In `New work`, 4 of the 9 CLI ecosystems are disabled ("Not yet runnable"): Cursor Agent, GitHub Copilot CLI, Aider and Cline CLI (`runnable` in `apps/web/src/lib/runtimes.ts`). Antigravity runs on macOS only, and Grok and OpenCode on macOS and Linux. OpenCode also runs a model on a model server on the same computer, written `local/NAME` (change record `local-model-seat`). `claude` and `codex` author in a repository checkout on their own; `grok` and `opencode` do when picked (change record `checkout-authors`); Antigravity never does. Workspace and branch selections bind into daemon runs through typed checkout custody (linked worktrees only, #135); the selected author and checker runtime, model and reasoning effort travel as typed claim fields (#175).
 - The agent plugin (`plugins/controlrod/`, for Claude Code, Codex, and Cursor) is a preview. Its Claude Code manifests validate and it installs from a local checkout, and the Cursor rule is packaged at `plugins/controlrod/.cursor/rules/controlrod-check.mdc`; installing from GitHub, the Codex install, and a check started from a skill with live sign-ins are not yet verified. `pi` is not packaged.
 - Hosted deployment, organization-wide controls, and independent witnessed evidence.
 - Sandbox confinement is qualified on WSL2, native Linux and macOS for author launches of Claude Code and Codex. Native Linux and macOS passed the launch qualification in CI (the `platforms` workflow) without a real login; the live-login check has run only on WSL2. Starting the whole app on macOS is unverified.
@@ -40,7 +40,7 @@ To keep engineering effort concentrated on core verification, confinement, and m
 - **Standalone check, GitHub Action, and editor plugins:** `controlrod check`, the GitHub Action, and editor integrations so teams can run independent checks without adopting the full web stack first.
 - **Two-vendor hermetic autonomy harness and OS confinement:** running independent author and checker sessions under OS-level confinement without unsandboxed fallback.
 - **Reproducible `bench/cross-check` empirical reporting:** repeatable benchmark runs with recorded inputs, outputs, and digests.
-- **Local-model runtime and Cedar policy enforcement:** a generic OpenAI-compatible local runtime paired with real Cedar policy evaluation in `policies/`.
+- **Cedar policy enforcement for local models:** local models write work through OpenCode today; real Cedar policy evaluation in `policies/` and the local-only data lanes come next.
 - **Core API and daemon modularization:** splitting orchestration, repository custody, and run-lifecycle code in `services/api/` and `daemon/` along explicit boundaries ([module-boundaries.md](module-boundaries.md)).
 
 ### Frozen (maintenance-only) areas
@@ -49,7 +49,7 @@ These areas take bug fixes only; new features are not being added:
 
 - **Archived office themes:** the 15 archived office themes under `apps/web/src/features/office`.
 - **Procedural 3D plant and theme art generators:** `tools/plant3d`, `tools/theme_art_*.py`, and `tools/build_office_worlds.py`.
-- **Long-tail bespoke CLI adapters:** custom CLI adapters beyond tier-1 runtimes plus a generic OpenAI-compatible local runtime.
+- **Long-tail bespoke CLI adapters:** custom CLI adapters beyond tier-1 runtimes.
 - **Full Web-to-TUI feature mirroring:** the TUI stays focused on fast task entry, status, shell, and hardware-key signing rather than mirroring every web view.
 
 ## Known failures and rough edges

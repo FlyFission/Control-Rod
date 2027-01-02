@@ -84,6 +84,7 @@ import { type TestRun, inconclusiveDetail, testsFinding, testsOf, testsSentence 
 import {
   type ProjectRuntimePrefs,
   concreteModel,
+  authorIdentityOf,
   identityOf,
   normalizeRunModel,
   parseCaptureRuntimeTags,
@@ -4361,7 +4362,7 @@ async function finishPreCheck(c: Tx, cfg: WorkConfig, row: Json, body: Json, out
     for (const item of suppliedEvidence) validate(cfg, "EvidenceItem.json", item);
   }
   const authorOutputs = author ? await outputsOf(c, author.id) : [];
-  const authorRuntime = identityOf(author?.body, author?.body.trace);
+  const authorRuntime = authorIdentityOf(author?.body, author?.body.trace);
   const checkerRuntime = identityOf(row.body, body.trace);
   const sharedRuntime = sharesRuntime(authorRuntime, checkerRuntime);
   const override = verifiedOverride(row.body) ? row.body.independence_override : undefined;

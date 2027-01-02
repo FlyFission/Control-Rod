@@ -7,7 +7,7 @@ export const EGRESS_UNREADABLE = "Could not read this run's record.";
 
 // The status is part of the key: the daemon writes the record just before a run completes, so a
 // result read while the run was going is read again once its status changes.
-const egressQuery = (packageId: string, run: Run) => ({
+export const egressQuery = (packageId: string, run: Run) => ({
   queryKey: ["run-egress", packageId, run.id, run.status],
   queryFn: () => api.runEgress(packageId, run.id),
 });

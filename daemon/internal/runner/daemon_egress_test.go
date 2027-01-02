@@ -62,7 +62,8 @@ echo '{"type":"result","subtype":"success"}'
 `, readyFile, releaseFile)
 
 	job := &Job{
-		Run: testRun("run-egress-author", "author"),
+		Run:     testRun("run-egress-author", "author"),
+		Package: json.RawMessage(`{"data_lane":"internal"}`),
 		Inputs: []NamedFile{
 			{Name: "BRIEF.md", ContentBase64: b64("Run with egress filter.")},
 			{Name: "FAKE.sh", ContentBase64: b64(script)},
@@ -766,7 +767,8 @@ func TestEgressLocalOnlyLaneRefusesEveryConnectionAndRecordsIt(t *testing.T) {
 	api := newEgressAPI(t, nil)
 	d := egressDaemon(t, api.srv.URL)
 	comp, status := holdRunAndConnect(t, d, egressJob("egress-local", "restricted", ""), "api.anthropic.com:443", egressDoneScript)
-	if comp.Status != "succeeded" || status != http.StatusForbidden {
+	// The agent ended well, but it tried to leave: the run fails closed (issue 129).
+	if comp.Status != "failed" || !strings.Contains(comp.Error, "keeps its work on this computer") || status != http.StatusForbidden {
 		t.Fatalf("status=%q err=%q connect=%d", comp.Status, comp.Error, status)
 	}
 	posts := api.got()
@@ -777,6 +779,35 @@ func TestEgressLocalOnlyLaneRefusesEveryConnectionAndRecordsIt(t *testing.T) {
 	validateEgress(t, b.Egress)
 	if rec.Lane != "restricted" || len(rec.Connections) != 1 || rec.Connections[0].Decision != EgressRefused || rec.Connections[0].Host != "api.anthropic.com" {
 		t.Fatalf("record = %+v", rec)
+	}
+}
+
+// A run on the local-only lane that tries nothing is not failed, and its record says nothing was tried.
+func TestEgressLocalOnlyLaneWithNoConnectionSucceeds(t *testing.T) {
+	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+	api := newEgressAPI(t, nil)
+	d := egressDaemon(t, api.srv.URL)
+	comp := d.Execute(context.Background(), egressJob("egress-local-quiet", "restricted", egressDoneScript))
+	if comp.Status != "succeeded" {
+		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
+	}
+	posts := api.got()
+	if len(posts) != 1 {
+		t.Fatalf("posts = %d", len(posts))
+	}
+	if _, rec := parseEgress(t, posts[0]); rec.Coverage != EgressCoverageProxyHonouring || len(rec.Connections) != 0 {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+// A run that failed for its own reason keeps that reason beside the refused connection.
+func TestEgressLocalOnlyLaneKeepsAFailedRunsOwnReason(t *testing.T) {
+	t.Setenv("CONTROLROD_EGRESS_FILTER", "1")
+	api := newEgressAPI(t, nil)
+	d := egressDaemon(t, api.srv.URL)
+	comp, _ := holdRunAndConnect(t, d, egressJob("egress-local-fail", "restricted", ""), "api.anthropic.com:443", "exit 3\n")
+	if comp.Status != "failed" || !strings.Contains(comp.Error, "; ") || !strings.Contains(comp.Error, "keeps its work on this computer") {
+		t.Fatalf("status=%q err=%q", comp.Status, comp.Error)
 	}
 }
 

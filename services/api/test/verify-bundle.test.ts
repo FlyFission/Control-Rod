@@ -356,12 +356,13 @@ describe("pnpm cr verify: egress records", () => {
     expect(line).toContain("2 allowed, 1 refused, 4 not itemised; lane internal; covers only programs that honour the proxy settings, so it is not every byte that left the machine.");
   });
 
-  it("names both lanes when they differ, and says nothing was watched when the filter was off", async () => {
+  it("names both lanes when they differ, and reads as not recorded, never as zero, when the filter was off", async () => {
     expect((await run(withEgress(egress({ package_lane: "restricted" })))).lines.join("\n")).toContain("lane internal (daemon), package lane restricted;");
     expect((await run(withEgress(egress({ package_lane: "internal" })))).lines.join("\n")).toContain("; lane internal;");
     const off = await run(withEgress(egress({ coverage: "filter-off", connections: [] })));
     expect(off.code).toBe(0);
-    expect(off.lines.join("\n")).toContain("0 allowed, 0 refused; lane internal; the filter was off, so nothing was watched.");
+    expect(off.lines.join("\n")).toContain('Egress of run "R-1": not recorded, because the filter was off and nothing was watched; lane internal. This does not show that nothing left the machine.');
+    expect(off.lines.join("\n")).not.toMatch(/0 allowed|0 refused/);
   });
 
   it("passes a checker run's record and says it is one", async () => {
@@ -370,10 +371,58 @@ describe("pnpm cr verify: egress records", () => {
     expect(r.lines.join("\n")).toContain('Egress of checker run "R-1": 2 allowed, 1 refused; lane internal;');
   });
 
-  it("prints no egress line for a run with no record", async () => {
+  it("prints no egress line for a run that never started", async () => {
     const r = await verifyBundleText(JSON.stringify(bundle));
     expect(r.code).toBe(0);
     expect(r.lines.join("\n")).not.toContain("Egress");
+  });
+
+  const proofOf = (specs: { type: string; subject: string; data?: Json }[]) => {
+    const seg = chain([{ type: "package.created", subject: "WP-1" }, ...specs]);
+    return { package_id: "WP-1", segment: seg, seal: null, head: { seq: seg.length, digest: seg.at(-1)!.digest.value }, witnessed: false, statement: "Local chain, not witnessed" };
+  };
+  const ev = (type: string, subject: string, role: string) => ({ type, subject, data: { package: "WP-1", role, round: 1 } });
+  const NOT_NOTHING = "This does not show that nothing left the machine.";
+
+  it("says not recorded for every run that started and has no record, and does not fail the bundle", async () => {
+    const r = await run(proofOf([
+      ev("run.started", "R-1", "author"), ev("run.failed", "R-1", "author"),
+      ev("run.started", "R-2", "pre-check"), ev("run.succeeded", "R-2", "pre-check"),
+      ev("run.started", "R-3", "intake"), ev("run.succeeded", "R-3", "intake"),
+      ev("run.started", "R-4", "author"),
+    ]));
+    expect(r.code).toBe(0);
+    const lines = r.lines.filter((l) => l.includes("Egress of"));
+    expect(lines).toEqual([
+      `      Egress of run "R-1": not recorded, and the chain does not say why. ${NOT_NOTHING}`,
+      `      Egress of checker run "R-2": not recorded, and the chain does not say why. ${NOT_NOTHING}`,
+      `      Egress of run "R-3": not recorded, because only author and checker runs have a record. ${NOT_NOTHING}`,
+      `      Egress of run "R-4": not recorded, and this file does not show the run ending. ${NOT_NOTHING}`,
+    ]);
+  });
+
+  it("does not say not recorded for a run that has a record", async () => {
+    const r = await run(proofOf([ev("run.started", "R-1", "author"), { type: "run.egress", subject: "R-1", data: egress() }, ev("run.succeeded", "R-1", "author")]));
+    expect(r.code).toBe(0);
+    expect(r.lines.filter((l) => l.includes("Egress of"))).toHaveLength(1);
+    expect(r.lines.join("\n")).not.toContain("not recorded");
+  });
+
+  it("in a window export, points to a record the window leaves out instead of calling it missing", async () => {
+    // chain() gives entry n the second n-1, so this window holds the run's last entry only.
+    const seg = chain([{ type: "package.created", subject: "WP-1" }, ev("run.started", "R-1", "author"), { type: "run.egress", subject: "R-1", data: egress() }, ev("run.succeeded", "R-1", "author")]);
+    const r = await run({ window: { from: "2026-11-21T00:00:03.000Z", to: "2026-11-21T00:00:04.000Z" }, segment: seg, seal: null, head: { seq: 4, digest: seg[3]!.digest.value }, witnessed: false, statement: "Local chain, not witnessed" });
+    expect(r.code).toBe(0);
+    expect(r.lines.filter((l) => l.includes("Egress of"))).toEqual(['      Egress of run "R-1": its record is entry 3, outside this window.']);
+  });
+
+  it("prints a run id and a role from the file safely when the run has no record", async () => {
+    const id = "R-1\n\u001b[2JOK  fake";
+    const r = await run(proofOf([ev("run.started", id, "x\nOK  fake"), ev("run.failed", id, "author")]));
+    expect(r.code).toBe(0);
+    expect(r.lines.filter((l) => l.includes("Egress of"))).toHaveLength(1);
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the point is that none gets through
+    for (const l of r.lines) expect(l).not.toMatch(/[\x00-\x1f\x7f-\uffff]/);
   });
 
   it("fails a record edited after it was chained", async () => {

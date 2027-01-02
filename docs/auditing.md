@@ -47,7 +47,7 @@ OK    WP-0001: 6 entries (3, 4, 9, 10, 11, 14) recompute and link through the ch
       Local chain, not witnessed: nothing outside this installation shows that later entries were not cut.
 ```
 
-When a run in the bundle has an egress record, the command prints one more line for it: how many connections were allowed and refused, the lane, and what the record covers. A record outside the contract fails the bundle.
+The command prints one more line for each run in the bundle that started. When the run has an egress record, the line says how many connections were allowed and refused, the lane, and what the record covers. When the filter was off, or the run has no record, the line says `not recorded` and that this does not show that nothing left the machine. In a time window that leaves out a run's record, it gives the entry that holds it. A missing record does not fail the bundle; a record outside the contract does.
 
 A bundle that does not hold names the first problem it finds, for example `FAIL  WP-0001: event 9 does not match its digest.`, and the command exits with status 1. It exits with 2 for a file that isn't a bundle.
 

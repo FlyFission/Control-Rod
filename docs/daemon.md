@@ -100,7 +100,7 @@ Intake runs send no record.
 
 A run held as uncontained sends neither a record nor a completion. If the agent's process ran with the filter switched off by configuration, the record says coverage `filter-off` and lists no connections. The record lists connections in the order they ended; the first 1000 to end are listed one by one, and `not_itemised` is one count of the rest, with no split between allowed and refused.
 
-On the `restricted` data lane the allowlist is empty, for an author run and for a check. Every connection through the proxy is refused and recorded, and if the filter cannot start the run fails closed. Only `restricted` is treated this way in the daemon. `proprietary` and `client-confidential` work is kept on local runtimes by the API (`services/api/src/disclosure.ts`), not by an empty allowlist.
+On the `restricted` data lane the allowlist is empty, for an author run and for a check. Every connection through the proxy is refused and recorded, and a run that tried one fails: it is not accepted, and a check gives no verdict. If the filter cannot start, the run fails closed too. Only `restricted` is treated this way in the daemon. `proprietary` and `client-confidential` work is kept on local runtimes by the API (`services/api/src/disclosure.ts`), not by an empty allowlist.
 
 What the record is not:
 

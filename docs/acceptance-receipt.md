@@ -11,7 +11,7 @@ It is built from the records Control Rod already holds for the package. It does 
 3. Untick any block you do not want to share (see below). The preview changes as you tick.
 4. Select **Download HTML** to save the file, or **Print** to print it.
 
-The download and the print are exactly what the preview shows. The file is named `acceptance-receipt-<package id>-r<revision>.html`. It has no scripts and loads nothing from the network.
+The page first reads each run's egress record; **Download HTML** and **Print** wait until that is done. The download and the print are exactly what the preview shows. The file is named `acceptance-receipt-<package id>-r<revision>.html`. It has no scripts and loads nothing from the network.
 
 The action appears only for an accepted package. That means the package status is accepted, and the latest decision on its current revision is an acceptance (accept, or accept with findings) made by a person. For any other package there is no button.
 
@@ -33,14 +33,14 @@ You can remove these blocks in the preview:
 | Who or what checked it | The pre-check result, method, checker, and whether the checker was independent of the author |
 | What the check found | Findings, with any resolution |
 | Attestation status | Whether the author run's and the checker's attestations were verified |
-| What left the machine | The egress summary |
+| What left the machine | For each data lane, the hosts the runs on this revision connected to and what was refused, from each run's [egress record](daemon.md#the-egress-record), and how many runs have no record |
 | Digests | The digest of the package revision, its output and its check record, the output files, and the checked output. If the digest the signer signed differs from the package's current one, both are shown with a note |
 
 ## Lines that say "not recorded"
 
 A line the records do not carry says "Not recorded", never a guess. Today:
 
-- **What left the machine** always says "Not recorded yet". Control Rod does not produce this summary yet. Issue #129 will fill it.
+- **What left the machine** says "Not recorded for 1 of 3 runs", with the reason, for a run with no record, a run whose egress filter was off, and a run whose record could not be read. It never counts such a run as one that connected to nothing. It covers the runs on the accepted revision only, and it lists only connections by programs that honour the proxy settings.
 - **Authored outside Control Rod** always says "Not recorded yet". Control Rod has no way to record work done elsewhere yet. Issue #132 will fill it.
 - A pre-check is shown only if it was made on the accepted revision. If the one on record is for another revision, the checker and findings blocks say "Not recorded" and the limits block says no check on this revision was found.
 - Other lines say "Not recorded" when the package has no such record: no succeeded author run for this revision, no sandbox on the run, no pre-check, no checker runtime or independence result, no attestation result, no deliverables or criteria.

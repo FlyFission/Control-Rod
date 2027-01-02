@@ -35,6 +35,7 @@ import { ADDON_PACKS, type AddonPack, type AddonPackId, type PackWorkflow, type 
 import { type LaneDiff, type SkillBlockSpec, type WorkflowSpecV1, buildCatalog, customStageRunRole, diffLaneFromUpstream, mergeLaneUpdate, stageAgentChoices, stageRunAgent, syncStageSkillsFromLaneUpdate, validateWorkflowSpec } from "./workflow-spec.js";
 import { loadSavedWorkflowSpec } from "./workflow-routes.js";
 import { Refusal } from "./refusal.js";
+import { replacedCards } from "./replaced.js";
 import { recordEgress } from "./egress-record.js";
 import { strictBase64 } from "./base64.js";
 import { bindCheckout } from "./repos.js";
@@ -4803,6 +4804,17 @@ async function decideTx(
  * the items carry titles and pre-check results, so another organization's work must not appear.
  */
 export async function office(db: Db, orgId: string) {
+  const all = await officeItems(db, orgId);
+  // A stopped card whose issue another card finished asks nothing of anyone (replaced.ts).
+  const gone = new Set((await replacedCards(db, orgId, all)).map((r) => r.package_id));
+  const rank: Record<string, number> = { lost: 0, dispute: 0, unfinished: 0, question: 1, accept: 1, release: 2, permission: 3 };
+  return noteSameCause(all.filter((i) => !gone.has(i.package_id))).sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
+}
+
+/** The stopped cards another card has replaced, for the Board's Closed cards and the card itself. */
+export const listReplaced = async (db: Db, orgId: string) => replacedCards(db, orgId, await officeItems(db, orgId));
+
+async function officeItems(db: Db, orgId: string): Promise<Json[]> {
   const items: Json[] = [];
   const owned = "join object_owners o on o.object_kind = 'package' and o.object_id = p.id and o.org_id = $1";
   const pk = await db.query<PackageRow>(`select distinct on (p.id) p.* from packages p ${owned} order by p.id, p.revision desc`, [orgId]);
@@ -4936,8 +4948,7 @@ export async function office(db: Db, orgId: string) {
       }
     }
   }
-  const rank: Record<string, number> = { lost: 0, dispute: 0, unfinished: 0, question: 1, accept: 1, release: 2, permission: 3 };
-  return noteSameCause(items).sort((a, b) => (rank[a.kind] ?? 9) - (rank[b.kind] ?? 9) || a.since.localeCompare(b.since));
+  return items;
 }
 
 const median = (xs: number[]) => {

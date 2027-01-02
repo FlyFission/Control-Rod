@@ -1191,7 +1191,10 @@ export function BoardView() {
             {closedHere.map((p) => (
               <li key={p.id}>
                 <CardLink id={p.id} className="bd-closed-row">
-                  <span>{p.title}</span>
+                  <span>
+                    {p.title}
+                    {data.replaced.has(p.id) && <span className="small muted"> · Issue #{data.replaced.get(p.id)!.issue} finished by {data.replaced.get(p.id)!.title}</span>}
+                  </span>
                   <span className="mono small muted">{p.id}</span>
                 </CardLink>
               </li>

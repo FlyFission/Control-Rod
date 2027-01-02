@@ -117,6 +117,7 @@ async function mockApp(page: Page): Promise<World> {
     }
     return r.fulfill(ok({ package: p, runs: runs(id), outputs: [], decisions: [], subject_digest: digest, originators: ["ben"], ...(p.status === "draft" ? { draft_etag: `"e${w.etags[id] ?? 1}"` } : {}) }));
   });
+  await page.route("**/packages/replaced", (r) => r.fulfill(ok([])));
   await page.route("**/packages/*/actions", (r) => {
     const id = new URL(r.request().url()).pathname.split("/")[2]!;
     return r.fulfill(ok(actionsOf(w.pkgs.find((x) => x.id === id)!)));

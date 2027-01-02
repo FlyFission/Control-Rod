@@ -104,6 +104,7 @@ import {
   decisionSubject,
   listCaptures,
   listPackages,
+  listReplaced,
   metrics,
   office,
   overrideIndependence,
@@ -835,6 +836,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const caller = await callerFor(db, await person(req));
     return listPackages(db, caller.orgId);
   });
+  app.get("/packages/replaced", async (req) => listReplaced(db, (await callerFor(db, await person(req))).orgId));
   app.get<{ Params: { id: string } }>("/packages/:id", async (req) => {
     // Gated by the caller's organization, as the person verifications route is, since the view names
     // originators (M1 ruling 14).

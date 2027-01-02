@@ -18,6 +18,8 @@ export const server = setupServer(
   http.get("*/scrams", () => HttpResponse.json({ scrams: [] })),
   // The board's prompt lists repositories; a test that is not about it sees none.
   http.get("*/repos/local", () => HttpResponse.json([])),
+  // No stopped card has been replaced by another unless a test says so.
+  http.get("*/packages/replaced", () => HttpResponse.json([])),
   // A card has no folder for a terminal unless a test says otherwise.
   http.get("*/packages/:id/terminal", () => HttpResponse.json({ folder: null, terminal: null, reason: "Not mocked in this test." })),
   // The workflow in force (the board's prompt line, New card): none saved unless a test says otherwise.

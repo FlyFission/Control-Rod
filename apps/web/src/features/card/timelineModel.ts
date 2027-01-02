@@ -12,8 +12,8 @@ function measure(run: Run, now: number) {
   const queued = Date.parse(run.queued_at);
   const live = run.status === "running" || run.status === "queued";
   const end = live ? now : Date.parse(run.finished_at ?? "");
-  // failQueuedRun explicitly records a completed queue interval without an execution.
-  const waiting = run.status === "queued" || (run.status === "failed" && run.label === "Not started");
+  // A run failed or stopped before dispatch is a completed queue interval without an execution.
+  const waiting = run.status === "queued" || (run.status === "failed" && run.label === "Not started") || (run.status === "stopped" && !run.started_at);
   const start = waiting ? end : Date.parse(run.started_at ?? "");
   if (!(queued <= start && start <= end) || (live && run.finished_at) || (waiting && run.started_at))
     return { run, queued, end, wait: null, work: null };

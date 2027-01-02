@@ -43,6 +43,15 @@ describe("card run timeline", () => {
     expect(t.longest?.run.id).toBe("next");
   });
 
+  it("counts a run stopped while it was queued as queue time only, and keeps the later runs' timings", () => {
+    const stopped = run("stopped", { status: "stopped", finished_at: at(5) });
+    delete stopped.started_at;
+    const t = timeline([stopped, run("next", { queued_at: at(6), requeue_of: "stopped" })], 2, atMs);
+    expect(t.rows[0]).toMatchObject({ wait: 5000, work: null });
+    expect(t.elapsed).toBe(40000);
+    expect(t.longest?.run.id).toBe("next");
+  });
+
   it("never extends a terminal run to now or invents a wait from incomplete times", () => {
     const ended = run("ended");
     delete ended.finished_at;

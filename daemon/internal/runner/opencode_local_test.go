@@ -419,3 +419,36 @@ func fakeOpencodeLocal(note func(string, ...any), tool func(string, map[string]a
 		note("command %s %s", addrs[0], map[bool]string{true: "unreachable", false: "open"}[failed])
 	}
 }
+
+// A model may send several edits to one file in one step, and OpenCode runs them at once. Every edit
+// reported as made must be in the file.
+func TestOpencodeEditsSentTogetherAllLand(t *testing.T) {
+	cfg := fakeOpencodeConfig(t, t.TempDir())
+	b := newOpencodeBridge(cfg, io.Discard, os.Environ(), passOpencodeFence{})
+	file := filepath.Join(cfg.Workspace, "page.txt")
+	const edits = 8
+	var start, want strings.Builder
+	for i := range edits {
+		fmt.Fprintf(&start, "old-%d\n", i)
+		fmt.Fprintf(&want, "new-%d\n", i)
+	}
+	if err := os.WriteFile(file, []byte(start.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range edits {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			args, _ := json.Marshal(map[string]any{"path": "page.txt", "old_string": fmt.Sprintf("old-%d\n", i), "new_string": fmt.Sprintf("new-%d\n", i)})
+			if text, failed := b.callTool("edit", args); failed {
+				t.Errorf("edit %d: %s", i, text)
+			}
+		}()
+	}
+	wg.Wait()
+	got, err := os.ReadFile(file)
+	if err != nil || string(got) != want.String() {
+		t.Fatalf("edits were lost: %q (%v)", got, err)
+	}
+}

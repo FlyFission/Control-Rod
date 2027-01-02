@@ -235,6 +235,52 @@ func TestCheckoutAuthorRefusals(t *testing.T) {
 	}
 }
 
+// A .agents folder that holds only a committed plugin catalog does not stop OpenCode. Anything more,
+// or any change to it, does; and Grok still refuses the folder.
+func TestOpencodeTakesACheckoutWithOnlyAPluginCatalog(t *testing.T) {
+	cases := map[string]struct {
+		seat   string
+		change func(t *testing.T, l *checkoutAuthorLab)
+		ok     bool
+	}{
+		"opencode, as committed": {"opencode", func(*testing.T, *checkoutAuthorLab) {}, true},
+		"grok, as committed":     {"grok", func(*testing.T, *checkoutAuthorLab) {}, false},
+		"a changed catalog": {"opencode", func(t *testing.T, l *checkoutAuthorLab) {
+			l.write(t, filepath.Join(l.ws.Dir, ".agents", "plugins", "marketplace.json"), "{\"x\":1}\n")
+		}, false},
+		"a skill beside it": {"opencode", func(t *testing.T, l *checkoutAuthorLab) {
+			l.write(t, filepath.Join(l.ws.Dir, ".agents", "skills", "x", "SKILL.md"), "x\n")
+		}, false},
+		"another file in plugins": {"opencode", func(t *testing.T, l *checkoutAuthorLab) {
+			l.write(t, filepath.Join(l.ws.Dir, ".agents", "plugins", "p.js"), "x\n")
+		}, false},
+		"a linked plugins folder": {"opencode", func(t *testing.T, l *checkoutAuthorLab) {
+			p := filepath.Join(l.ws.Dir, ".agents", "plugins")
+			if err := os.Rename(p, filepath.Join(l.root, "elsewhere")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(l.root, "elsewhere"), p); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			l := newCheckoutAuthorLab(t)
+			l.write(t, filepath.Join(l.main, ".agents", "plugins", "marketplace.json"), "{}\n")
+			l.git(t, l.main, "add", ".")
+			l.git(t, l.main, "commit", "-q", "-m", "catalog")
+			l.git(t, l.ws.Dir, "merge", "-q", "main")
+			l.ws.Checkout.Head = strings.TrimSpace(l.out(t, l.ws.Dir, "rev-parse", "HEAD"))
+			c.change(t, l)
+			_, err := checkoutAuthorSeats(t)[c.seat](l.ws, false)
+			if (err == nil) != c.ok {
+				t.Fatalf("started = %v, want %v (%v)", err == nil, c.ok, err)
+			}
+		})
+	}
+}
+
 // OpenCode never loads a project opencode.json, committed or not.
 func TestOpencodeCheckoutRefusesProjectConfig(t *testing.T) {
 	l := newCheckoutAuthorLab(t)

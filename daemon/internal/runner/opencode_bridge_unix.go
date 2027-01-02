@@ -112,6 +112,10 @@ type opencodeBridge struct {
 	baseEnv []string
 	model   *http.Client // reaches a local seat's model server; nil for every other
 
+	// filesM keeps file calls whole. OpenCode sends several at once, and an edit reads the file, then
+	// writes all of it back: two together would lose one. Shell commands are not held by it.
+	filesM sync.RWMutex
+
 	refusedM sync.Mutex
 	refused  string   // the first tool OpenCode ran that is not the bridge's
 	calls    []string // the tool server's methods, in order (for tests and the stderr log)
@@ -505,7 +509,9 @@ func (b *opencodeBridge) callTool(name string, args json.RawMessage) (string, bo
 		if p == "" {
 			return "no path", true
 		}
+		b.filesM.RLock()
 		data, err := b.fenced([]string{"/bin/cat", "--", p}, nil, grokMaxRead)
+		b.filesM.RUnlock()
 		if err != nil {
 			return grokFenceReason + ": cannot read " + p, true
 		}
@@ -515,6 +521,8 @@ func (b *opencodeBridge) callTool(name string, args json.RawMessage) (string, bo
 		if p == "" {
 			return "no path", true
 		}
+		b.filesM.Lock()
+		defer b.filesM.Unlock()
 		if err := b.write(p, a.Content); err != nil {
 			return grokFenceReason + ": cannot write " + p, true
 		}
@@ -524,6 +532,8 @@ func (b *opencodeBridge) callTool(name string, args json.RawMessage) (string, bo
 		if p == "" || a.Old == "" {
 			return "a path and old_string are needed", true
 		}
+		b.filesM.Lock()
+		defer b.filesM.Unlock()
 		data, err := b.fenced([]string{"/bin/cat", "--", p}, nil, grokMaxRead)
 		if err != nil {
 			return grokFenceReason + ": cannot read " + p, true

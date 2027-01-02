@@ -21,7 +21,8 @@ import (
 //     plain-text instruction files that the bound commit holds, unchanged and not links, count as
 //     the repository's own. Folders that can hold hooks, plugins, skills or settings (.claude,
 //     .agents, .grok, .opencode, opencode.json…) are still refused, as is anything untracked,
-//     changed, or above the checkout.
+//     changed, or above the checkout. One exception, for OpenCode: a .agents folder that holds only
+//     a committed plugin catalog (catalogOnlyAgentsFolder).
 
 // declarativeInstructionNames are the instruction files that are text only: an agent reads them,
 // nothing runs them. Everything else isReservedInstruction names can hold settings, hooks or
@@ -81,6 +82,29 @@ func loadableInstructionHits(hits, deny []string, dir string) []string {
 	return out
 }
 
+// catalogOnlyAgentsFolder reports whether h is the checkout's own .agents folder holding nothing but
+// plugins/marketplace.json, and returns that file. It is a catalog another agent reads to offer
+// plugins; OpenCode takes only skills from .agents. Anything else in the folder, a link, or an agent
+// other than OpenCode keeps the refusal. The caller still requires the file to be as committed.
+func catalogOnlyAgentsFolder(agent, h, dir string) (string, bool) {
+	if agent != "OpenCode" || h != filepath.Join(dir, ".agents") {
+		return "", false
+	}
+	holdsOnly := func(folder, name string) bool {
+		fi, err := os.Lstat(folder)
+		if err != nil || !fi.IsDir() {
+			return false
+		}
+		entries, err := os.ReadDir(folder)
+		return err == nil && len(entries) == 1 && entries[0].Name() == name
+	}
+	plugins := filepath.Join(h, "plugins")
+	if !holdsOnly(h, "plugins") || !holdsOnly(plugins, "marketplace.json") {
+		return "", false
+	}
+	return filepath.Join(plugins, "marketplace.json"), true
+}
+
 // checkoutInstructionRefusal refuses when an instruction file the agent would load (hits, from
 // upwardInstructionHits and the agent's own names) is not the repository's own: outside the
 // checkout, not plain text, a link, or not exactly as the bound commit holds it.
@@ -90,7 +114,9 @@ func checkoutInstructionRefusal(ctx context.Context, agent string, ws *Workspace
 	}
 	var own []string
 	for _, h := range hits {
-		if !within(h, dir) || !declarativeInstructionNames[strings.ToLower(filepath.Base(h))] {
+		if f, ok := catalogOnlyAgentsFolder(agent, h, dir); ok {
+			h = f
+		} else if !within(h, dir) || !declarativeInstructionNames[strings.ToLower(filepath.Base(h))] {
 			return refuse("%s would load %s, which can hold settings, hooks or plugins that Control Rod cannot fence. Remove it to run %s, or pick Claude Code or Codex for this card.", agent, h, agent)
 		}
 		fi, err := os.Lstat(h)

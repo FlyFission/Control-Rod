@@ -2086,6 +2086,8 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 	policy := DefaultBreakerPolicy
 	if d.cfg.Breaker != nil {
 		policy = *d.cfg.Breaker
+	} else if runtime == RuntimeOpenCode && strings.HasPrefix(RequestedModel(job.Run), opencodeLocalProvider+"/") {
+		policy = policy.localStall()
 	}
 	d.usageOnce.Do(func() { d.usage = newUsageSources(d.cfg.Home) })
 	buf := &logBuffer{adapt: a, onUsage: func(w UsageWindow) { d.usage.store.record(a.ID(), w, time.Now()) }, admit: NewAdmission(20, 200), breaker: NewBreaker(policy, time.Now()), onTrip: func(reason string) {
@@ -2149,6 +2151,7 @@ func (d *Daemon) execute(ctx context.Context, job *Job) (result Completion, resu
 		buf.addEvents(noticeEvents(time.Now(), base.notes...))
 	}
 
+	buf.breaker.AgentStarts(time.Now())
 	launch := LaunchFor(runtime, job.Run, ws, sandbox)
 	var spawned *SpawnReceipt
 	// A stop freezes the run and reads out/ into the daemon's memory while it is frozen; that

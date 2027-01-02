@@ -6,7 +6,7 @@ Release decision: **waiting for the sole maintainer's recorded yes on `spec/`.**
 
 | Decision | Question asked | Answer (word for word) | When | Where | Recorded by |
 | --- | --- | --- | --- | --- | --- |
-| Change `spec/` and merge once CI is green (sole-maintainer sign-off) | | | | | |
+| Change `spec/` and merge once CI is green (sole-maintainer sign-off) | pending | pending | pending | pending | pending |
 
 ## Rollback and monitoring
 

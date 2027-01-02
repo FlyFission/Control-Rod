@@ -27,8 +27,8 @@ interface CardRow {
   captured: Date;
   accepted: Date | null;
   issue: Json | null;
-  /** A run of it was lost and nobody has settled what it did: that is still a person's to reconcile. */
-  unsettled: boolean;
+  /** A run of it is queued or running, or was lost and nobody has settled what it did: still in play. */
+  live: boolean;
 }
 
 /** "owner/repo" or a local folder's name, as both halves of a match are compared. */
@@ -64,7 +64,7 @@ export async function replacedCards(db: Db, orgId: string, items: readonly Json[
      select k.id, k.status, k.title, k.capture_id, c.body->>'text' as text, c.body->'checkout'->>'repo' as checkout_repo, c.created_at as captured,
             (select max(d.created_at) from decisions d where d.package_id = k.id and d.package_revision = k.revision and d.kind in ('accept', 'accept-with-findings')) as accepted,
             (select e.body->'data' from events e where e.body->>'type' = $3 and e.body->>'subject' = k.capture_id order by e.seq desc limit 1) as issue,
-            exists (select 1 from runs r where r.package_id = k.id and r.body ? 'outcome_unknown' and not r.body ? 'reconciliation') as unsettled
+            exists (select 1 from runs r where r.package_id = k.id and (r.status in ('queued', 'running') or (r.body ? 'outcome_unknown' and not r.body ? 'reconciliation'))) as live
        from cards k join captures c on c.id = k.capture_id
       where k.id = any($2::text[]) or k.capture_id in (select capture_id from cards where status = 'accepted')`,
     [orgId, [...stopped], ISSUE_EVENT])).rows;
@@ -83,7 +83,7 @@ export async function replacedCards(db: Db, orgId: string, items: readonly Json[
   }
   const out: ReplacedCard[] = [];
   for (const card of rows) {
-    if (!stopped.has(card.id) || card.unsettled) continue;
+    if (!stopped.has(card.id) || card.live) continue;
     const issue = issueKey(card);
     const by = issue && finished.get(issue.key);
     // A card asked for after the issue was finished is a new try at it, so it stays in the Inbox.

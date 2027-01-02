@@ -20,7 +20,7 @@ Several cards can be started for one GitHub issue. When one is accepted, its sto
 
 | # | Decision | Owner's words | Given | Reading | Out of scope |
 | --- | --- | --- | --- | --- | --- |
-| D1 | Start the track that settles old card attempts. | Chose "Yes, start both tracks" on the plan that lists old attempts as "They should close themselves" | 2027-01-01 18:51 America/New_York, project thread | Old attempts leave the Inbox on their own once a newer card finishes the issue. | Recording a final Close decision with no person. |
+| D1 | Start the track that settles old card attempts. | "Yes, start both tracks" | 2027-01-01, project thread at 23:51 UTC | The plan that option started says old attempts should close themselves, so they leave the Inbox on their own once a newer card finishes the issue. | Recording a final Close decision with no person. |
 
 ## Required links
 

@@ -120,6 +120,18 @@ describe("a card that stays in the Inbox", () => {
     expect(await inInbox(old)).toBe(true);
   });
 
+  it("is being checked again after its last round failed", async () => {
+    const old = await card(await capture("Fix #27", 10), "in-verification");
+    await run(old, "succeeded", { round: 3, finished_at: ago(3) });
+    await h.admin.query("update runs set round = 3 where package_id = $1", [old]);
+    await h.admin.query("insert into verifications (run_id, package_id, package_revision, round, body) select id, $1, 0, 3, $2 from runs where package_id = $1", [old, { outcome: "fail", findings: [] }]);
+    await accepted("Fix #27", 5, 1);
+    expect(await replacedBy(old)).toBeDefined();
+    await run(old, "queued", { role: "pre-check", round: 3 });
+    expect(await replacedBy(old)).toBeUndefined();
+    expect(await inInbox(old)).toBe(true);
+  });
+
   it("is a draft waiting for its first release", async () => {
     const old = await card(await capture("Fix #26", 10), "draft");
     await accepted("Fix #26", 5, 1);

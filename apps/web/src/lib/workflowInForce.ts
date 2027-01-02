@@ -16,13 +16,16 @@ export interface WorkflowInForce {
   from: string;
 }
 
-export function describeWorkflowInForce(res: WorkflowSpecResponse, scope: "project" | "default"): WorkflowInForce {
+export function describeWorkflowInForce(res: WorkflowSpecResponse, scope: "project" | "default" | "package"): WorkflowInForce {
   if (res.offline) return { name: res.spec.name, saved: false, from: "not saved" };
   if (res.source === "inherited" && res.inheritedFrom === "default") {
     return { name: res.spec.name, saved: true, from: "your default, saved for every project" };
   }
+  if (scope === "package" && res.source !== "inherited" && (res.saved || res.source === "saved")) {
+    return { name: res.spec.name, saved: true, from: "saved for this card" };
+  }
   if (res.saved || res.source === "saved" || res.source === "inherited") {
-    return { name: res.spec.name, saved: true, from: scope === "project" ? "saved for this project" : "your default, saved for every project" };
+    return { name: res.spec.name, saved: true, from: scope !== "default" ? "saved for this project" : "your default, saved for every project" };
   }
   return { name: res.spec.name, saved: false, from: "not saved yet" };
 }

@@ -16,6 +16,10 @@
 - **Mode:** Standard
 - Basis: touches `daemon/internal/runner/`, `spec/` and `scripts/` (trust surfaces); reversible by revert; no data migration (two keys in `settings`).
 
+## PR #610 follow-up, 2026-12-30
+
+A live installer could affect another installation. Limit the workflow to this repository's PR #610 on disposable hosted Macs with read-only repository access, separate jobs and a clean CLI path. Stop if the selected copy, version or package manager differs from the fixture.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

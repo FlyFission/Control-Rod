@@ -119,11 +119,13 @@ Options: `--faults all|none|<name,...>` (`none` expands to the no-fault set and 
 
 ### macOS
 
-Not yet run. macOS has no mount namespaces, so `--mac-global` edits `/etc/hosts` and trusts the run's CA in the System keychain: for a disposable CI runner only, and refused unless `CI=true`. Both are undone when the run ends, on success, on an error and on a stop signal (the CA is removed from the System keychain by its fingerprint, `/etc/hosts` is restored from its backup). On every system the CA's private key is deleted as soon as the server certificate is signed. Open questions to settle on the first macos-15 run: whether the CLI's runtime trusts the System keychain (on Linux it reads the system bundle), port 443 for the provider (allowed for non-root since macOS 10.14), and the stack user switch (Node's uid/gid in place of `setpriv`).
+macOS has no mount namespaces, so `--mac-global` edits `/etc/hosts` and trusts the run's CA in the System keychain: for a disposable CI runner only, and refused unless `CI=true`. Both are undone when the run ends, on success, on an error and on a stop signal (the CA is removed from the System keychain by its fingerprint, `/etc/hosts` is restored from its backup). On every system the CA's private key is deleted as soon as the server certificate is signed.
+
+Each scenario logs the start and end of each phase. Its JSON `phases` list gives the name, elapsed milliseconds from a monotonic clock and outcome for each step, including shutdown. If a job times out before writing JSON, look for the last start without a matching end. The interruption scenario requires an observed interruption and a fresh readiness message from the replacement daemon.
 
 ## CI
 
-`.github/workflows/autonomy.yml` runs it. It needs no secret. It runs on ubuntu-24.04 and macos-15 on pull requests that touch the daemon, `work.ts`, `prompt.ts`, the signing policy, questions or packs, and by hand (Run workflow) with every fault. There is no timer. It gates on the share of cards that met their expected outcome (`--gate expected`, 85%); the macOS job reports without blocking until its first run has passed.
+`.github/workflows/autonomy.yml` runs it. It needs no secret. Changes to the card loop or harness trigger Ubuntu checks during review. Starting the workflow by hand runs every fault on Ubuntu and macOS. There is no timer. It gates on the share of cards that met their expected outcome (`--gate expected`, 85%); the manual macOS job reports without blocking.
 
 ## Scripted OpenAI-compatible provider (`lib/openai-provider.mjs`)
 

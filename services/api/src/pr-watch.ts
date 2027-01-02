@@ -8,11 +8,11 @@ import { readPullRequestFacts } from "./repo-publish.js";
 
 export type PullRequestWatch = components["schemas"]["PullRequestWatch"];
 
-/** How long a read of an open pull request stays current. A proposed setting, not a measured value. */
+/** How long a read of an open or closed pull request stays current. A proposed setting, not a measured value. */
 export const WATCH_FRESH_MS = 5 * 60_000;
 /** How soon a read that failed is tried again. A proposed setting, not a measured value. */
 export const WATCH_RETRY_MS = 60_000;
-/** How long an open pull request's reading is still shown when it cannot be renewed. A proposed setting. */
+/** How long an open or closed pull request's reading is still shown when it cannot be renewed. A proposed setting. */
 export const WATCH_STALE_MS = 30 * 60_000;
 /** How long a package view waits for a read in flight before it answers without one. A proposed setting. */
 export const WATCH_WAIT_MS = 2_000;
@@ -72,7 +72,7 @@ function checkName(v: unknown): string {
 
 type Entry = { watch: PullRequestWatch | null; until: number; inflight?: Promise<void> };
 
-/** Reads pull request state with a short in-memory cache; one read per link at a time. */
+/** Reads pull request state with a short in-memory cache; one background read per link at a time. */
 export class PullRequestWatcher {
   private readonly entries = new Map<string, Entry>();
 
@@ -105,9 +105,20 @@ export class PullRequestWatcher {
     return e.watch ?? undefined;
   }
 
+  /** Never let a cached close authorize cleanup. A fresh entry also fences out older in-flight reads. */
+  async forCleanup(url: string): Promise<PullRequestWatch | undefined> {
+    const previous = this.entries.get(url);
+    if (previous?.watch?.state === "merged") return previous.watch;
+    const entry: Entry = { watch: null, until: 0 };
+    this.entries.set(url, entry);
+    entry.inflight = this.refresh(url, entry);
+    await entry.inflight;
+    return this.entries.get(url) === entry ? entry.watch ?? undefined : undefined;
+  }
+
   /** A reading that could not be renewed for a while is dropped, so the card goes back to "Accepted". */
   private forgetIfOld(e: Entry): void {
-    if (e.watch && e.watch.state === "open" && this.now() - Date.parse(e.watch.read_at) >= WATCH_STALE_MS) e.watch = null;
+    if (e.watch && e.watch.state !== "merged" && this.now() - Date.parse(e.watch.read_at) >= WATCH_STALE_MS) e.watch = null;
   }
 
   private async refresh(url: string, e: Entry): Promise<void> {
@@ -115,11 +126,10 @@ export class PullRequestWatcher {
       const w = watchFromFacts(await this.read(url), new Date(this.now()));
       if (w) e.watch = w;
       else this.forgetIfOld(e);
-      // A merged or closed pull request does not change back, so it is not read again. An open one
-      // with no checks yet is read again soon: its checks may not have registered.
+      // Closed requests can reopen. Only a merge is final. Open requests may still be registering checks.
       e.until = !w ? this.now() + WATCH_RETRY_MS
-        : w.state !== "open" ? Number.POSITIVE_INFINITY
-        : this.now() + (w.checks === "none" ? WATCH_RETRY_MS : WATCH_FRESH_MS);
+        : w.state === "merged" ? Number.POSITIVE_INFINITY
+        : this.now() + (w.state === "open" && w.checks === "none" ? WATCH_RETRY_MS : WATCH_FRESH_MS);
     } catch {
       this.forgetIfOld(e);
       e.until = this.now() + WATCH_RETRY_MS;

@@ -111,22 +111,35 @@ Read the cycle row with care. The tool reports one path per violating edge, not 
 
 `rawSha256` moved from `src/preparation/basis.ts` to a leaf, `src/preparation/raw-digest.ts`. `artifacts.ts` imported `basis.ts` only for it, and so did `results.ts`, so both of those imports are gone. Measured at `f736708a` with `node tools/coupling-report.mjs --cycles-only`, before and after the move: 23 paths, then 17. Seven paths disappeared and one appeared, `basis.ts > work.ts > results.ts > lifecycle.ts`, which is an old loop by a longer route: every import in it was already there. `work.ts` itself did not change.
 
+### Later step: publishing (2027-01-01)
+
+Task 5. Publishing moved from `work.ts` to `src/work-publish.ts`: opening the pull request for accepted work, resuming at start, undoing a local landing, and reading the latest attempt for the card. `app.ts` still hands `publishAccepted` to acceptance as `cfg.publish`, so acceptance does not import it. `work.ts` imports one name back, `pullRequestOf`, for the package view. `work-publish.ts` does not import `work.ts`.
+
+Measured with `node tools/coupling-report.mjs`, before at `5e78db12` and after the move:
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Lines in `work.ts` | 5452 | 5159 |
+| Import statements in `work.ts` | 72 | 67 |
+| Files that import `work.ts` | 6 | 6 |
+| Allowlisted cycle paths | 7 | 7 |
+
+The line count before is higher than in the table above because `work.ts` grew between the two dates. The fall from 17 cycle paths to 7 came from pull request 640, which moved the package and subject reads, not from this step.
+
 ## What is left
 
 Extraction-plan tasks still to do (`docs/superpowers/plans/2026-11-25-work-ts-extraction.md`), by new module:
 
 - Task 3: `work-queue.ts` (`queueRun`).
 - Task 4: `work-acceptance.ts`.
-- Task 5: `work-publish.ts`.
 - Task 6: `work-verification.ts`.
 - Task 7: `work-intake.ts`.
 - Task 8: rename what remains of `work.ts` to `work-execution.ts`.
 
-Cycles still allowlisted (17 paths), grouped by cause:
+Cycles still allowlisted (7 paths), grouped by cause:
 
-- 10 paths run through `work.ts` and the `src/preparation/*` modules. `work.ts` imports those modules, and `basis.ts` and `store.ts` import `currentPackage` back from it, and `inputs.ts` imports `currentPackage` and `subjectOf`.
-- 2 paths run through `work.ts`, `setup.ts`, `workflow-routes.ts` and `admin.ts`, via the function `autoDecide`.
-- 1 path is inside `src/preparation/*` and does not involve `work.ts` (`basis.ts`, `inputs.ts`).
+- 2 paths run through `work.ts`, `setup.ts`, `workflow-routes.ts` and `admin.ts`, via the function `autoDecide`. Task 4 moves it.
+- 1 path is inside `src/preparation/*` (`basis.ts`, `inputs.ts`).
 - 4 paths do not involve `work.ts` or the preparation modules (`commands/executor.ts` and `db/index.ts`; `outfall.ts` and `repos.ts`; `practice.ts` and `workspace-projects.ts`; `signing-policy.ts` and `workspace-projects.ts`).
 
 The extraction plan's importer list for its Task 8 is incomplete. It names `app.ts`, `inbox.ts`, `person-verification.ts` and `figures.ts`. At `5250bbab`, `git grep -l -E "work\.js\"" -- services/api/src` finds these eight:

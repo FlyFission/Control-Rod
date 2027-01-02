@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
-import { addCard, card, column, decisionsOf, drawer, packages, SCOPE_REQUEST } from "./flows.js";
+import { addCard, card, column, decisionsOf, drawer, packages, SCOPE_REQUEST, switchFromChatToBoard } from "./flows.js";
 import { startStack, type Stack } from "./stack.js";
 
 test.describe("@functional first run without a passkey", () => {
@@ -30,6 +30,7 @@ test.describe("@functional first run without a passkey", () => {
     await expect(page.getByRole("heading", { name: "Set up Control Rod" })).toBeHidden({ timeout: 30000 });
 
     await page.setViewportSize({ width: 1440, height: 900 });
+    await switchFromChatToBoard(page, stack);
     await page.getByRole("button", { name: "New project" }).first().click();
     const dlg = page.locator("dialog[open]");
     await dlg.getByRole("textbox").first().fill("No passkey project");

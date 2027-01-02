@@ -36,6 +36,10 @@ The owner: "when I clicked update, my codex CLI wouldn't be working." Reproduced
 - When an npm-installed agent does not answer `--version` after its update (asked three times), the version it had is installed again and the app says so. The same holds for `controlrod agents update`. Agents with their own updater or from Homebrew get a plain message instead.
 - An agent that disappears or stops being ready when its files change is probed again every 5 seconds, 12 times at most, rather than waiting for the next 5-minute probe.
 
+## PR #610 follow-up, 2026-12-30
+
+The owner asked for the popup fix in a draft and for an actual Mac upgrade through each supported package manager. A browser request alone cannot prove that the active binary changed.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

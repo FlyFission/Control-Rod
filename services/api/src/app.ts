@@ -133,10 +133,8 @@ import {
   reconcileRun,
   updateDraft,
   checkoutsHeld,
-  publishAccepted,
-  resumePublishing,
-  undoLanded,
 } from "./work.js";
+import { publishAccepted, resumePublishing, undoLanded } from "./work-publish.js";
 import { decisionChallenge, overrideChallenge, recheckChallenge } from "./work-contracts.js";
 import { notifySignOff } from "./sign-off-status.js";
 import { activeRuns, activeRunSummaries, ifNoneMatchTags, requireOwnedRun, runDetail, runEgress, runEvents, runLogRead, type RunEventQuery } from "./run-reads.js";
@@ -1139,7 +1137,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string } }>("/packages/:id/remove-folder", async (req, reply) => {
     const user = await packageUser(req, req.params.id);
     const done = await removeCardWorktree({
-      db, actor: { kind: "human", id: user }, held: () => checkoutsHeld(db), watch: (url) => pullRequestWatcher.watch(url),
+      db, actor: { kind: "human", id: user }, held: () => checkoutsHeld(db), watch: (url) => pullRequestWatcher.forCleanup(url),
     }, req.params.id);
     return reply.code(201).send(done);
   });

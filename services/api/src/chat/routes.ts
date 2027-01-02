@@ -772,15 +772,12 @@ export function chatRoutes(app: FastifyInstance, db: Db, configured: ChatOptions
             ...room,
             onMissing: () => conflict("This assistant cannot read all the original attachments. Choose another assistant."),
           }))[0]!;
-          // Sibling branches do not traverse the basis. Reuse its same-thread references
-          // so follow-ups see exactly the files passed to this assistant, without copying bytes.
-          t.files = files;
         }
         t.challengeOf = basis.turnId;
         t.citations = basis.citations;
         t.depth = basis.depth;
         t.reason = "Second opinion, without the first answer";
-        // What was attached stays with this answer too, so a follow-up to it can still be about the file.
+        // A sibling follow-up skips the original turn, so keep all its file references, even for cited text.
         if (basis.files?.length) t.files = basis.files;
       } else if (seats) {
         // One assistant is named by the model field. More than one is a panel.

@@ -4,6 +4,7 @@
 |---|---|---|---|
 | E-01 | pass | The breaker counts OpenCode's edits, starts its clock with the agent, and gives local models longer. | `breaker_test.go` |
 | E-02 | pass | OpenCode starts beside a committed plugin catalog, and is refused when the catalog is changed, linked or has company. Grok is still refused. | `checkout_author_test.go` |
+| E-03 | pass | Eight edits sent together to one file all land. The same test loses edits without the fix. | `opencode_local_test.go` |
 
 ## Evidence custody and coupling
 
@@ -11,11 +12,13 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | E-01 | LP-01, LP-02, LP-03 | yes | go test output | Implementing agent | go test | Implementing agent | Implementing agent | Local toolchain | Packet | Implementing agent | Self-check |
 | E-02 | LP-04 | yes | go test output | Implementing agent | go test | Implementing agent | Implementing agent | Local toolchain | Packet | Implementing agent | Self-check |
+| E-03 | LP-05 | yes | go test output | Implementing agent | go test | Implementing agent | Implementing agent | Local toolchain | Packet | Implementing agent | Self-check |
 
 | Evidence ID | Actor | Context | Mechanism | Authority | Resource | Classification | Admissibility / residual-risk disposition |
 |---|---|---|---|---|---|---|---|
 | E-01 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: cloud container | self-check | [Ship limits](ship.md) |
 | E-02 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: cloud container | self-check | [Ship limits](ship.md) |
+| E-03 | coupled: implementing agent | coupled: implementation session | separated: deterministic local test tools | separated: owner retains merge decision | coupled: cloud container | self-check | [Ship limits](ship.md) |
 
 ## Required links
 
@@ -23,7 +26,7 @@
 
 ## Exit criteria
 
-OpenCode's edits count as progress, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
+OpenCode's edits count as progress and all land, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
 
 ## Source-lineage note
 

@@ -3,7 +3,8 @@
 1. `breaker.go`: count `edit` and `write`; start the no-progress clock when the agent starts; longer no-progress limits for a local model.
 2. `daemon.go`: use them.
 3. `checkout_author.go`: let OpenCode start beside a `.agents` folder that holds only a committed `plugins/marketplace.json`.
-4. Tests for each.
+4. `opencode_bridge_unix.go`: one file change at a time.
+5. Tests for each.
 
 ## Required links
 
@@ -11,7 +12,7 @@
 
 ## Exit criteria
 
-OpenCode's edits count as progress, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
+OpenCode's edits count as progress and all land, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
 
 ## Source-lineage note
 

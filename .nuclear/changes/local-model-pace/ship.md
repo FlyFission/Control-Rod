@@ -7,7 +7,7 @@ Release decision: **waiting for the owner's yes**.
 | Field | Entry |
 |---|---|
 | Surface | `daemon/internal/runner/` |
-| Decision | Merge the longer limits for local models and the `.agents` exception for OpenCode |
+| Decision | Merge the longer limits for local models, whole file edits, and the `.agents` exception for OpenCode |
 | Question | not asked yet |
 | Answer | pending |
 
@@ -23,7 +23,7 @@ Release decision: **waiting for the owner's yes**.
 
 ## Exit criteria
 
-OpenCode's edits count as progress, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
+OpenCode's edits count as progress and all land, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
 
 ## Source-lineage note
 

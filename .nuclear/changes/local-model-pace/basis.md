@@ -20,11 +20,12 @@ The first real card given to a local model was stopped by Control Rod, not by th
 
 - A run was stopped with "40 tool calls over 10m42s with no file change or message". 68 seconds of that were setup and base tests. The model took about 15 seconds a step.
 - The breaker counted `Edit` and `Write` as edits. OpenCode's tools are named `edit` and `write`, so its edits never counted.
+- A local 27B model then worked for 28 minutes and wrote 13 files. OpenCode sent edits to one file in pairs, and two of the files were left broken. The bridge read a file, changed it and wrote all of it back with nothing keeping two edits apart. `TestOpencodeEditsSentTogetherAllLand` shows edits lost this way; that this is what broke the two files is likely, not proved.
 - OpenCode refused this repository, because `.agents/plugins/marketplace.json` is committed in it. OpenCode takes only skills from `.agents`.
 
 ## Scope
 
-In scope: `breaker.go`, `daemon.go`, `checkout_author.go` in `daemon/internal/runner`. Out of scope: the speed and repetition limits, other agents' rules for `.agents`, the kernel, `spec/`, policies.
+In scope: `breaker.go`, `daemon.go`, `checkout_author.go`, `opencode_bridge_unix.go` in `daemon/internal/runner`. Out of scope: the speed and repetition limits, other agents' rules for `.agents`, the kernel, `spec/`, policies.
 
 ## Assumptions and invalidation triggers
 
@@ -38,7 +39,7 @@ In scope: `breaker.go`, `daemon.go`, `checkout_author.go` in `daemon/internal/ru
 
 ## Exit criteria
 
-OpenCode's edits count as progress, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
+OpenCode's edits count as progress and all land, setup time is not charged to the agent, a local model gets longer to read before its first edit, and OpenCode starts in a repository whose `.agents` folder holds only a committed plugin catalog. The owner has made the merge decision.
 
 ## Source-lineage note
 

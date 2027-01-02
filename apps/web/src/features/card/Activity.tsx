@@ -5,6 +5,7 @@ import type { PackageView, Run } from "../../api/types.js";
 import { STATUS_LABEL, time } from "../../lib/format.js";
 import { isVisible, liveFallback } from "../../lib/live.js";
 import { attestationLines, readAllRunEvents, readNote, stopState, sumUsage, writeNote, type UsageTotals } from "../../lib/usage.js";
+import { RunTimeline } from "./RunTimeline.js";
 import { StoryLine } from "../case/StoryLine.js";
 import { story } from "../case/story.js";
 
@@ -35,6 +36,7 @@ export function Activity({ view }: { view: PackageView }) {
 
   return (
     <div className="card-activity">
+      <RunTimeline view={view} selected={run} choose={setChosen} />
       {runs.length === 0 ? (
         <section className="panel">
           <h2>Activity</h2>
@@ -42,7 +44,7 @@ export function Activity({ view }: { view: PackageView }) {
         </section>
       ) : (
         <>
-          {runs.length > 1 && (
+          {(runs.length > 4 || runs.some(r => r.package_revision !== pkg.revision)) && (
             <label className="field card-run-pick">
               <span>Run</span>
               <select value={run?.id} onChange={(e) => setChosen(e.target.value)}>

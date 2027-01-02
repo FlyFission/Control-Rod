@@ -194,7 +194,7 @@ export async function council(
     const outcomes = await Promise.all(
       answered.map(async (seat) => {
         const others = answered.filter((s) => s !== seat);
-        const review = (table: Pick<Table, "signal" | "emit">) =>
+        const review = (table: Pick<Table, "signal" | "emit" | "moved">) =>
           listen(
             seat,
             [
@@ -217,6 +217,7 @@ export async function council(
             table.signal,
             {
               link: (link) => table.emit({ kind: "link", text: link.title, link }),
+              moved: (url) => void table.moved.add(samePage(url)),
               looked: (text) => table.emit({ kind: "look", seat: seat.id, text }),
             },
           );
@@ -227,6 +228,7 @@ export async function council(
         try {
           note = await review({
             signal,
+            moved: table.moved,
             emit: async (step) => {
               if (step.kind === "link") {
                 const link = webLink(step.link.url, step.link.title);
@@ -285,7 +287,8 @@ export async function council(
         answered
           .map((s) => {
             const note = table.replies.find((r) => r.seat === s.id)!.challenge;
-            return `${s.name} answered:\n${text(s)}` + (note ? `\n\n${s.name}, after testing the others:\n${note}` : "");
+            return `${s.name} answered:\n${unlink(text(s), table.moved)}` +
+              (note ? `\n\n${s.name}, after testing the others:\n${unlink(note, table.moved)}` : "");
           })
           .join("\n\n---\n\n") +
         (missing.length ? `\n\nDid not finish: ${missing.join(", ")}.` : ""),
@@ -351,7 +354,10 @@ export async function research(
     `Question:\n${ask.question}` +
     (ask.history.length ? `\n\nEarlier in this conversation:\n${ask.history.map((m) => `${m.role}: ${m.content}`).join("\n").slice(-6000)}` : "");
   const quiet = (seat: Seat, system: string, user: string, web = false) =>
-    listen(seat, [{ role: "system", content: `Today is ${today()}. ${system}` }, { role: "user", content: user }], web, table.signal, { link });
+    listen(seat, [{ role: "system", content: `Today is ${today()}. ${system}` }, { role: "user", content: user }], web, table.signal, {
+      link,
+      moved: (url) => void table.moved.add(samePage(url)),
+    });
 
   await table.emit({ kind: "stage", text: `${lead.name} is planning the research` });
   const plan = await quiet(

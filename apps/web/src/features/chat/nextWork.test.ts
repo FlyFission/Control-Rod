@@ -47,7 +47,8 @@ it("never attaches unrelated alerts, captures, intake, or unversioned and supers
   delete unversioned.package_revision;
   const outdated = item("mine", 1, { package_revision: 1, detail: "secret" });
   const rows = nextWork({ ...scope, packages: [task("mine")], inbox: {
-    items: [unassigned, unversioned, outdated, item("foreign")], waiting_on_others: [outdated],
+    items: [unassigned, unversioned, outdated, item("foreign"),
+      item("mine", 1, { detail: "secret", href: { to: "/packages/$id", id: "other" } })], waiting_on_others: [outdated],
   }, runs: [run("mine", { package_revision: 1 }), run("mine", { role: "intake" })] });
   expect(rows).toMatchObject([{ state: "open", agents: [] }]);
   expect(JSON.stringify(rows)).not.toContain("secret");
@@ -74,4 +75,19 @@ it("prioritizes a hold across multiple runs, and keeps a requested stop distinct
 it("uses the last task to break ties without changing the remaining order", () => {
   const rows = nextWork({ ...scope, project: null, packages: [task("c"), task("a"), task("b")], lastId: "b" });
   expect(rows.map(row => row.task.id)).toEqual(["b", "c", "a"]);
+});
+
+it("retains outstanding requests behind a higher priority one, without attributing others' actions to me", () => {
+  const low = item("a", 3, { kind: "question", detail: "Check flow" });
+  const high = item("a", 1, { kind: "permission" });
+  const inbox = { items: [low, item("a", 0, { package_revision: 1 }), high],
+    waiting_on_others: [item("a", 2, { waiting_on: "the checker" }), item("b")] };
+  const args = { ...scope, packages: [task("a")], runs: [run("a")], inbox };
+  const [row] = nextWork(args);
+  expect(row?.state).toBe("needs-you");
+  expect(row?.item).toBe(high);
+  expect(row?.additional).toEqual({ mine: [low], others: ["Waiting for the checker"] });
+  expect(nextWork({ ...args, stale: true })[0]?.additional).toBeUndefined();
+  expect(nextWork({ ...args, inbox: { items: [], waiting_on_others: [high, low] } })[0]?.additional)
+    .toEqual({ mine: [], others: ["Check flow"] });
 });

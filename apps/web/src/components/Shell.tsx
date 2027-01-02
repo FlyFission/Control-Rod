@@ -587,8 +587,6 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   phoneRef.current = phone;
   const [moreOpen, setMoreOpen] = useState(false);
   const navigate = useNavigate();
-  // The tab title count and opt-in notifications read the same Inbox as the rail badge (pattern AW1, AW2).
-  useAttentionSignals(session.user, inbox, () => void navigate({ to: "/inbox" }));
   const shortcut = isMac() ? "⌘K" : "Ctrl K";
   const look = useLook();
   const mode = useMode();
@@ -764,6 +762,22 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
   const workspaceOptions = useRef<HTMLDetailsElement>(null);
   usePopover(workspaceOptions);
   const [pendingSignOut, setPendingSignOut] = useState(false);
+  const location = useRouterState({ select: (st) => st.location.href });
+  // The title and notifications use the badge's Inbox. A single browser question
+  // gets a fresh viewer and Inbox check on click, independent of the query cache.
+  useAttentionSignals(projectUser, inbox, () => void navigate({ to: "/inbox" }), {
+    scope: JSON.stringify([location, mode, activeProject?.id]),
+    canNavigate: () => !pendingSignOut && !side.open && !panelCard && !web &&
+      !document.querySelector(OPEN_MODAL + ', .bd-add-form, .chat-compose .chat-chips, [contenteditable="true"]') &&
+      !document.activeElement?.matches("input, select") &&
+      !Array.from(document.querySelectorAll<HTMLTextAreaElement>("textarea")).some((el) => el.value.trim()),
+    stopped: scramKind !== "clear" || scramRead.isError,
+    read: async () => {
+      const [viewer, fresh] = await Promise.all([api.session(), api.inbox()]);
+      return viewer.signed_in && viewer.user === projectUser ? fresh : null;
+    },
+    open: (id) => openPanelCard({ id }),
+  });
   async function logout(everywhere = false) {
     setPendingSignOut(true);
     const startedUnder = sessionGeneration();

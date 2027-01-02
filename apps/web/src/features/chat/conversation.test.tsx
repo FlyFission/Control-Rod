@@ -6,6 +6,7 @@ import { http, HttpResponse } from "msw/http";
 import { server } from "../../test/server.js";
 import { Chat } from "../../pages/Chat.js";
 import { WorkspaceProjectUser } from "../../lib/projects.js";
+import { adoptSession } from "../../lib/session.js";
 import { ChatRail } from "./Panels.js";
 import { ChatSession } from "./session.js";
 
@@ -27,6 +28,8 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
   }
   const probe = vi.fn();
   server.use(
+    http.get("*/packages", () => HttpResponse.json([])),
+    http.get("*/inbox", () => HttpResponse.json({ items: [], waiting_on_others: [], digest: { head: 0, lines: [] } })),
     http.get("*/chat/capabilities", () => {
       probe();
       return HttpResponse.json({ enabled, model: "ChatGPT", challenge: true, cost: "subscription", seats });
@@ -38,8 +41,9 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
     <ChatSession>{rail && <ChatRail />}<Outlet /></ChatSession>
   </WorkspaceProjectUser> });
   const router = createRouter({
-    history: createMemoryHistory({ initialEntries: ["/chat/t"] }),
+    history: createMemoryHistory({ initialEntries: [threadId ? "/chat/t" : "/chat"] }),
     routeTree: root.addChildren([
+      createRoute({ getParentRoute: () => root, path: "/chat", component: Chat }),
       createRoute({ getParentRoute: () => root, path: "/chat/$threadId", component: Chat }),
       createRoute({ getParentRoute: () => root, path: "/", component: () => <p>Board</p> }),
     ]),
@@ -48,6 +52,93 @@ async function mount(enabled = true, marked = true, seats: unknown[] = table, tu
   render(<QueryClientProvider client={qc}><RouterProvider router={router} /></QueryClientProvider>);
   return Object.assign(probe, { qc, router });
 }
+
+describe("lost chat acknowledgements", () => {
+  async function send() {
+    const input = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(input, { target: { value: "Summarize this" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    return input as HTMLTextAreaElement;
+  }
+
+  it("keeps the draft and files when creation inserts an empty thread but its reply is lost", async () => {
+    const inserts = vi.fn();
+    const start = vi.fn();
+    server.use(
+      http.post("*/chat/threads", async ({ request }) => {
+        // The server inserts the thread before replying. History excludes it until a turn exists.
+        inserts(await request.json());
+        return HttpResponse.error();
+      }),
+      http.post("*/chat/threads/:id/turns", () => { start(); return HttpResponse.error(); }),
+    );
+    await mount(true, true, table, [], "");
+    const file = Object.assign(new File(["text"], "draft.txt"), {
+      arrayBuffer: async () => new TextEncoder().encode("text").buffer,
+    });
+    fireEvent.change(await screen.findByLabelText("Choose files"), { target: { files: [file] } });
+    await screen.findByRole("button", { name: "Remove draft.txt" });
+    const input = await send();
+    await screen.findByText("Not sent");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(input.value).toBe("Summarize this");
+    expect(screen.getByRole("button", { name: "Remove draft.txt" })).toBeDefined();
+    expect(inserts.mock.calls).toEqual([[{}]]);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  function loseStart(read: () => Response | Promise<Response>) {
+    const starts: string[] = [];
+    const reads: string[] = [];
+    server.use(
+      http.post("*/chat/threads/t/turns", async ({ request }) => {
+        starts.push((await request.json() as { requestKey: string }).requestKey);
+        return HttpResponse.error();
+      }),
+      http.get("*/chat/threads/t/attempts/:key", ({ params }) => {
+        reads.push(String(params.key));
+        return read();
+      }),
+    );
+    return { starts, reads };
+  }
+
+  it("recovers a late commit by the original key without sending another turn", async () => {
+    const { starts, reads } = loseStart(() => reads.length === 1
+      ? new HttpResponse(null, { status: 404 }) : HttpResponse.json({ turnId: "a" }));
+    server.use(http.get("*/chat/turns/a", () => HttpResponse.json({
+      turnId: "a", parentTurnId: null, question: "Summarize this", answer: "Saved result",
+      model: "first", depth: "quick", reason: "", state: "completed", seq: 1, citations: [],
+    })));
+    await mount();
+    await send();
+    await screen.findByText("Saved result", {}, { timeout: 3000 });
+    expect(starts).toHaveLength(1);
+    expect(reads).toEqual([starts[0], starts[0]]);
+  });
+
+  it.each([[404, 2], [403, 1]])("bounds missing or denied lookups (%i) and keeps delivery uncertain", async (status, count) => {
+    const { starts, reads } = loseStart(() => new HttpResponse(null, { status }));
+    await mount();
+    await send();
+    await screen.findByText("Send not confirmed", {}, { timeout: 3000 });
+    expect(screen.getByRole("alert").textContent).toMatch(/Check history/);
+    expect(starts).toHaveLength(1);
+    expect(reads).toEqual(Array(count).fill(starts[0]));
+  });
+
+  it("does not repeat the lookup under a new session", async () => {
+    const { qc } = await mount();
+    const { reads } = loseStart(async () => {
+      await adoptSession(qc, { signed_in: false, registered: true });
+      return new HttpResponse(null, { status: 404 });
+    });
+    await send();
+    await waitFor(() => expect(reads).toHaveLength(1));
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(reads).toHaveLength(1);
+  });
+});
 
 describe("conversation", () => {
   it("keeps a removal made during another file read out of the submitted question", async () => {

@@ -34,9 +34,18 @@ export function titleWithCount(base: string, count: number | undefined): string 
   return count !== undefined && count > 0 ? `(${count}) ${base}` : base;
 }
 
-/** Items in `items` not present in the earlier read. */
+/** A new run can ask another question before we see the old one disappear. Keep this
+ * identity out of Next and grouping, which still navigate by card. */
+export function notificationKey(item: AttentionItem): string {
+  if (item.kind !== "question") return attentionKey(item);
+  const run = item.question?.run_id;
+  return JSON.stringify(["question", item.package_id, item.package_revision,
+    typeof run === "string" && run.trim() ? ["run", run] : ["since", item.since]]);
+}
+
+/** Items whose notification keys were absent from the earlier read. */
 export function newArrivals(before: ReadonlySet<string>, items: readonly AttentionItem[]): AttentionItem[] {
-  return items.filter((i) => !before.has(attentionKey(i)));
+  return items.filter((i) => !before.has(notificationKey(i)));
 }
 
 /**

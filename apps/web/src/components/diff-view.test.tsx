@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { DiffCommentContext } from "../lib/diffComments.js";
+import { parseUnifiedDiff } from "../lib/diff.js";
+import { readingOrder } from "../lib/diffOrder.js";
+import { indexDiffFiles, matchingFiles, previewFiles } from "./diffPreview.js";
 import type { HighlightToken } from "./viewers/highlighter.js";
 
 const highlightLinesMock = vi.fn<
@@ -56,6 +60,93 @@ describe("DiffView", () => {
     expect(container.querySelectorAll("tr.diff-line")).toHaveLength(DIFF_LINE_CAP);
     await userEvent.setup().click(screen.getByRole("button", { name: /Show all \(40 more lines\)/ }));
     expect(container.querySelectorAll("tr.diff-line")).toHaveLength(DIFF_LINE_CAP + 40);
+  });
+
+  it("finds and opens a later file by keyboard when the first match fills the entire preview", async () => {
+    const body = "+row\n".repeat(DIFF_LINE_CAP + 1);
+    const text = `--- a/main.src\n+++ b/main.src\n@@ -0,0 +1,${DIFF_LINE_CAP + 1} @@\n${body}` +
+      "--- a/tail.src\n+++ b/tail.src\n@@ -0,0 +81 @@\n+later edit\n";
+    const { container, rerender } = render(<DiffView text={text} fileFilter="TAIL" />);
+    expect(screen.getByText("later edit")).toBeTruthy();
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+    expect(container.querySelector(".diff-more")).toBeNull();
+    rerender(<DiffView text={text} fileFilter=".src" />);
+    expect(screen.getByText("2 / 2")).toBeTruthy();
+    const nav = screen.getByRole("navigation", { name: "Changed files" });
+    const jump = within(nav).getByRole("button", { name: /tail.src.*Outside preview/ });
+    jump.focus();
+    await userEvent.setup().keyboard("{Enter}");
+    expect(container.querySelectorAll("tr.diff-line")).toHaveLength(DIFF_LINE_CAP);
+    expect(container.querySelector(".diff-more")?.textContent).toContain("2 more lines");
+    const region = screen.getByRole("region", { name: "tail.src" });
+    expect(region.querySelector(".diff-code")?.textContent).toBe("later edit");
+    expect(region.querySelector(".diff-no:nth-child(2)")?.textContent).toBe("81");
+    expect(document.activeElement).toBe(region.querySelector(".diff-file-toggle"));
+  }, 15000);
+
+  it("reapplies the cap after clearing a search or replacing a patch and ignores stale single-file filters", () => {
+    const body = "+row\n".repeat(DIFF_LINE_CAP + 1);
+    const large = `--- a/main.src\n+++ b/main.src\n@@ -0,0 +1,${DIFF_LINE_CAP + 1} @@\n${body}`;
+    const text = large + "--- a/tail.src\n+++ b/tail.src\n@@ -0,0 +1 @@\n+tail\n";
+    const { container, rerender } = render(<DiffView text={text} fileFilter="main" />);
+    const more = () => container.querySelector<HTMLButtonElement>(".diff-more")!;
+    expect(more().textContent).toContain("1 more line");
+    fireEvent.click(more());
+    expect(container.querySelectorAll("tr.diff-line")).toHaveLength(DIFF_LINE_CAP + 1);
+    fireEvent.change(container.querySelector("input")!, { target: { value: "" } });
+    expect(more().textContent).toContain("2 more lines");
+    expect(container.querySelectorAll("tr.diff-line")).toHaveLength(DIFF_LINE_CAP);
+    fireEvent.click(more());
+    rerender(<DiffView text={large} fileFilter="irrelevant" />);
+    expect(container.querySelectorAll("tr.diff-line")).toHaveLength(DIFF_LINE_CAP);
+    expect(container.querySelector("input")).toBeNull();
+  }, 20000);
+
+  it("keeps the line budget local to the filter, even for duplicate paths and metadata", () => {
+    const text = "--- a/old.ts\n+++ b/src/item.ts\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n" +
+      "--- a/src/item.ts\n+++ b/src/item.ts\n@@ -0,0 +4,2 @@\n+d\n+e\n" +
+      "--- a/lib/item.ts\n+++ b/lib/item.ts\n@@ -0,0 +1 @@\n+elsewhere\n" +
+      "diff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n";
+    const diff = parseUnifiedDiff(text)!;
+    const index = indexDiffFiles(diff.files, readingOrder(diff.files));
+    const src = matchingFiles(index, "src/");
+    expect(src.map((entry) => entry.label)).toEqual(["src/item.ts (section 1)", "src/item.ts (section 2)"]);
+    expect(matchingFiles(index, "old.ts")).toEqual([src[0]]);
+    expect(matchingFiles(index, "item.ts")).toHaveLength(3);
+    expect(previewFiles(src, 2).hidden).toBe(3);
+    expect(previewFiles(src, 2, 1).files.map((entry) => entry.lines)).toEqual([["d", "e"]]);
+    expect(previewFiles(index, 2, 1).files.map((entry) => entry.fileIndex)).toEqual([1, 3]);
+    expect(previewFiles([], 2)).toMatchObject({ hidden: 0, files: [] });
+  });
+
+  it("matches composed names, dotted I, sigma and curly quotes without changing the displayed path", () => {
+    const path = "İstanbul/Bob’s ΣΟΣ Cafe\u0301.ts";
+    const text = PATCH + `--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n+here\n`;
+    highlightLinesMock.mockResolvedValue(undefined);
+    render(<DiffView text={text} fileFilter="ıstanbul/bob's σοσ café" />);
+    expect(screen.getByRole("searchbox", { name: "Filter files" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: path })).toBeTruthy();
+    expect(screen.getByText("1 / 2")).toBeTruthy();
+  });
+
+  it("restores the unsaved line comment when filtering, without stealing focus", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn();
+    highlightLinesMock.mockResolvedValue(undefined);
+    const text = PATCH + "--- a/other.ts\n+++ b/other.ts\n@@ -0,0 +1 @@\n+elsewhere\n";
+    render(<DiffCommentContext.Provider value={{ comments: [], add, remove: vi.fn() }}>
+      <DiffView text={text} />
+    </DiffCommentContext.Provider>);
+    await user.click(screen.getByRole("button", { name: "Comment on f.ts line 2" }));
+    await user.keyboard("Keep this");
+    const search = screen.getByRole("searchbox", { name: "Filter files" });
+    await user.type(search, "other");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await user.clear(search);
+    expect(document.activeElement).toBe(search);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Keep this");
+    await user.click(screen.getByRole("button", { name: "Add comment" }));
+    expect(add).toHaveBeenCalledWith({ path: "f.ts", side: "new", line: 2, code: "after", text: "Keep this" });
   });
 
   it("opens on the main code, with a lock file that fills the line cap last", () => {

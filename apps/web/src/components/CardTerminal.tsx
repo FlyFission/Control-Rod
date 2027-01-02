@@ -91,7 +91,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
   const [menu, setMenu] = useState<"run" | "resume" | "more" | null>(null);
   const [, tick] = useState(0);
   const endedByYou = useRef(false);
-  const typeRef = useRef<(text: string, run?: boolean) => void>(() => undefined);
+  const typeRef = useRef<(text: string, run?: boolean) => boolean>(() => false);
   const searchRef = useRef<{ next: (q: string) => void; prev: (q: string) => void; clear: () => void } | null>(null);
   const focusRef = useRef<() => void>(() => undefined);
   const fitRef = useRef<() => void>(() => undefined);
@@ -346,7 +346,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       setState("live");
       setSize({ cols: xterm.cols, rows: xterm.rows });
       const stored = readLast(opened.id);
-      const tracker = new InputTracker();
+      let tracker = new InputTracker();
       setLast(stored);
       xterm.focus();
 
@@ -355,12 +355,14 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       socket = connectTerminal(opened.id, {
         open: (again) => {
           if (again) {
+            tracker = new InputTracker();
             xterm.reset();
             marksRef.current?.reset();
           }
           setState((s) => (s === "failed" ? "live" : s));
         },
         output: (bytes) => xterm.write(bytes),
+        submitted: (data) => rememberSubmitted(data),
         exit: (code) => {
           setState("ended");
           setNote(endedByYou.current ? ENDED_BY_YOU : code === null ? "The shell ended." : `The shell ended (exit code ${code}).`);
@@ -394,7 +396,8 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       // What the line held before the person typed on it (the prompt), so a word the prompt itself
       // shows is never taken for echoed input.
       let before = "";
-      const send = (d: string) => {
+      // A rejected paste or typing during recovery must never reach the last-sent line.
+      const rememberSubmitted = (d: string) => {
         const b = xterm.buffer.active;
         const row = b.baseY + b.cursorY;
         if (tracker.empty) before = lineAt(row);
@@ -417,12 +420,12 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
               if (!disposed && echoed(prompt, lineAt(row), text)) pin();
             }, 250);
         }
-        socket?.type(d);
       };
-      xterm.onData(send);
+      xterm.onData((data) => socket?.type(data));
       typeRef.current = (text: string, run = true) => {
-        send(run ? `${text}\r` : text);
+        const accepted = socket?.type(run ? `${text}\r` : text) ?? false;
         xterm.focus();
+        return accepted;
       };
 
       let current = { cols: xterm.cols, rows: xterm.rows };
@@ -460,6 +463,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
       disposed = true;
       stopTimers();
       socket?.close();
+      typeRef.current = () => false;
       observer?.disconnect();
       cleanupTerm?.();
       searchRef.current = null;
@@ -543,7 +547,7 @@ export function CardTerminal({ packageId, page = false, repo }: { packageId: str
     // A command whose files the card changed is typed but not run: it runs the agent's version of it
     // in your own shell, outside the sandbox, so you read what it does first and press Enter yourself.
     if (a.changed) {
-      typeRef.current(a.command, false);
+      if (!typeRef.current(a.command, false)) return;
       const runs = a.changed.runs ? ` It now runs: ${a.changed.runs}` : "";
       setNote(`This card changed ${a.changed.files.join(", ")}, which decides what ${a.command} runs.${runs} Read it, then press Enter to run it here.`);
       return;

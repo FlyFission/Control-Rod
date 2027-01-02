@@ -26,7 +26,7 @@ export interface Command {
 }
 
 const fromDescriptor = (d: ActionDescriptor, group: Command["group"], target: Target): Command => ({
-  id: `${group}:${d.command}`,
+  id: `${group}:${d.command}` + (target.params ? ":" + target.params["id"] : ""),
   group,
   label: d.label,
   allowed: d.allowed,
@@ -56,7 +56,9 @@ export function buildCommands(input: {
   if (input.next) {
     const { to, id, hash } = input.next.href;
     out.push({
-      id: "next-waiting",
+      // The first slot can change while the palette is open. Selection follows the request.
+      id: "next-waiting:" + JSON.stringify([to, id, hash, input.next.kind, input.next.package_revision,
+        input.next.since, input.next.question?.run_id, input.next.scram_id, input.next.capture_id]),
       group: "Waiting on you",
       label: `Next: ${input.next.title}`,
       allowed: true,
@@ -105,4 +107,16 @@ export function filterCommands(commands: Command[], query: string): Command[] {
   });
   const leading = hits.filter((c) => c.label.toLowerCase().startsWith(q));
   return [...leading, ...hits.filter((c) => !leading.includes(c))];
+}
+
+/** Reorder only Cards in an empty palette. Never duplicate a command or move a decision. */
+export function promoteRecent(commands: Command[], ids: readonly string[]): Command[] {
+  if (!ids.length) return commands;
+  const first = commands.findIndex(c => c.group === "Cards");
+  if (first < 0) return commands;
+  const cards = commands.slice(first);
+  const ranks = new Map(ids.map((id, index) => ["package:" + id, index]));
+  const rank = (c: Command) => ranks.get(c.id) ?? ids.length;
+  return [...commands.slice(0, first), ...cards.sort((a, b) => rank(a) - rank(b)).map(c =>
+    ranks.has(c.id) ? { ...c, hint: "Recent · " + (c.hint ?? "") } : c)];
 }

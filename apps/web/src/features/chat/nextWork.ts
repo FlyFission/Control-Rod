@@ -22,6 +22,8 @@ export interface NextWork {
   agents: string[];
   /** Only decisions in this person's inbox may supply an action target. */
   item?: AttentionItem;
+  /** Additional current-revision requests. Other people's holds are descriptive only. */
+  additional?: { mine: AttentionItem[]; others: string[] };
   run?: ActiveRunSummary;
 }
 
@@ -63,6 +65,9 @@ function byRevision<T extends AttentionItem | ActiveRunSummary>(entries: readonl
   const groups = new Map<string, T[]>();
   for (const entry of entries) {
     if (!entry.package_id || entry.package_revision === undefined) continue;
+    if ("href" in entry && entry.href.to === "/packages/$id" && entry.href.id !== entry.package_id) continue;
+    if ("question" in entry && entry.question && (entry.question.package_id !== entry.package_id ||
+        entry.question.revision !== entry.package_revision)) continue;
     const key = `${entry.package_revision}:${entry.package_id}`;
     const group = groups.get(key);
     if (group) group.push(entry);
@@ -91,13 +96,18 @@ export function nextWork({ packages, inbox, runs, mode, project, lastId, stale }
       ? active.map(r => CLI_ECOSYSTEMS.find(cli => cli.id === r.runtime.provider)?.label ?? r.runtime.provider)
       : (task.agent_assignment ?? []).map(a => a.agent_baseline);
     const base = { task, agents: [...new Set(agents)], ...(run && { run }) };
-    const item = mine(task).sort(byRisk)[0];
-    const other = waiting(task).sort(byRisk)[0];
+    const [item, ...rest] = mine(task).sort(byRisk);
+    const others = waiting(task).sort(byRisk);
+    const other = others[0];
+    const remaining = item ? others : others.slice(1);
+    const extra = rest.length || remaining.length ? {
+      additional: { mine: rest, others: remaining.map(o => o.waiting_on ? "Waiting for " + o.waiting_on : o.reason || o.detail) },
+    } : {};
     if (item) {
       const [label, action] = decisions[item.kind];
-      rows.push({ ...base, state: "needs-you", item, label, action, detail: item.detail });
+      rows.push({ ...base, ...extra, state: "needs-you", item, label, action, detail: item.detail });
     } else if (other) {
-      rows.push({ ...base, state: "blocked", label: "Waiting on others", action: "View task",
+      rows.push({ ...base, ...extra, state: "blocked", label: "Waiting on others", action: "View task",
         detail: other.waiting_on ? `Waiting for ${other.waiting_on}` : other.reason || other.detail });
     } else if (run && held(run)) {
       rows.push({ ...base, state: "blocked", label: "On hold", action: "Check run",

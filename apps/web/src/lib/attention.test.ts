@@ -3,6 +3,7 @@ import { attentionItem as item } from "../test/fixtures.js";
 import {
   attentionKey,
   newArrivals,
+  notificationKey,
   notificationText,
   readNotifyChoice,
   titleWithCount,
@@ -20,6 +21,23 @@ describe("tab title count", () => {
 });
 
 describe("new arrivals", () => {
+  it("distinguishes questions from successive runs without changing Next", () => {
+    const asked = (run_id: string) => item({ kind: "question", question: {
+      package_id: "WP-1", revision: 1, round: 1, run_id, asked_at: item().since, question: "Proceed?", options: [],
+    } });
+    const a = asked("a"), b = asked("b");
+    const before = new Set([notificationKey(a)]);
+    expect(attentionKey(a)).toBe(attentionKey(b));
+    expect(newArrivals(before, [b])).toEqual([b]);
+    expect(newArrivals(before, [{ ...a, title: "Updated", since: "later" }])).toEqual([]);
+    expect(newArrivals(before, [{ ...a, package_revision: 2 }])).toHaveLength(1);
+  });
+  it("falls back to the Inbox time when a legacy question has no asking run", () => {
+    const legacy = item({ kind: "question" });
+    const before = new Set([notificationKey(legacy)]);
+    expect(newArrivals(before, [{ ...legacy }])).toEqual([]);
+    expect(newArrivals(before, [{ ...legacy, since: "later" }])).toHaveLength(1);
+  });
   it("treats the same package on a new revision as a new item", () => {
     const before = new Set([attentionKey(item())]);
     expect(newArrivals(before, [item()])).toEqual([]);

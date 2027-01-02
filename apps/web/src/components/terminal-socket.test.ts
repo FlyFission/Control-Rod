@@ -93,6 +93,145 @@ describe("the card terminal's connection", () => {
     expect(s.readyState).toBe(1);
   });
 
+  it("accepts the first batch up to both its frame and UTF-8 byte limits", () => {
+    const { on, got } = events();
+    const t = connectTerminal("t1", on, make);
+    const chunk = "é".repeat(TYPE_MAX / 256 / 2);
+    for (let i = 0; i < 256; i++) t.type(chunk);
+    vi.advanceTimersByTime(9999);
+    Sock.all[0]!.open();
+    vi.runAllTimers();
+    expect(Sock.all[0]!.sent).toEqual(Array.from({ length: 256 }, () => ({ i: chunk })));
+    expect(got.notes).toEqual([]);
+  });
+
+  it("drops the whole batch and any trailing Enter after a rejected frame or aggregate overflow", () => {
+    for (const inputs of [
+      Array<string>(257).fill("x"),
+      ["é".repeat(TYPE_MAX / 2), "x"],
+      ["prefix", "a".repeat(TYPE_MAX + 1)],
+      ["prefix", "\u0001".repeat(TYPE_MAX / 2)],
+    ]) {
+      const { on, got } = events();
+      const t = connectTerminal("t1", on, make);
+      const s = Sock.all.at(-1)!;
+      for (const input of inputs) t.type(input);
+      t.type("\r");
+      t.resize(100, 34);
+      s.open();
+      t.type("fresh");
+      expect(s.sent).toEqual([{ r: [100, 34] }, { i: "fresh" }]);
+      expect(got.notes).toHaveLength(1);
+    }
+  });
+
+  it("expires the batch from the first keystroke, even if a sleeping tab delays the timer", () => {
+    for (const sleeping of [false, true]) {
+      const { on, got } = events();
+      const t = connectTerminal("t1", on, make);
+      t.type("old");
+      vi.advanceTimersByTime(9000);
+      t.type("er");
+      if (sleeping) vi.setSystemTime(Date.now() + 1000);
+      else vi.advanceTimersByTime(1000);
+      const s = Sock.all.at(-1)!;
+      s.open();
+      expect(s.sent).toEqual([]);
+      expect(got.notes).toHaveLength(1);
+    }
+  });
+
+  it("never replays typing after a failed first connection or an outage, even on an empty screen", () => {
+    for (const opened of [false, true]) {
+      const { on, got } = events();
+      const t = connectTerminal("t1", on, make);
+      const first = Sock.all.at(-1)!;
+      if (opened) first.open();
+      else t.type("prefix");
+      first.drop();
+      t.type("suffix");
+      first.open(); // a late callback from the previous socket
+      vi.advanceTimersByTime(RECONNECT_MS[0]);
+      const second = Sock.all.at(-1)!;
+      t.type("\r");
+      t.resize(90, 30);
+      first.receive(JSON.stringify({ exit: 3 }));
+      second.open();
+      t.type("\x1b[I");
+      t.type("fresh");
+      expect(first.sent).toEqual([]);
+      expect(second.sent).toEqual([{ r: [90, 30] }, { a: "\x1b[I" }, { i: "fresh" }]);
+      expect(got.notes).toHaveLength(1);
+      expect(got.opens).toEqual(opened ? [false, true] : [false]);
+      expect(got.exit).toEqual([]);
+    }
+  });
+
+  it("discards the rest after a send error and never retries a submitted prefix", () => {
+    const { on, got } = events();
+    const t = connectTerminal("t1", on, make);
+    const first = Sock.all[0]!;
+    const send = first.send.bind(first);
+    first.send = (data) => {
+      if (first.sent.length) throw new Error("write failed");
+      send(data);
+    };
+    t.type("prefix");
+    t.type("suffix");
+    t.type("\r");
+    first.open();
+    first.drop();
+    vi.advanceTimersByTime(RECONNECT_MS[0]);
+    Sock.all[1]!.open();
+    expect(first.sent).toEqual([{ i: "prefix" }]);
+    expect(Sock.all[1]!.sent).toEqual([]);
+    expect(got.notes).toHaveLength(1);
+  });
+
+  it("only reports submitted typing to the last-command tracker and warns once per outage", () => {
+    const { on, got } = events();
+    const tracked: string[] = [];
+    const t = connectTerminal("t1", { ...on, submitted: (d) => tracked.push(d) }, make);
+    t.type("first");
+    expect(tracked).toEqual([]);
+    Sock.all[0]!.open();
+    for (let i = 0; i < 2; i++) {
+      Sock.all.at(-1)!.drop();
+      t.type("\x1b[I");
+      expect(got.notes).toHaveLength(i);
+      expect(t.type("private")).toBe(false);
+      expect(t.type("\r")).toBe(false);
+      expect(got.notes).toHaveLength(i + 1);
+      expect(got.notes[i]?.includes("private")).toBe(false);
+      vi.advanceTimersByTime(RECONNECT_MS[0]);
+      Sock.all.at(-1)!.open();
+      t.type("\x1b[I");
+      expect(t.type("ok")).toBe(true);
+    }
+    expect(tracked).toEqual(["first", "ok", "ok"]);
+  });
+
+  it("ignores stale callbacks and releases pending typing after disposal, exit, shutdown or permanent loss", () => {
+    for (const why of ["dispose", "exit", "shutdown", "gone"]) {
+      const { on, got } = events();
+      const t = connectTerminal("t1", on, make);
+      const s = Sock.all.at(-1)!;
+      t.type("private");
+      if (why === "dispose") t.close();
+      else if (why === "gone") s.drop(4404);
+      else s.receive(JSON.stringify(why === "shutdown" ? { stopping: true } : { exit: 0 }));
+      const notices = got.notes.length;
+      t.type("\r");
+      s.open();
+      s.receive(JSON.stringify({ note: "late" }));
+      t.resize(80, 24);
+      vi.runAllTimers();
+      expect(s.sent).toEqual([]);
+      expect(got.opens).toEqual([]);
+      expect(got.notes).toHaveLength(notices);
+    }
+  });
+
   it("hands binary frames to the screen, and reads the ending and the server's notes", () => {
     const { on, got } = events();
     connectTerminal("t1", on, make);

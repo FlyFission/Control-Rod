@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import type { AttentionItem } from "../api/types.js";
 import { opensInPanel } from "../lib/inboxGroups.js";
@@ -13,23 +14,23 @@ export function attentionTargetLabel(item: AttentionItem): string {
     : "Open the runs";
 }
 
-export function AttentionTarget({ item, className = "btn primary small", label }: { item: AttentionItem; className?: string; label?: string }) {
+export function AttentionTarget({ item, className = "btn primary small", label, onOpen }: { item: AttentionItem; className?: string; label?: ReactNode; onOpen?: () => void }) {
   const text = label ?? attentionTargetLabel(item);
   // What the side panel can settle opens there, beside the page the person is on.
   if (item.href.to === "/packages/$id" && item.href.id !== undefined && opensInPanel(item))
     return (
-      <CardLink id={item.href.id} className={className} {...(item.href.hash ? { hash: item.href.hash } : {})}>
+      <CardLink id={item.href.id} {...(onOpen ? { onOpen } : {})} className={className} {...(item.href.hash ? { hash: item.href.hash } : {})}>
         {text}
       </CardLink>
     );
   if (item.href.to === "/packages/$id" && item.href.id !== undefined)
     return (
-      <Link to="/packages/$id" params={{ id: item.href.id }} {...(item.href.hash ? { hash: item.href.hash } : {})} className={className}>
+      <Link {...(onOpen ? { onClick: onOpen } : {})} to="/packages/$id" params={{ id: item.href.id }} {...(item.href.hash ? { hash: item.href.hash } : {})} className={className}>
         {text}
       </Link>
     );
   return (
-    <Link to={item.href.to} {...(item.href.hash ? { hash: item.href.hash } : {})} className={className}>
+    <Link {...(onOpen ? { onClick: onOpen } : {})} to={item.href.to} {...(item.href.hash ? { hash: item.href.hash } : {})} className={className}>
       {text}
     </Link>
   );

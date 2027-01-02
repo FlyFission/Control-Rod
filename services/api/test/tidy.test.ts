@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PullRequestWatcher } from "../src/pr-watch.js";
 import { Refusal } from "../src/refusal.js";
 import { removeCardWorktree, type TidyDeps } from "../src/tidy.js";
 
@@ -72,6 +73,23 @@ const refusal = async (d: TidyDeps) => {
 };
 
 describe("removeCardWorktree", () => {
+  it("keeps an accepted card's folder if a closed PR reopened or cannot be confirmed", async () => {
+    for (const state of ["OPEN", "offline"]) {
+      let first = true;
+      const watcher = new PullRequestWatcher(async () => {
+        if (!first && state === "offline") throw new Error("offline");
+        const result = JSON.stringify({ state: first ? "CLOSED" : state });
+        first = false;
+        return result;
+      });
+      const d = deps({ pr: "closed" }, checkout);
+      expect((await watcher.watch("https://github.com/acme/app/pull/7"))?.state).toBe("closed");
+      d.watch = (url) => watcher.forCleanup(url);
+      expect(await refusal(d)).toBe("work-still-open");
+      expect(existsSync(wt)).toBe(true);
+    }
+  });
+
   it("keeps the folder while the work may still need it", async () => {
     for (const o of [{ status: "in-verification" }, { pr: "open" as const }, { pr: "none" as const }]) {
       expect(await refusal(deps(o, checkout))).toBe("work-still-open");

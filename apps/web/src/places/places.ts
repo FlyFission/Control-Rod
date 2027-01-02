@@ -39,5 +39,6 @@ export const PLACES: Place[] = [
   { to: "/registers", label: "Registers", purpose: "Deliverables across every card", group: "Look up" },
   // Compare is hidden until it can line two revisions' deliverables up: it only showed their headers (WEB-6).
   { to: "/snapshots", label: "Snapshots", purpose: "Save a checkpoint or freeze a worktree", group: "Look up" },
+  { to: "/decisions", label: "Decisions", purpose: "Open questions, decisions and who made them", group: "Look up" },
   { to: "/records", label: "Records", purpose: "The event chain and its verification", group: "Look up" },
 ];

@@ -62,15 +62,13 @@ export async function runEgress(db: Db, orgId: string, packageId: string, runId:
 /** The log of one run and its validator. `lines` is null when the caller already holds this exact log (`known`). */
 export type RunLogRead = { etag: string; lines: string[] | null; total: number };
 
-/**
- * The stored log. The tag is an MD5 of the whole array computed in the database, so it changes
- * whenever any line is added, cut or trimmed away, and a matching caller is sent no lines at all.
- * Not a secret and not a signature: it only has to name this content.
- */
+/** The cursor advances even when trimming holds the line count steady. A cache hit
+ * only reads the run row. Older logs keep their original validator until the first append. */
 export async function runLogRead(db: Db, orgId: string, packageId: string, runId: string, known: readonly string[] = []): Promise<RunLogRead> {
   const { rows } = await db.query<{ tag: string; log: string[] | null; total: string }>(
-    `select x.tag, x.total, case when x.tag = any($4::text[]) then null else x.log end as log
-       from (select r.log, md5(r.log::text) as tag, r.log_total::text as total ${OWNED_RUNS} ${RUN_SCOPE}) x`,
+    `select x.tag, x.total, case when x.tag = any($4::text[]) then null else (select log from run_log_snapshots where id = x.id) end as log
+       from (select r.id, case when r.log_state is null then md5(r.log::text)
+                   else md5(r.id || ':' || r.log_total::text) end as tag, r.log_total::text as total ${OWNED_RUNS} ${RUN_SCOPE}) x`,
     [orgId, packageId, runId, [...known]],
   );
   const row = rows[0] ?? missingRun();

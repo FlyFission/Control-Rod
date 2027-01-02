@@ -1,6 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
 import { explain } from "../../api/client.js";
@@ -8,6 +8,9 @@ import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { MAX_FILES, MAX_TEXT } from "./attach.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
 import { modelName, type Seat } from "./seats.js";
+import { atWork } from "./working.js";
+import { forgetThread, useThreadSpace } from "./threads.js";
+import { ProjectThreads } from "./ProjectThreads.js";
 import { threadKey, useChat } from "./session.js";
 
 export function Panel({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -34,41 +37,124 @@ export function ChatRail() {
   </>;
 }
 
-export function History({ open, current, rail = false }: { open: (id: string) => void; current: string; rail?: boolean }) {
+type HistoryProps = { open: (id: string) => void; current: string; rail?: boolean };
+
+export function History(props: HistoryProps) {
+  const { space } = useThreadSpace();
+  return <ScopedHistory key={JSON.stringify([space?.user, space?.scope])} {...props} />;
+}
+
+function ScopedHistory({ open, current, rail = false }: HistoryProps) {
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
   const qc = useQueryClient();
-  const chatting = useChat()?.run.view;
-  const [removing, setRemoving] = useState("");
-  const [issue, setIssue] = useState("");
-  async function remove(id: string) {
+  const router = useRouter();
+  const session = useChat();
+  const chatting = session?.run.view;
+  const { space, resume } = useThreadSpace();
+  const [filteredFailure, setFilteredFailure] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [removing, setRemoving] = useState<{ id: string; title: string; failed?: boolean }>();
+  useEffect(() => { setRemoving(undefined); setFilteredFailure(false); }, [current]);
+  async function remove(id: string, button: HTMLButtonElement) {
+    if (deleting || removing?.id !== id) return;
+    setDeleting(true);
+    session?.setDeleted(false);
+    setFilteredFailure(false);
+    if (removing.failed) setRemoving({ id, title: removing.title });
     const generation = sessionGeneration();
-    setIssue("");
+    const visit = router.state.location;
     try {
       await chat.remove(id);
       if (!stillCurrent(generation)) return;
-      setRemoving("");
-      if (chatting?.thread === id || id === current) open("");
+      if (space) forgetThread(space, id, resume);
+      if (search.current && visit === router.state.location) session?.setDeleted(true);
+      // Only move focus if this confirmation still owns it. Row buttons
+      // stay mounted by ID when a parent disappears or the list shortens.
+      if (visit === router.state.location && button === document.activeElement) {
+        const list = button.closest(".chat-rail, .chat-panel");
+        const rows = Array.from(list?.querySelectorAll(".chat-saved") ?? []);
+        const index = rows.findIndex(row => row.contains(button));
+        const neighbor = rows[index + 1] ?? rows[index - 1];
+        (neighbor?.querySelector<HTMLButtonElement>(".chat-row") ?? search.current)?.focus();
+      }
+      setRemoving(undefined);
+      // A delayed acknowledgement must not pull the reader out of a different chat.
+      if (search.current && visit === router.state.location && visit.pathname === "/chat/" + encodeURIComponent(id)) open("");
+      qc.setQueryData<Awaited<ReturnType<typeof chat.history>>>(["chat", "history"], data =>
+        data && { ...data, threads: data.threads.filter(t => t.id !== id) });
       qc.removeQueries({ queryKey: threadKey(id) });
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
-    } catch (error) { if (stillCurrent(generation)) setIssue(explain(error, "Could not delete the conversation.")); }
+    } catch {
+      if (stillCurrent(generation) && visit === router.state.location) {
+        if (button.isConnected) setRemoving({ ...removing, failed: true });
+        else setFilteredFailure(true);
+      }
+    } finally { if (stillCurrent(generation)) setDeleting(false); }
   }
-  const matches = list.data?.threads.filter(t => t.title.toLowerCase().includes(query.trim().toLowerCase()));
   return <>
-    <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span><input type="search" placeholder={rail ? "Find a conversation" : undefined} value={query} onChange={e => setQuery(e.target.value)} /></label>
+    <label><span className={rail ? "sr-only" : undefined}>Find a conversation</span>
+      <input ref={search} type="search" placeholder={rail ? "Find chats" : undefined} value={query}
+        onChange={e => { setRemoving(undefined); setQuery(e.target.value); }} />
+    </label>
+    {filteredFailure && <p role="alert">Couldn’t confirm deletion. Check history or try again.</p>}
     {list.isPending ? "Loading conversations…" : list.isError ?
       <p role="alert">Could not load history. <button className="link" onClick={() => void list.refetch()}>Retry</button></p>
-      : matches?.length ? matches.map(t => <div key={t.id} className="chat-saved">
-        <button className="chat-row" aria-current={t.id === current ? "true" : undefined} onClick={() => open(t.id)}>{t.title || "Untitled chat"}</button>
-        {removing === t.id ? <span className="chat-remove">
-          <button className="link danger" onClick={() => void remove(t.id)}>Delete for good</button>
-          <button className="link" onClick={() => setRemoving("")}>Keep</button></span> :
-          <button className="link" aria-label={"Delete " + (t.title || "untitled chat")} onClick={() => { setIssue(""); setRemoving(t.id); }}>Delete</button>}
-      </div>)
-      : <p>{query ? "No titles match." : "Your first question starts a conversation."}</p>}
-    {issue && <p role="alert">{issue}</p>}
+      : <ProjectThreads rail={rail} threads={list.data.threads} query={query} live={atWork(chatting) && chatting?.projectScope === space?.scope ? chatting?.thread : undefined}
+        render={(t, detail, depth = 0) => <SavedChat key={t.id} title={t.title || "Untitled chat"} depth={depth}
+          current={t.id === current} open={() => open(t.id)} detail={detail}
+          confirming={removing?.id === t.id && removing.title === t.title} deleting={deleting} failed={!!removing?.failed}
+          remove={button => void remove(t.id, button)}
+          confirm={yes => { setFilteredFailure(false); setRemoving(yes ? t : undefined); }} />} />}
     {!rail && <details><summary>Connect a terminal</summary><DeviceAccess /></details>}
   </>;
+}
+
+function SavedChat({ title, detail, depth, current, open, confirming, deleting, failed, confirm, remove }: {
+  title: string; detail: ReactNode; depth: number; current: boolean; open: () => void;
+  confirming: boolean; deleting: boolean; failed: boolean; confirm: (yes: boolean) => void; remove: (button: HTMLButtonElement) => void;
+}) {
+  const titleId = useId();
+  const group = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (failed && group.current?.contains(document.activeElement)) group.current.scrollIntoView({ block: "nearest" });
+  }, [failed]);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const restore = useRef(false);
+  useEffect(() => {
+    if (!confirming && restore.current) {
+      restore.current = false;
+      trigger.current?.focus();
+    }
+  }, [confirming]);
+  function keep() {
+    if (deleting) return;
+    restore.current = true;
+    confirm(false);
+  }
+  return <div className={depth && !confirming ? "chat-saved thread-child" : "chat-saved"}
+    style={depth && !confirming ? { marginLeft: 12 * Math.min(depth, 3) } : undefined}>
+    {confirming ? <div ref={group} className="thread-confirm" role="group" aria-label={"Delete " + title}
+      onKeyDown={e => { if (e.key === "Escape") { e.stopPropagation(); keep(); } }}>
+      <span>Delete this chat permanently?</span>
+      <strong id={titleId}>{title}</strong>
+      {failed && <div role="alert">Couldn’t confirm deletion. Check history or try again.</div>}
+      <div className="chat-remove">
+        <button type="button" className="link" autoFocus disabled={deleting} onClick={keep}>Keep</button>
+        <button type="button" className="btn small danger" aria-describedby={titleId} aria-disabled={deleting} onClick={e => remove(e.currentTarget)}>Delete for good</button>
+      </div>
+    </div> : <>
+      <button type="button" className="chat-row" title={title} aria-current={current ? "true" : undefined}
+        onClick={open}><span>{title}</span>{detail}</button>
+      <button type="button" ref={trigger} className="thread-delete" disabled={deleting}
+        aria-label={"Delete " + title} title={"Delete " + title} onClick={() => confirm(true)}>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <path d="M3 5h14M7 5V2h6v3M5 5l1 13h8l1-13M8 8v7m4-7v7" />
+        </svg>
+      </button>
+    </>}
+  </div>;
 }
 
 function DeviceAccess() {

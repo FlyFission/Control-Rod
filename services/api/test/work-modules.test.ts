@@ -1,12 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { currentPackage } from "../src/package-read.js";
+import { currentCriterionResults, latestAuthorRun, preparationForSubject, subjectOf } from "../src/subject-read.js";
+import { preparationForSubject as reexportedPreparationForSubject } from "../src/preparation/release.js";
+import { currentCriterionResults as reexportedCurrentCriterionResults } from "../src/preparation/results.js";
 import { Refusal } from "../src/refusal.js";
 import type { WorkConfig } from "../src/work-types.js";
 import {
   CAPTURE_LIMITS,
   captureRequest as reexportedCaptureRequest,
+  currentPackage as reexportedCurrentPackage,
   inconclusiveDetail as reexportedInconclusiveDetail,
+  latestAuthorRun as reexportedLatestAuthorRun,
   normalizeRunModel as reexportedNormalizeRunModel,
   reviewedCommitSection as reexportedReviewedCommitSection,
+  subjectOf as reexportedSubjectOf,
   testsFinding as reexportedTestsFinding,
   testsOf as reexportedTestsOf,
   testsSentence as reexportedTestsSentence,
@@ -240,11 +247,21 @@ describe("work.ts re-export compatibility", () => {
   it("re-exports all extracted public symbols from work.ts", () => {
     expect(CAPTURE_LIMITS.attachments).toBeGreaterThan(0);
     expect(reexportedCaptureRequest).toBe(captureRequest);
+    expect(reexportedCurrentPackage).toBe(currentPackage);
     expect(reexportedInconclusiveDetail).toBe(inconclusiveDetail);
+    expect(reexportedLatestAuthorRun).toBe(latestAuthorRun);
     expect(reexportedNormalizeRunModel).toBe(normalizeRunModel);
     expect(reexportedReviewedCommitSection).toBe(reviewedCommitSection);
+    expect(reexportedSubjectOf).toBe(subjectOf);
     expect(reexportedTestsFinding).toBe(testsFinding);
     expect(reexportedTestsOf).toBe(testsOf);
     expect(reexportedTestsSentence).toBe(testsSentence);
+  });
+});
+
+describe("preparation read compatibility", () => {
+  it("keeps the release and results modules pointing to the shared reads", () => {
+    expect(reexportedPreparationForSubject).toBe(preparationForSubject);
+    expect(reexportedCurrentCriterionResults).toBe(currentCriterionResults);
   });
 });

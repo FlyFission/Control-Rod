@@ -40,8 +40,14 @@ export const chat = {
   read: (id: string) => call<Schema["Chat.ChatThread"]>("GET", "/chat/threads/" + enc(id)),
   start: (id: string, body: Schema["Chat.ChatStart"]) =>
     call<Schema["Chat.ChatAttempt"]>("POST", "/chat/threads/" + enc(id) + "/turns", body),
-  attempt: (id: string, key: string) =>
-    call<Schema["Chat.ChatAttempt"]>("GET", "/chat/threads/" + enc(id) + "/attempts/" + enc(key)),
+  attempt: async (id: string, key: string, signal: AbortSignal) => {
+    // A miss can precede the original commit. Never reuse a cached miss.
+    const response = await openResponse("/chat/threads/" + enc(id) + "/attempts/" + enc(key), { cache: "no-store", signal });
+    if (!response.ok) throw new ApiError(response.status, "unavailable", "Cannot confirm this send.");
+    const attempt: Schema["Chat.ChatAttempt"] = await response.json();
+    if (!attempt || typeof attempt.turnId !== "string" || !attempt.turnId) throw new Error("Invalid acknowledgement.");
+    return attempt;
+  },
   file: async (id: string) => {
     const response = await openResponse("/chat/files/" + enc(id), { cache: "no-store" });
     if (!response.ok) throw new ApiError(response.status, "unavailable", "Cannot read this attachment.");

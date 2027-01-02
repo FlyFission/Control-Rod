@@ -27,6 +27,35 @@ export function sessionRefresh(qc: QueryClient) {
   return session?.state.fetchStatus === "fetching" ? session.promise : undefined;
 }
 
+// A dropped reply can race the commit. Check the original key twice at most,
+// sharing one deadline across session refreshes and reads. Never retry the POST.
+async function recoverAttempt(qc: QueryClient, current: () => boolean, thread: string, key: string) {
+  const signal = AbortSignal.timeout(5000);
+  const expired = new Promise<void>(resolve => {
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+  async function checkSession() {
+    const refresh = sessionRefresh(qc);
+    if (refresh) await Promise.race([refresh, expired]);
+    signal.throwIfAborted();
+    if (!current()) throw new Error("Session changed.");
+  }
+  for (let read = 0; ; ++read) {
+    await checkSession();
+    let attempt;
+    try {
+      attempt = await chat.attempt(thread, key, signal);
+    } catch (error) {
+      if (read || !current() || signal.aborted ||
+          error instanceof ApiError && error.status !== 404 && error.status < 500) throw error;
+      await new Promise(resolve => setTimeout(resolve, 300));
+      continue;
+    }
+    await checkSession();
+    return attempt;
+  }
+}
+
 interface Run {
   readback?: { consumed: boolean };
   thread: string;
@@ -315,6 +344,7 @@ function useChatRun() {
       setView(undefined);
     }
     paint(r);
+    let recovered = false;
     try {
       const requestKey = crypto.randomUUID();
       if (!thread) {
@@ -330,12 +360,11 @@ function useChatRun() {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
         }
       }
-      let recovered = false;
       const { turnId } = await chat.start(r.thread, { ...question, requestKey }).catch(error => {
         if (!current() || error instanceof ApiError && error.status < 500) throw error;
         // Recover the turn without resubmitting. Its ID alone says nothing about current activity.
         recovered = true;
-        return chat.attempt(r.thread, requestKey);
+        return recoverAttempt(qc, current, r.thread, requestKey);
       });
       if (!current()) return;
       r.turn.turnId = turnId;
@@ -353,9 +382,11 @@ function useChatRun() {
       if (!question.challengeOf) {
         r.retryDraft = { text: question.question, pasted: true, mode: modeOf(question.depth), sources: question.sources ?? [], pictures: question.pictures ?? [], about: about ?? null };
       }
-      const refused = error instanceof ApiError && error.status === 409;
-      r.status = refused ? "Not sent" : "Send not confirmed";
-      r.error = refused ? error.message : explain(error, "Send was not confirmed. Check history before trying again.");
+      const refused = !recovered && error instanceof ApiError && error.status === 409;
+      r.status = !r.thread || refused ? "Not sent" : "Send not confirmed";
+      r.error = !r.thread ? "Could not open the conversation. Choose Retry to restore your draft." :
+        recovered ? "Send was not confirmed. Check history before trying again." :
+        explain(error, "Send was not confirmed. Check history before trying again.");
       paint(r);
     }
   }

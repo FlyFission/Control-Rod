@@ -1,7 +1,7 @@
 /** Chat with several assistants: who is asked, answers side by side, and a cited research report. */
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { connectedStream, json, mockApi } from "./mock-api.js";
+import { connectedStream, json, mockApi, noPlaces } from "./mock-api.js";
 
 const seats = [
   { id: "chatgpt", name: "ChatGPT", by: "OpenAI", model: "GPT-6", place: "cloud", ready: true, web: true },
@@ -42,6 +42,7 @@ async function open(page: Page, turns: unknown[], path = "/chat/t", events = "")
   await page.route("**/chat/**", route => {
     if (route.request().resourceType() === "document") return route.fallback();
     const at = new URL(route.request().url()).pathname;
+    if (at.endsWith("/place")) return route.fulfill(noPlaces);
     if (at === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "ChatGPT", challenge: true, cost: "subscription", seats }));
     if (at === "/chat/threads") return route.fulfill(json({ threads: [{ id: "t", title: (turns[0] as { question?: string } | undefined)?.question ?? council.question }, { id: "u", title: "Explain a pinch point" }] }));
     if (at === "/chat/threads/t") return route.fulfill(json({ id: "t", turns, proposals: [] }));

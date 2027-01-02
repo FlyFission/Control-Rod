@@ -5,6 +5,8 @@
  */
 import type { Page } from "@playwright/test";
 export const json = (b: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(b) });
+/** A server that keeps no chat places, so this browser groups chats on its own. */
+export const noPlaces = { ...json({ code: "not-found", message: "Not mocked." }), status: 404 };
 const pkgs = [
   { schema_version: "0.1.0", id: "WP-0007", revision: 1, title: "Pump skid P-101 datasheet", project: "plant-a", mode: "capital-projects", status: "in-verification", rigor_mode: "standard", data_lane: "internal", objective: "x", deliverables: [{ id: "D1", type: "pump datasheet", format: ["pdf"] }], design_inputs: [], agent_assignment: [], acceptance_criteria: ["a"], discipline: "mechanical" },
   { schema_version: "0.1.0", id: "WP-0008", revision: 0, title: "Cable tray routing, Area 2", project: "plant-a", mode: "capital-projects", status: "draft", rigor_mode: "quick", data_lane: "internal", objective: "x", deliverables: [{ id: "D1", type: "routing plan" }], design_inputs: [], agent_assignment: [], acceptance_criteria: ["a"], discipline: "electrical" },

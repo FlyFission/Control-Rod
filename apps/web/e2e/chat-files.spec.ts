@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { json, mockApi, noPlaces } from "./mock-api.js";
 
 const at = (name: string) => fileURLToPath(new URL("fixtures/chat/" + name, import.meta.url));
 const seat = (id: string, name: string, by: string, pictures: boolean) =>
@@ -25,6 +25,7 @@ async function open(page: Page) {
     const req = route.request();
     if (req.resourceType() === "document") return route.fallback();
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     const done = sent.length ? [{
       turnId: "a", parentTurnId: null, question: sent[0]!.question, ...as(sent[0]!), reason: "", state: "completed", seq: 2, answer: "A red square.", citations: [],
       files: [

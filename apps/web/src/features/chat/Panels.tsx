@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { CloseX } from "../../components/CloseX.js";
 import { PanelFullToggle, SidePanel } from "../../components/SidePanel.js";
@@ -9,6 +9,7 @@ import { MAX_FILES, MAX_TEXT } from "./attach.js";
 import { chat, type Citation, type Proposal, type Source, type Turn } from "./client.js";
 import { modelName, type Seat } from "./seats.js";
 import { atWork } from "./working.js";
+import { useHistory } from "./history.js";
 import { forgetThread, useThreadSpace } from "./threads.js";
 import { ProjectThreads } from "./ProjectThreads.js";
 import { threadKey, useChat } from "./session.js";
@@ -47,7 +48,7 @@ export function History(props: HistoryProps) {
 function ScopedHistory({ open, current, rail = false }: HistoryProps) {
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const list = useQuery({ queryKey: ["chat", "history"], queryFn: chat.history, retry: false });
+  const list = useHistory();
   const qc = useQueryClient();
   const router = useRouter();
   const session = useChat();

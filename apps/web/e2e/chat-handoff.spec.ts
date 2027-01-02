@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { connectedStream, json, mockApi } from "./mock-api.js";
+import { connectedStream, json, mockApi, noPlaces } from "./mock-api.js";
 
 const question = "Flag changed inputs before a project goes to review.";
 const answer = "Show each changed input beside the deliverables that use it.";
@@ -17,6 +17,7 @@ async function start(page: Page) {
       return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
     }
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (req.method() === "POST") {
       posts.push(path);
       if (path === "/captures") return route.fulfill(json({ id: "cap1" }));

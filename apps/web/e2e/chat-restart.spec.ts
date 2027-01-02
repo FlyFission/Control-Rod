@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { json, mockApi } from "./mock-api.js";
+import { json, mockApi, noPlaces } from "./mock-api.js";
 
 for (const state of ["running", "interrupted"] as const) {
   test(`neutral restart restores a ${state} turn without repeating the send`, async ({ context, page }) => {
@@ -17,6 +17,7 @@ for (const state of ["running", "interrupted"] as const) {
           return route.fulfill({ response, body });
         }
         const url = new URL(req.url());
+        if (url.pathname.endsWith("/place")) return route.fulfill(noPlaces);
         if (!url.pathname.startsWith("/chat/")) return route.fallback();
         if (req.method() !== "GET") writes.push(url.pathname);
         switch (url.pathname) {

@@ -5,6 +5,7 @@ import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { WorkspaceProjectUser } from "../../lib/projects.js";
 import { placement, rememberThread, stillSelected, useThreadSpace, type Space, type Origin } from "./threads.js";
+import { fileNewThread } from "./history.js";
 import { pictureUrl } from "./attach.js";
 import { seatsOf, type Mode } from "./seats.js";
 import { readString, writeString } from "../../lib/storage.js";
@@ -322,7 +323,14 @@ function useChatRun() {
         const { id } = await chat.create();
         if (!current()) return;
         if (r.stopping || leftWorkspace()) return restoreUnsent();
-        if (location && !rememberThread(location, id, location.origin)) r.unsavedLink = true;
+        if (location) {
+          if (!rememberThread(location, id, location.origin)) r.unsavedLink = true;
+          void fileNewThread(location, id, location.origin).then(saved => {
+            if (!saved || !r.unsavedLink) return;
+            r.unsavedLink = false;
+            if (current()) paint(r);
+          });
+        }
         r.thread = id;
         // The conversation's own page opens next and must find this answer already on it.
         paint(r);

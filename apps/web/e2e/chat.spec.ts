@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { json, mockApi, noPlaces } from "./mock-api.js";
 
 async function mockChatApp(page: Page) {
   await mockApi(page);
@@ -37,6 +37,7 @@ test("a private question, passage and retained draft at both widths", async ({ p
     const req = route.request();
     if (req.resourceType() === "document") return route.fallback();
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (req.method() !== "GET") writes.push(path);
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "test-model", challenge: false }));
     if (path === "/chat/threads") return route.fulfill(json({ id: "thread", threads: [] }));
@@ -260,6 +261,7 @@ test("voice needs a tap, keeps slash commands in the draft and reads a new answe
     const req = route.request();
     if (req.resourceType() === "document") return route.fallback();
     const path = new URL(req.url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "test", challenge: false }));
     if (path === "/chat/threads") return route.fulfill(json({ id: "v", threads: [] }));
     if (path === "/chat/threads/v") return route.fulfill(json({ id: "v", turns: done ? [t] : [], proposals: [] }));

@@ -12,6 +12,8 @@ export type Picture = Schema["Chat.ChatPicture"];
 export type TurnFile = Schema["Chat.ChatFile"] & { shown?: string };
 export type Depth = NonNullable<Schema["Chat.ChatStart"]["depth"]>;
 export type Place = Schema["Chat.ChatPlace"];
+/** Where a chat is filed: its mode, its project and the request it came from. */
+export type Filing = Schema["Chat.ChatFiling"];
 export type WorkStatus = Schema["Chat.ChatStatus"];
 export type Page = Schema["Chat.ChatPage"];
 export type Citation = Schema["Chat.ChatPassage"] | Schema["Chat.ChatCell"];
@@ -36,6 +38,7 @@ export const chat = {
   capabilities: () => call<Schema["Chat.ChatCapabilities"]>("GET", "/chat/capabilities"),
   history: () => call<Success<"Chat_list">>("GET", "/chat/threads"),
   create: () => call<Success<"Chat_create">>("POST", "/chat/threads", {}),
+  place: (id: string, place: Filing) => call<Filing>("PUT", "/chat/threads/" + enc(id) + "/place", place),
   remove: (id: string) => call<{ deleted: true }>("DELETE", "/chat/threads/" + enc(id)),
   read: (id: string) => call<Schema["Chat.ChatThread"]>("GET", "/chat/threads/" + enc(id)),
   start: (id: string, body: Schema["Chat.ChatStart"]) =>

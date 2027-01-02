@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { connectedStream, json, mockApi } from "./mock-api.js";
+import { connectedStream, json, mockApi, noPlaces } from "./mock-api.js";
 
 async function prepare(page: Page, returning: boolean) {
   await mockApi(page);
@@ -21,6 +21,7 @@ async function prepare(page: Page, returning: boolean) {
       return route.fulfill({ response, body: (await response.text()).replace("<head>", '<head><meta name="controlrod-chat" content="enabled">') });
     }
     const p = new URL(req.url()).pathname;
+    if (p.endsWith("/place")) return route.fulfill(noPlaces);
     if (req.method() === "POST") writes.push(p);
     if (p === "/workspace/projects") return route.fulfill(json(returning ? [
       { id: "plant-a", name: "Plant A", mode: "capital-projects" },

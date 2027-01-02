@@ -1,7 +1,7 @@
 /** Chat as a phone app: the whole screen, the on-screen keyboard, the Home Screen install and an unreachable computer. */
 import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
-import { json, mockApi } from "./mock-api.js";
+import { json, mockApi, noPlaces } from "./mock-api.js";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 // Playwright cannot emulate a phone in Firefox: it refuses isMobile when the page opens.
@@ -21,6 +21,7 @@ async function openChat(page: Page) {
   await page.route("**/chat/**", route => {
     if (route.request().resourceType() === "document") return route.fallback();
     const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/place")) return route.fulfill(noPlaces);
     if (path === "/chat/capabilities") return route.fulfill(json({ enabled: true, model: "test-model", challenge: false }));
     if (path === "/chat/threads/thread") return route.fulfill(json({ id: "thread", turns: [turn], proposals: [] }));
     throw new Error("Unexpected Chat request " + path);

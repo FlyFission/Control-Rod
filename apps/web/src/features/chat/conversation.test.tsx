@@ -316,6 +316,63 @@ const original = {
 };
 const opinion = { ...original, turnId: "other", challengeOf: "base", model: "other", answer: "Open [9]" };
 
+function beginSlowRead() {
+  let finish!: (bytes: ArrayBuffer) => void;
+  const bytes = new Promise<ArrayBuffer>(resolve => { finish = resolve; });
+  const file = Object.assign(new File(["x"], "notes.txt"), { arrayBuffer: () => bytes });
+  fireEvent.change(screen.getByLabelText("Choose files"), { target: { files: [file] } });
+  return () => finish(new TextEncoder().encode("branch notes").buffer);
+}
+
+it("carries a pending attachment onto the acknowledged answer and sends it with the follow-up", async () => {
+  const submit = vi.fn();
+  let accept!: () => void;
+  const ready = new Promise<void>(resolve => { accept = resolve; });
+  server.use(
+    http.post("*/chat/threads/t/turns", async ({ request }) => {
+      submit(await request.json());
+      if (submit.mock.calls.length > 1) return HttpResponse.json({}, { status: 409 });
+      await ready;
+      return HttpResponse.json({ turnId: "a" });
+    }),
+    http.get("*/chat/turns/a/events", () => new HttpResponse([
+      { kind: "delta", text: "Acknowledged answer" }, { kind: "finished", state: "completed", text: "" },
+    ].map((e, i) => "data: " + JSON.stringify({ turnId: "a", seq: i + 1, ...e }) + "\n\n").join(""),
+      { headers: { "content-type": "text/event-stream" } })),
+  );
+  await mount(true, true, table, [original]);
+  await screen.findAllByText(original.question);
+  const input = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(input, { target: { value: "First question" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  const finish = beginSlowRead();
+  accept();
+  await screen.findByText("Acknowledged answer");
+  fireEvent.change(input, { target: { value: "Follow-up" } });
+  finish();
+  await screen.findByRole("button", { name: "Remove notes.txt" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({
+    question: "Follow-up", parentTurnId: "a", sources: [{ title: "notes.txt", text: "branch notes" }],
+  })));
+});
+
+it("keeps a pending read on its original answer when switching versions", async () => {
+  await mount(true, true, table, [original, opinion]);
+  const versions = await screen.findByRole("combobox", { name: "Answer version" });
+  const finish = beginSlowRead();
+  fireEvent.change(versions, { target: { value: original.turnId } });
+  const input = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(input, { target: { value: "Other question" } });
+  finish();
+  await waitFor(() => expect((screen.getByRole("button", { name: "Send ↑" }) as HTMLButtonElement).disabled).toBe(false));
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe(original.turnId);
+  expect(screen.queryByRole("button", { name: "Remove notes.txt" })).toBeNull();
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: opinion.turnId } });
+  await screen.findByRole("button", { name: "Remove notes.txt" });
+});
+
 it("restores each draft when the default answer becomes an explicit selection", async () => {
   await mount(true, true, table, [original, opinion]);
   const versions = await screen.findByRole("combobox", { name: "Answer version" });

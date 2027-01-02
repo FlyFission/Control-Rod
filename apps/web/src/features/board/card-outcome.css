@@ -24,6 +24,8 @@
   font-size: 16px;
   font-weight: 600;
 }
+.co-risk { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-top: 6px; font-weight: 600; }
+.co-where .co-stages { margin-top: 8px; }
 .co-stages {
   display: flex;
   flex-wrap: wrap;

@@ -4,9 +4,11 @@ import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-ro
 import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
 import { WorkspaceProjectUser } from "../../lib/projects.js";
-import { rememberThread, stillSelected, useThreadSpace, type Space, type Origin } from "./threads.js";
+import { placement, rememberThread, stillSelected, useThreadSpace, type Space, type Origin } from "./threads.js";
 import { pictureUrl } from "./attach.js";
-import type { Mode } from "./seats.js";
+import { seatsOf, type Mode } from "./seats.js";
+import { readString, writeString } from "../../lib/storage.js";
+import { checkInterrupted } from "./restoration.js";
 import { chat, resumeTurn, stream, type ChatEvent, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
 
 /** What the assistants may look into. */
@@ -280,7 +282,7 @@ function useChatRun() {
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string, about?: About, read = false, location?: Space & { origin: Origin | undefined; draftScope: string; restoreDraft: () => void }) {
+  async function submit(thread: string, question: Question, model: string, about?: About, read = false, location?: Space & { origin: Origin | undefined; draftScope: string; resumeKey: string | undefined; restoreDraft: () => void }) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
@@ -336,6 +338,9 @@ function useChatRun() {
       });
       if (!current()) return;
       r.turn.turnId = turnId;
+      // A new thread's first snapshot can be empty until the answer finishes.
+      if (!thread && location?.resumeKey && (router.state.location.pathname === "/chat/" + r.thread ||
+          router.state.location.pathname === "/chat")) writeString(location.resumeKey, r.thread);
       if (r.stopping) void cancel(r);
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
       void observe(r, recovered ? "resume" : "start");
@@ -420,11 +425,14 @@ export function Destinations({ onChat }: { onChat: boolean }) {
 export function useDestinations(path: string) {
   const session = useDestinationMemory();
   const location = useRouterState({ select: s => s.location });
-  const launch = path === "/" && String(location.search["launch" as keyof typeof location.search]) === "1";
+  const launch = path === "/" && !location.hash && Object.keys(location.search).length === 1 &&
+    String(location.search["launch" as keyof typeof location.search]) === "1";
   const navigate = useNavigate();
   const onChat = /^\/chat(?:\/|$)/.test(path);
   const enabled = session?.caps?.enabled === true;
-  const ready = enabled;
+  const router = useRouter();
+  const { resume: key, space } = useThreadSpace();
+  const ready = seatsOf(session?.caps).some(seat => seat.ready);
   const settled = !!session && !session.loading;
   if (session) {
     if (onChat) session.memory.chat = path;
@@ -436,7 +444,22 @@ export function useDestinations(path: string) {
     if (!launch || !settled) return;
     // The launch marker opens Chat even during provider setup. Explicit Code routes stay put.
     const reloaded = (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "reload";
-    void navigate({ to: ready && !reloaded ? "/chat" : "/", replace: true });
-  }, [settled, ready, launch, navigate]);
-  return { enabled, onChat, launching: launch && (ready || session?.loading) };
+    if (!enabled || reloaded) {
+      void navigate({ to: "/", replace: true });
+      return;
+    }
+    // A thread filed under another project would open to a refusal here.
+    const saved = key && space && placement(space, readString(key) ?? "");
+    if (!ready || !key || saved && saved.scope !== space?.scope) {
+      void navigate({ to: "/chat", replace: true });
+      return;
+    }
+    const generation = sessionGeneration();
+    return checkInterrupted(key, thread => {
+      if (!stillCurrent(generation) || router.latestLocation.href !== location.href) return;
+      if (thread) void navigate({ to: "/chat/$threadId", params: { threadId: thread }, replace: true });
+      else void navigate({ to: "/chat", replace: true });
+    });
+  }, [settled, enabled, ready, launch, key, space, location, router, navigate]);
+  return { enabled, onChat, launching: launch && (enabled || session?.loading) };
 }

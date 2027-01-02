@@ -4865,7 +4865,7 @@ export async function office(db: Db, orgId: string) {
       } else if (!ver) {
         // No pre-check yet: nothing to accept, but a held, lost or failed pre-check still shows below.
       } else if (ver.body.outcome === "pass") {
-        items.push({ kind: "accept", package_id: p.id, package_revision: p.revision, title, detail: "Pre-check passed. Review and accept.", since: ver.created_at.toISOString() });
+        items.push({ kind: "accept", package_id: p.id, package_revision: p.revision, title, detail: "Pre-check passed. Inspect the evidence before deciding.", since: ver.created_at.toISOString() });
       } else if (ver.body.outcome === "inconclusive" && last?.status === "succeeded") {
         // The checker could not tell and nothing else is queued or running: only the person can move it.
         items.push({

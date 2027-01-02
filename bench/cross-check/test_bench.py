@@ -1203,11 +1203,16 @@ class Containers(Tmp):
                 with self.assertRaises(Refused):
                     container.image_record("x")
 
+    def test_reconcile_without_a_docker_client(self):
+        with mock.patch.object(container, "docker_bin", return_value=None):
+            self.assertEqual(container.reconcile("lbl"), [])
+
     def test_removal_never_reads_an_unanswered_runtime_as_gone(self):
         def fake(args, **kw):
             rc = 1 if args[0] == "ps" else 0
             return subprocess.CompletedProcess(args, rc, b"", b"daemon down")
-        with mock.patch.object(container, "dk", side_effect=fake):
+        with mock.patch.object(container, "docker_bin", return_value="docker"), \
+                mock.patch.object(container, "dk", side_effect=fake):
             with self.assertRaises(Refused):
                 container.remove("abc")
             with self.assertRaises(Refused):

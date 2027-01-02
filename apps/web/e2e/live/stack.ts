@@ -170,6 +170,7 @@ export async function startStack(opts: { name: string; env?: Record<string, stri
     async startDaemon() {
       if (!daemonBin) throw new Error("this stack runs without a daemon");
       // As `pnpm cr start` does: the daemon reads CONTROLROD_HOME/daemon.token itself.
+      const start = stack.log("daemon").length;
       daemon = launch(daemonBin, ["daemon", "--parallel", "2", "--timeout", "2m"], {
         ...env,
         PATH: pathWithoutAgents(),
@@ -177,10 +178,13 @@ export async function startStack(opts: { name: string; env?: Record<string, stri
         CONTROLROD_API: `http://127.0.0.1:${port}`,
       }, logs.daemon, as);
       const end = Date.now() + 20000;
-      while (Date.now() < end && !/daemon started/.test(stack.log("daemon"))) await sleep(100);
-      if (!/runtimes=fake\b/.test(stack.log("daemon"))) {
-        throw new Error(`daemon did not start with the fake runtime only; log:\n${stack.log("daemon").slice(-3000)}`);
+      // The log spans restarts. Check only output from this launch.
+      const recent = () => stack.log("daemon").slice(start);
+      while (Date.now() < end && stack.daemonRunning()) {
+        if (/daemon started.*runtimes=fake\b/.test(recent())) return;
+        await sleep(100);
       }
+      throw new Error(`daemon did not start with the fake runtime only; log:\n${recent().slice(-3000)}`);
     },
     setFake(role, script) {
       const file = join(fake, `${role}.sh`);

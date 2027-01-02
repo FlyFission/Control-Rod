@@ -1,6 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
+import { server } from "../test/server.js";
 import { agentRows } from "../lib/agents.js";
 import { buildPresetSpec, type WorkflowSpecV1 } from "../lib/workflowSpec.js";
 import { WorkflowEditor } from "./WorkflowEditor.js";
@@ -355,4 +357,81 @@ describe("Available agents", () => {
     expect(grok.textContent).toContain("Not installed");
     expect(screen.getByText(/^More options/).closest("details")!.open).toBe(false);
   });
+});
+
+it("keeps lane checks unscoped and ignores a late response after a draft edit", async () => {
+  const user = userEvent.setup();
+  const initial = buildPresetSpec("superpowers", "light", "start-and-merge");
+  const sent: unknown[] = [];
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  server.use(
+    http.get("*/workflows/spec", () => HttpResponse.json({ spec: initial, saved: true })),
+    http.post("*/workflows/lanes/update-check", async ({ request }) => {
+      const body = await request.json() as { laneId?: string };
+      sent.push(body);
+      if (body.laneId) await pending;
+      return HttpResponse.json({ spec: initial, results: [] });
+    }),
+  );
+  render(<WorkflowEditor rows={rows} initialCheckIn="start-and-merge" projectId="project" />);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  const lane = document.querySelector<HTMLElement>('[data-lane-id="superpowers"]')!;
+  await user.click(within(lane).getByRole("button", { name: "Check updates" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  await user.selectOptions(screen.getByLabelText("Assign agent for Writing plans"), "codex");
+  finish();
+  expect(await screen.findByText(/Your draft changed/)).toBeTruthy();
+  expect((screen.getByLabelText("Assign agent for Writing plans") as HTMLSelectElement).value).toBe("codex");
+  for (const body of sent) {
+    expect(body).toHaveProperty("spec");
+    for (const key of ["id", "scope", "project_id", "package_id"]) expect(body).not.toHaveProperty(key);
+  }
+});
+
+it("leaves changes made during Save in the editor and compares them to the submitted version", async () => {
+  const user = userEvent.setup();
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  server.use(
+    http.put("*/workflows/spec", async ({ request }) => {
+      const body = await request.json() as { spec: WorkflowSpecV1 };
+      await pending;
+      return HttpResponse.json({ spec: body.spec, saved: true });
+    }),
+  );
+  render(<WorkflowEditor rows={rows} initialCheckIn="start-and-merge" initialSpec={buildPresetSpec("superpowers", "light", "start-and-merge")} />);
+  await user.click(screen.getByRole("button", { name: "Save as my workflow" }));
+  await user.selectOptions(screen.getByLabelText("Assign agent for Writing plans"), "codex");
+  finish();
+  await screen.findByRole("button", { name: "Save as my workflow" });
+  expect(screen.getByText(/Unsaved changes/)).toBeTruthy();
+  expect(screen.getByText("Your draft")).toBeTruthy();
+  expect((screen.getByLabelText("Assign agent for Writing plans") as HTMLSelectElement).value).toBe("codex");
+});
+
+it("previews conflict resolution and rollback without writing a scoped workflow", async () => {
+  const user = userEvent.setup();
+  const spec = buildPresetSpec("superpowers", "light", "start-and-merge");
+  const lane = spec.lanes.find(l => l.id === "superpowers")!;
+  lane.versions.push({ version: 1, commit: "prior", digest: "old", recordedAt: "t", summary: "old", skills: lane.skills });
+  lane.pendingConflict = {
+    fromCommit: "old", toCommit: "new", toDigest: "fresh", upstreamSkills: lane.skills,
+    conflicts: [{ skill: lane.skills[0]!.skill, reason: "modified-both" }],
+  };
+  const sent: unknown[] = [];
+  server.use(http.post("*/workflows/lanes/:operation", async ({ request }) => {
+    sent.push(await request.json());
+    return HttpResponse.json({ ok: true, spec });
+  }));
+  render(<WorkflowEditor rows={rows} initialSpec={spec} initialCheckIn="start-and-merge" projectId="team" />);
+  await user.click(screen.getByRole("button", { name: "Apply resolution" }));
+  await screen.findByText(/Conflict resolution prepared/);
+  await user.click(screen.getByRole("button", { name: "Rollback (v1)" }));
+  await screen.findByText(/Rollback prepared/);
+  expect(sent).toHaveLength(2);
+  for (const body of sent) {
+    expect(body).toHaveProperty("spec");
+    for (const key of ["id", "scope", "project_id", "package_id"]) expect(body).not.toHaveProperty(key);
+  }
 });

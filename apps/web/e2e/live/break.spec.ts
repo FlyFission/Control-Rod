@@ -3,20 +3,42 @@
  * Each test states what must hold. A failure here is a finding; once fixed, the test stays as the
  * regression guard. Tests share one stack per worker, so each makes its own packages.
  */
-import { expect, signIn, test } from "./fixtures.js";
-import { addCard, captureCard, card, decisionsOf, drawer, draftPair, openCase, packages, releaseFromBoard } from "./flows.js";
+import type { Page } from "@playwright/test";
+import { expect, signIn, test as live } from "./fixtures.js";
+import { addCard, showBoard, captureCard, card, decisionsOf, drawer, draftPair, openBoard, openCase, packages, releaseFromBoard } from "./flows.js";
 
 const PWNED = "window.__pwned";
-/** Captures whose text contains `needle` (GET /captures lists the newest 200, so count by a unique tag). */
-async function capturesWith(page: import("@playwright/test").Page, url: string, needle: string): Promise<number> {
-  const r = await page.context().request.get(`${url}/captures`);
-  expect(r.status(), await r.text()).toBe(200);
-  return ((await r.json()) as { text?: string }[]).filter((c) => (c.text ?? "").includes(needle)).length;
+interface Capture {
+  id: string;
+  text: string;
+  disposition?: "pending" | "answered" | "package";
+  package_ids?: string[];
 }
 
-const pwned = (page: import("@playwright/test").Page) => page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned ?? 0);
+async function captures(page: Page, url: string): Promise<Capture[]> {
+  const r = await page.context().request.get(`${url}/captures`);
+  expect(r.status(), await r.text()).toBe(200);
+  return r.json();
+}
 
-test.describe("@break inputs", () => {
+/** GET /captures lists the newest 200, so count by a unique tag. */
+async function capturesWith(page: Page, url: string, needle: string): Promise<number> {
+  return (await captures(page, url)).filter((c) => c.text.includes(needle)).length;
+}
+
+const pwned = (page: Page) => page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned ?? 0);
+
+// The input batch fills the Board and folds later cards out of view. Give it
+// its own worker stack so its database and pending intake end with this group.
+const inputTest = live.extend({ stackGroup: "inputs" });
+// Keep cards left by the outage scenarios out of other suites' Boards.
+const test = live.extend({ stackGroup: "break" });
+
+inputTest.describe("@break inputs", () => {
+  inputTest.beforeEach(async ({ page }) => {
+    await showBoard(page);
+  });
+
   const nasty: [string, string][] = [
     ["html", `<img src=x onerror="${PWNED}=1">Pump <b>bold</b>`],
     ["script", `</textarea><script>${PWNED}=1</script>`],
@@ -27,7 +49,7 @@ test.describe("@break inputs", () => {
     ["sql-ish", "'; drop table captures; --"],
   ];
   for (const [name, text] of nasty) {
-    test(`quick add takes ${name} text literally`, async ({ page, journal, stack }) => {
+    inputTest(`quick add takes ${name} text literally`, async ({ page, journal, stack }) => {
       const tag = `fz${Date.now().toString(36)}`;
       await page.getByRole("button", { name: "+ Quick add" }).click();
       const field = page.getByPlaceholder("What needs doing? Enter adds it");
@@ -49,7 +71,7 @@ test.describe("@break inputs", () => {
     });
   }
 
-  test("an empty or blank line adds nothing", async ({ page, stack }) => {
+  inputTest("an empty or blank line adds nothing", async ({ page, stack }) => {
     const before = (await page.context().request.get(`${stack.url}/captures`).then((r) => r.json()) as { text?: string }[]).filter((c) => (c.text ?? "").trim() === "").length;
     await page.getByRole("button", { name: "+ Quick add" }).click();
     const field = page.getByPlaceholder("What needs doing? Enter adds it");
@@ -62,7 +84,7 @@ test.describe("@break inputs", () => {
     expect(after).toBe(before);
   });
 
-  test("a pasted list of 40 lines offers one card per line and adds exactly 40", async ({ page, stack }) => {
+  inputTest("a pasted list of 40 lines offers one card per line and adds exactly 40", async ({ page, stack }) => {
     const tag = `paste${Date.now().toString(36)}`;
     const count = () => capturesWith(page, stack.url, tag);
     const before = 0;
@@ -82,6 +104,12 @@ test.describe("@break inputs", () => {
     await expect.poll(count, { timeout: 30000 }).toBe(before + 40);
     await page.waitForTimeout(1500);
     expect(await count(), "a double click on Add 40 cards must not add 80").toBe(before + 40);
+
+    // Verify the whole batch has settled before tearing down its worker.
+    await expect.poll(async () => {
+      const batch = (await captures(page, stack.url)).filter((c) => c.text.includes(tag));
+      return { total: batch.length, finished: batch.filter((c) => c.disposition === "answered" || c.disposition === "package").length };
+    }).toEqual({ total: 40, finished: 40 });
   });
 });
 
@@ -93,14 +121,21 @@ test.describe("@break double actions", () => {
     // (the web source, as an issue brought in from GitHub is) still does, and that is the card Classify is for.
     const posted = await page.context().request.post(`${stack.url}/captures`, { data: { text: request }, headers: { origin: stack.url } });
     expect(posted.status(), await posted.text()).toBe(201);
-    await page.reload();
+    const capture = (await posted.json()) as Capture;
+    await openBoard(page, stack);
     const cap = captureCard(page, request);
     await cap.getByLabel("Data lane").selectOption("internal");
     // exact: the capture's title is a button named by the request text, which here contains the word "classify".
     await cap.getByRole("button", { name: "Classify", exact: true }).dblclick();
     await expect.poll(async () => (await packages(page, stack)).filter((p) => !before.has(p.id)).length, { timeout: 60000 }).toBe(2);
     await page.waitForTimeout(3000);
-    expect((await packages(page, stack)).filter((p) => !before.has(p.id)).length).toBe(2);
+    const created = (await packages(page, stack)).filter((p) => !before.has(p.id));
+    expect(created).toHaveLength(2);
+    const target = (await captures(page, stack.url)).find((c) => c.id === capture.id);
+    const ids = created.map((p) => p.id).sort();
+    expect(target?.package_ids?.sort()).toEqual(ids);
+    const prefix = capture.id.slice(2).toUpperCase();
+    expect(ids).toEqual([`${prefix}-SOW`, `${prefix}-SURVEY`]);
   });
 
   test("double clicking Release signs once and records one release", async ({ page, journal, stack, owner }) => {
@@ -125,7 +160,7 @@ test.describe("@break two tabs", () => {
   test("a stale tab cannot release twice and learns what happened", async ({ page, journal, stack, context }) => {
     const { survey } = await draftPair(page, stack, "stale");
     const stale = await context.newPage();
-    await stale.goto(stack.url + "/");
+    await openBoard(stale, stack);
     await card(stale, survey).locator(".bd-title").click();
     await expect(drawer(stale).getByRole("button", { name: "Yes, start it", exact: true })).toBeVisible();
 
@@ -149,6 +184,7 @@ test.describe("@break two tabs", () => {
 
 test.describe("@break outages", () => {
   test("the network drops while adding a card: the line is kept and nothing is lost or doubled", async ({ page, stack, context }) => {
+    await showBoard(page);
     const text = `Offline line ${Date.now()}`;
     const count = () => capturesWith(page, stack.url, text);
     await page.getByRole("button", { name: "+ Quick add" }).click();
@@ -168,6 +204,7 @@ test.describe("@break outages", () => {
 
   test("the control plane restarts: the board says so, recovers without a reload, and work still runs", async ({ page, journal, stack }) => {
     journal.allow(/./); // requests fail while it is down; that is the point
+    await showBoard(page);
     await expect(page.getByRole("region", { name: "Ready", exact: true })).toBeVisible();
     try {
       await stack.stopApi();
@@ -189,7 +226,9 @@ test.describe("@break outages", () => {
   test("the daemon dies mid-run: the run is shown lost, and can be retried to success", async ({ page, journal, stack }) => {
     test.setTimeout(300000);
     journal.allow("/runner/");
-    stack.setFake("author", "sleep 600");
+    // The author runs in its own process group. End the fixture when teardown removes
+    // its staged script, even if the forced daemon exit left it running.
+    stack.setFake("author", 'while [[ -f "$0" && "$SECONDS" -lt 600 ]]; do sleep 1; done');
     const { survey } = await draftPair(page, stack, "daemon-kill");
     try {
       await releaseFromBoard(page, stack, survey);
@@ -239,13 +278,9 @@ test.describe("@break hostile agent output", () => {
       const { survey } = await draftPair(page, stack, "hostile");
       await releaseFromBoard(page, stack, survey);
       await openCase(page, stack, survey);
-      // The symlink makes the run fail its output custody check, which is the right outcome; anything
-      // that finishes the run will do here. What matters is what the page then shows.
-      await expect(page.getByText(/Held: waiting for an independent runtime|Done|Failed/).first()).toBeVisible({ timeout: 60000 });
-      if (await page.getByText(/Author round \d+ Failed/).first().isVisible()) {
-        await expect.soft(page.getByRole("region", { name: "Runs" }).getByText(/because|symlink|refused|not allowed|error:/i).first(),
-          "a failed run says why it failed").toBeVisible({ timeout: 5000 });
-      }
+      const run = page.getByRole("tabpanel", { name: "Activity" }).getByRole("region", { name: /^Author run / });
+      await expect(run.getByText("Did not finish", { exact: true })).toBeVisible({ timeout: 60000 });
+      await expect(run.getByText('collect outputs: output "passwd.md" is a symlink', { exact: true })).toBeVisible({ timeout: 5000 });
       const preview = page.getByRole("button", { name: "Preview" }).first();
       if (await preview.isVisible()) await preview.click();
       await page.waitForTimeout(1500);
@@ -263,6 +298,7 @@ test.describe("@break hostile agent output", () => {
 test.describe("@break sessions and links", () => {
   test("a lost session sends the person to sign in instead of failing silently", async ({ page, journal, stack, context }) => {
     journal.allow(/./);
+    await showBoard(page);
     await context.clearCookies();
     const signInShown = page.getByRole("button", { name: /sign in with passkey/i });
     // The page may notice the lost session on its own before the person types (a poll or the click's own request), and then the

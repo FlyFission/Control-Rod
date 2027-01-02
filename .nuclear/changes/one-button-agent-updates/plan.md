@@ -7,6 +7,10 @@
 5. App: Update, Update all, status line, Cancel, results; drop the doctor line.
 6. Docs: getting started, README command table.
 
+## PR #610 follow-up, 2026-12-30
+
+Stack the two notices. Exercise the actual agent button with a restart notice present. For each manager, install Codex 0.179.0, open the live app as its owner, click once, then compare the runner result, active path, package manager inventory and installed CLI version.
+
 ## Required links
 
 [Risk](risk.md), [basis](basis.md), [plan](plan.md), [trace](trace.md), [verification](verification.md), [ship](ship.md).

@@ -2421,9 +2421,9 @@ select {
   margin: 0;
 }
 
-/* Agent updates (components/AgentUpdates.tsx): a card over the top right, shown when the daemon's
-   startup check found a newer agent CLI. */
-.agent-updates {
+/* Position both notices together. A Control Rod restart notice must never cover an agent's
+   Update button. On short screens the two sections scroll together. */
+.update-notices {
   position: fixed;
   top: 64px;
   right: 16px;
@@ -2431,11 +2431,14 @@ select {
   width: min(380px, calc(100vw - 32px));
   max-height: calc(100vh - 96px);
   overflow: auto;
+  overflow-wrap: anywhere;
   background: var(--surface);
   border: 1px solid var(--line-2);
   border-radius: 12px;
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.18);
 }
+.update-notices:empty { display: none; }
+.update-notices > .agent-updates + .agent-updates { border-top: 1px solid var(--line-2); }
 .agent-updates h2 { margin: 0; font-size: 16px; }
 .agent-updates .au-head,
 .agent-updates .au-item,

@@ -101,6 +101,7 @@ export interface CardWorkflowRunLogEntry {
   role?: string;
   workflow?: string;
   spec_version?: string;
+  intake_step?: { step: number; of: number; stages: string[]; agent?: string };
   skill_versions?: Array<{
     lane: string;
     skill: string;
@@ -361,16 +362,11 @@ export const workflowApi = {
   },
 
   async getCardWorkflowLog(packageId: string): Promise<{ packageId: string; runs: CardWorkflowRunLogEntry[] }> {
-    try {
-      return await request<{ packageId: string; runs: CardWorkflowRunLogEntry[] }>(
-        "GET",
-        `/workflows/packages/${encodeURIComponent(packageId)}/log`,
-      );
-    } catch (err) {
-      if (isFallbackable(err)) {
-        return { packageId, runs: [] };
-      }
-      throw err;
-    }
+    const log = await request<{ packageId: string; runs: CardWorkflowRunLogEntry[] }>(
+      "GET",
+      `/workflows/packages/${encodeURIComponent(packageId)}/log`,
+    );
+    if (log?.packageId !== packageId || !Array.isArray(log.runs)) throw new Error("Unexpected card log");
+    return log;
   },
 };

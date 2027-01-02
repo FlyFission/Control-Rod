@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { CHOICES_GUIDE, CONFIRMED_PLAN_SECTION, QUESTION_GUIDE } from "../src/questions.js";
 import { tmpdir } from "node:os";
@@ -523,16 +524,130 @@ describe("a workflow picked for one card", () => {
       expect(cards).toEqual([expect.stringMatching(/-RELAY1$/)]);
 
       // A step that hands nothing on fails where the person can see it, and starts nothing after it.
-      const empty = (await asOwner("POST", "/captures", { lane: "internal", text: "Nothing to hand on" })).json() as { id: string };
-      const silent = await claimFor(empty.id, ["codex", "fake"]);
-      await asDaemon(`/runner/runs/${silent.run.id}/complete`, { status: "succeeded", outputs: [] });
-      const runs = (await h.db.query<{ status: string; body: { error?: string } }>("select status, body from runs where package_id = $1", [empty.id])).rows;
-      expect(runs.map((r) => r.status)).toEqual(["failed"]);
-      expect(runs[0]!.body.error).toContain("Brainstorm wrote nothing to hand on");
+      for (const outputs of [[], [{ name: "package.json", content_base64: b64("{}") }], [{ name: "notes.md", content_base64: b64("  \n") }]]) {
+        const empty = (await asOwner("POST", "/captures", { lane: "internal", text: "Nothing to hand on" })).json() as { id: string };
+        const silent = await claimFor(empty.id, ["codex", "fake"]);
+        await asDaemon(`/runner/runs/${silent.run.id}/complete`, { status: "succeeded", outputs });
+        const runs = (await h.db.query<{ status: string; body: { error?: string } }>("select status, body from runs where package_id = $1", [empty.id])).rows;
+        expect(runs.map((r) => r.status)).toEqual(["failed"]);
+        expect(runs[0]!.body.error).toContain("Brainstorm wrote nothing to hand on");
+      }
     } finally {
       await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
     }
   });
+
+  async function withPlanningNotes(check: (id: string, first: string, org: string, spec: ReturnType<typeof buildPresetSpec>) => Promise<void>, steps: 2 | 3 = 2) {
+    const cap = await asOwner("POST", "/captures", { lane: "internal", text: 'Review a saved plan\n```attachment name="plan.txt" encoding="base64"\nYQ==\n```' });
+    expect(cap.statusCode, cap.body).toBe(201);
+    const id = cap.json().id as string;
+    const org = await orgOf("capture", id);
+    const spec = buildPresetSpec("superpowers", "light", buildCatalog(root));
+    spec.stages.find((s) => s.id === "brainstorm")!.agent = "codex";
+    spec.stages.find((s) => s.id === "plan")!.agent = "fake";
+    if (steps === 3) spec.stages.splice(2, 0, {
+      id: "reconcile", label: "Reconcile", role: "custom", built: true, agent: "codex", allowFallback: true, skills: [],
+    });
+    await h.admin.query(
+      "insert into workflow_specs (scope_kind, scope_id, org_id, schema_version, body) values ('default', 'default', $1, $2, $3)",
+      [org, spec.schema_version, spec],
+    );
+    try {
+      const first = await claimFor(id, ["codex", "fake"]);
+      const done = await asDaemon(`/runner/runs/${first.run.id}/complete`, {
+        status: "succeeded", outputs: [{ name: "notes.md", content_base64: b64("first draft") }],
+      });
+      expect(done.statusCode, done.body).toBeLessThan(300);
+      await check(id, first.run.id, org, spec);
+    } finally {
+      await h.admin.query("delete from workflow_specs where org_id = $1 and scope_kind = 'default'", [org]);
+    }
+  }
+
+  it("retries only the failed step, once for two clicks, and records which notes it resumed from", async () => {
+    await withPlanningNotes(async (id, first, org, spec) => {
+      const failed = await claimFor(id, ["codex", "fake"]);
+      await finish(failed);
+      const retry = () => asOwner("POST", `/packages/${id}/runs/${failed.run.id}/requeue`);
+      const [a, b] = await Promise.all([retry(), retry()]);
+      expect(a.statusCode, a.body).toBe(201);
+      expect(b.json()).toMatchObject({ id: a.json().id, round: 2 });
+      // Saving a display-only change must not invalidate the handoff.
+      await h.admin.query("update workflow_specs set body = $2 where org_id = $1 and scope_kind = 'default'", [org, { ...spec, name: "Renamed" }]);
+      const resumed = await claimFor(id, ["codex", "fake"]);
+      expect(resumed.run).toMatchObject({ id: a.json().id, round: 2 });
+      expect(input(resumed, "earlier/1/notes.md")).toBe("first draft");
+      expect((await workflowEvents(resumed.run.id))[0]).toMatchObject({ planning_checkpoint: { resumed_from: [first] } });
+      const done = await asDaemon(`/runner/runs/${resumed.run.id}/complete`, {
+        status: "succeeded", outputs: [{ name: "packages/a.json", content_base64: b64(JSON.stringify(draft("RESUME1"))) }],
+      });
+      expect(done.statusCode, done.body).toBeLessThan(300);
+      expect((await h.db.query("select id from packages where capture_id = $1", [id])).rows).toHaveLength(1);
+      expect((await h.db.query("select round from runs where package_id = $1 order by round", [id])).rows.map((r) => r.round)).toEqual([1, 2, 2]);
+    });
+  });
+
+  it("checks the full chain when retrying the third step, even if storage and the receipt agree", async () => {
+    await withPlanningNotes(async (id, first) => {
+      const second = await claimFor(id, ["codex", "fake"]);
+      const done = await asDaemon(`/runner/runs/${second.run.id}/complete`, {
+        status: "succeeded", outputs: [{ name: "notes.md", content_base64: b64("revised draft") }],
+      });
+      expect(done.statusCode, done.body).toBeLessThan(300);
+      const third = await claimFor(id, ["codex", "fake"]);
+      expect(input(third, "earlier/1/notes.md")).toBe("first draft");
+      expect(input(third, "earlier/2/notes.md")).toBe("revised draft");
+      expect((await workflowEvents(third.run.id))[0]).toMatchObject({ planning_checkpoint: { resumed_from: [first, second.run.id] } });
+      await finish(third);
+      const retry = await asOwner("POST", `/packages/${id}/runs/${third.run.id}/requeue`);
+      expect(retry.statusCode, retry.body).toBe(201);
+
+      // Replace both mutable copies after requeue. The append-only completion still records the original.
+      const bytes = Buffer.from("substituted draft");
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      await h.admin.query("update outputs set bytes = $2, sha256 = $3 where run_id = $1", [first, bytes, hash]);
+      await h.admin.query("update runs set receipt = jsonb_set(receipt, '{outputs,0,digest,value}', to_jsonb($2::text)) where id = $1", [first, hash]);
+      expect(await claim(["codex", "fake"])).toBeNull();
+      const held = await h.admin.query("select status, body from runs where id = $1", [retry.json().id]);
+      expect(held.rows[0]).toMatchObject({ status: "failed", body: { error: expect.stringMatching(/checkpoint for step 1/i) } });
+    }, 3);
+  });
+
+  it.each(["collapsed", "new agent", "different request", "changed attachment", "missing notes", "changed bytes", "missing receipt"])(
+    "holds the next planner before dispatch on a broken checkpoint (%s)", async (problem) => {
+      await withPlanningNotes(async (id, first, org, spec) => {
+        const save = (body: typeof spec) => h.admin.query("update workflow_specs set body = $2 where org_id = $1 and scope_kind = 'default'", [org, body]);
+        if (problem === "collapsed" || problem === "new agent") {
+          const changed = structuredClone(spec);
+          changed.stages.find((s) => s.id === "brainstorm")!.agent = problem === "collapsed" ? "fake" : "claude";
+          await save(changed);
+        } else if (problem === "different request") {
+          await h.admin.query("update captures set body = body || $2::jsonb where id = $1", [id, { text: "a different request" }]);
+        } else if (problem === "changed attachment") {
+          await h.admin.query("update attachments set bytes = $2 where capture_id = $1", [id, Buffer.from("b")]);
+        } else if (problem === "missing notes") {
+          await h.admin.query("delete from outputs where run_id = $1", [first]);
+        } else if (problem === "changed bytes") {
+          await h.admin.query("update outputs set bytes = $2 where run_id = $1", [first, Buffer.from("other notes")]);
+        } else {
+          await h.admin.query("update runs set receipt = null where id = $1", [first]);
+        }
+        expect(await claim(["codex", "fake", "claude"])).toBeNull();
+        const held = (await h.admin.query("select id, status, body from runs where package_id = $1 and round = 2", [id])).rows[0]!;
+        expect(held.status).toBe("failed");
+        expect(held.body.error).toMatch(/planning checkpoint/i);
+        expect((await h.db.query("select id from packages where capture_id = $1", [id])).rows).toHaveLength(0);
+        if (problem === "collapsed") {
+          await save(spec);
+          const retry = await asOwner("POST", `/packages/${id}/runs/${held.id}/requeue`);
+          expect(retry.statusCode, retry.body).toBe(201);
+          const restored = await claimFor(id, ["codex", "fake"]);
+          expect(input(restored, "earlier/1/notes.md")).toBe("first draft");
+          await finish(restored);
+        }
+      });
+    },
+  );
 
   it("ships an add-on pack's skill files, checked against its manifest, when a saved workflow places one", async () => {
     const id = await releasedPackage("ADDON1");

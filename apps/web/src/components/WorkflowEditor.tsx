@@ -1,6 +1,6 @@
 import "./workflow.css";
 import { QueryClientContext } from "@tanstack/react-query";
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState, useRef, useLayoutEffect } from "react";
 import { api } from "../api/client.js";
 import type { CheckIn, SigningSteps, WorkPackage } from "../api/types.js";
 import { CHECK_IN_CHOICES, type AgentRow } from "../lib/agents.js";
@@ -11,7 +11,7 @@ import { spineOf } from "../lib/councilLayout.js";
 import { DEFAULT_DRILL_SCENARIO, simulateCouncilDrill, type DrillScenario } from "../lib/drillSimulator.js";
 import type { ParsedSkillDraft } from "../lib/skillPorting.js";
 import { WORKFLOWS, WORKFLOW_LABEL, type Workflow } from "../lib/workflow.js";
-import { workflowApi, type CardWorkflowRunLogEntry, type WorkflowScope } from "../lib/workflowApi.js";
+import { workflowApi, type WorkflowScope } from "../lib/workflowApi.js";
 import { describeWorkflowInForce, type WorkflowInForce } from "../lib/workflowInForce.js";
 import {
   addImportedRepoLane,
@@ -46,6 +46,8 @@ import {
   type WorkflowLaneSpec,
   type WorkflowSpecV1,
 } from "../lib/workflowSpec.js";
+import { WorkflowRunPreview } from "./WorkflowRunPreview.js";
+import { CardRunLog } from "./CardRunLog.js";
 import { AgentTray } from "./AgentTray.js";
 import { AnnunciatorStrip } from "./AnnunciatorStrip.js";
 import type { LiveStationBadge } from "./FlowCanvas.js";
@@ -127,6 +129,8 @@ export interface WorkflowEditorProps {
   projectId?: string;
   projectName?: string;
   signingSteps?: SigningSteps;
+  practice?: boolean;
+  planningSeat?: string | null;
   initialSpec?: WorkflowSpecV1;
   onSaveSpec?: (spec: WorkflowSpecV1) => Promise<void>;
 }
@@ -138,12 +142,16 @@ export function WorkflowEditor({
   projectId,
   projectName,
   signingSteps,
+  practice = false,
+  planningSeat = null,
   initialSpec,
   onSaveSpec,
 }: WorkflowEditorProps) {
   const [spec, setSpec] = useState<WorkflowSpecV1>(
     () => initialSpec ?? buildPresetSpec("superpowers", "light", initialCheckIn),
   );
+  const latest = useRef(spec);
+  useLayoutEffect(() => { latest.current = spec; }, [spec]);
   const [historyPast, setHistoryPast] = useState<WorkflowSpecV1[]>([]);
   const [historyFuture, setHistoryFuture] = useState<WorkflowSpecV1[]>([]);
   const [view, setView] = useState<EditorView>("editor");
@@ -162,26 +170,20 @@ export function WorkflowEditor({
   const [liveLoading, setLiveLoading] = useState(false);
   const [liveRefreshTick, setLiveRefreshTick] = useState(0);
   const [drillScenario, setDrillScenario] = useState<DrillScenario>(DEFAULT_DRILL_SCENARIO);
+  const [loadingSpec, setLoadingSpec] = useState(!initialSpec);
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [checkingLaneId, setCheckingLaneId] = useState<string | null>(null);
   const [laneStatus, setLaneStatus] = useState<string | null>(null);
-  const [cardRuns, setCardRuns] = useState<CardWorkflowRunLogEntry[]>([]);
   const [inForce, setInForce] = useState<WorkflowInForce | null>(null);
-  const [baseline, setBaseline] = useState<string | null>(() => (initialSpec ? JSON.stringify(initialSpec) : null));
+  const [baseline, setBaseline] = useState<WorkflowSpecV1 | null>(initialSpec ?? null);
   const queryClient = useContext(QueryClientContext);
   const drillEnabled = pfdMode === "drill";
 
-  const scopeTarget: WorkflowScope = useMemo(
-    () =>
-      packageId
-        ? { scope: "package", id: packageId }
-        : projectId
-          ? { scope: "project", id: projectId }
-          : { scope: "default", id: "default" },
-    [packageId, projectId],
-  );
+  const scope = packageId ? "package" : projectId ? "project" : "default";
+  const scopeId = packageId || projectId || "default";
+  const scopeTarget = useMemo<WorkflowScope>(() => ({ scope, id: scopeId }), [scope, scopeId]);
 
   useEffect(() => {
     if (initialSpec) return;
@@ -190,42 +192,37 @@ export function WorkflowEditor({
       .getSpec(scopeTarget)
       .then(async (res) => {
         if (!active) return;
-        let current = res.spec;
+        setLoadingSpec(false);
+        const current = res.spec;
         if (!res.offline) {
           setSpec(current);
           setHistoryPast([]);
           setHistoryFuture([]);
-          setBaseline(JSON.stringify(current));
-          setInForce(describeWorkflowInForce(res, scopeTarget.scope === "default" ? "default" : "project"));
+          setBaseline(current);
+          setInForce(describeWorkflowInForce(res, scopeTarget.scope));
         }
         if (!res.offline && current.lanes.some((l) => l.enabled && l.updatePolicy === "auto")) {
-          const check = await workflowApi.checkLaneUpdates(undefined, scopeTarget, current);
+          // Scoped lane operations can persist the entire submitted draft. Keep them
+          // unscoped so only Save as my workflow writes the editor's spec.
+          const check = await workflowApi.checkLaneUpdates(undefined, undefined, current);
           if (!active) return;
           const changed = (check.results ?? []).filter(
             (r) => r.status === "updated" || r.status === "conflict_paused",
           );
           if (check.spec && changed.length > 0) {
-            current = check.spec;
-            setSpec(current);
-            setLaneStatus(changed.map((c) => `${c.laneId}: ${c.summary}`).join(" · "));
+            const updated = check.spec;
+            setSpec(draft => draft === current ? updated : draft);
+            if (latest.current === current) setLaneStatus(changed.map((c) => `${c.laneId}: ${c.summary}`).join(" · "));
           }
         }
       })
       .catch(() => {
-        // Keep local default preset if API is unreachable
+        if (active) setLoadingSpec(false);
       });
-    if (packageId) {
-      workflowApi
-        .getCardWorkflowLog(packageId)
-        .then((log) => {
-          if (active) setCardRuns(log.runs);
-        })
-        .catch(() => {});
-    }
     return () => {
       active = false;
     };
-  }, [scopeTarget, packageId, initialSpec]);
+  }, [scopeTarget, initialSpec]);
 
   useEffect(() => {
     if (view !== "council" || pfdMode !== "live") return;
@@ -273,6 +270,7 @@ export function WorkflowEditor({
     };
   }, [councilFlow, pfdStreamFilter]);
   const validation = useMemo(() => validateWorkflowSpec(spec, council), [spec, council]);
+  const unsaved = baseline !== null && JSON.stringify(spec) !== JSON.stringify(baseline);
   const skillNotes = validation.warnings.filter((w) => w.code === "SKILL_NEED_UNMET");
   const warnings = validation.warnings.filter((w) => w.code !== "SKILL_NEED_UNMET");
 
@@ -477,15 +475,15 @@ export function WorkflowEditor({
     try {
       if (onSaveSpec) {
         await onSaveSpec(spec);
-        setBaseline(JSON.stringify(spec));
+        setBaseline(spec);
       } else {
         const res = await workflowApi.saveSpec(spec, scopeTarget);
         if (res.offline) {
           setSaveError("Not saved: Control Rod did not answer, so runs still follow the workflow they did. Is it still running?");
           return;
         }
-        setSpec(res.spec);
-        setBaseline(JSON.stringify(res.spec));
+        setSpec(draft => draft === spec ? res.spec : draft);
+        setBaseline(res.spec);
       }
       setInForce({
         name: spec.name,
@@ -493,16 +491,11 @@ export function WorkflowEditor({
         from: packageId ? "saved for this card" : projectId ? "saved for this project" : "your default, saved for every project",
       });
       void queryClient?.invalidateQueries({ queryKey: ["workflow-in-force"] });
-      setSaveStatus(
-        `${
-          packageId
-            ? `Saved workflow for card ${packageId}.`
-            : projectName
-              ? `Saved workflow for ${projectName}.`
-              : "Saved as your default workflow."
-        } Every run that starts from now on ${
-          packageId ? "on this card" : projectName ? `in ${projectName}` : "in a project without its own workflow"
-        } follows it, on new cards and on cards already on the board, except a card with a workflow picked for it.`,
+      const saved = projectName ? `Saved workflow for ${projectName}.` : "Saved as your default workflow.";
+      const where = projectName ? `in ${projectName}` : "in a project without its own workflow";
+      setSaveStatus(packageId
+        ? `Saved workflow for card ${packageId}. Applies to future author and check runs.`
+        : `${saved} Every run that starts from now on ${where} follows it, except cards with their own workflow.`,
       );
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : "Could not save workflow.");
@@ -511,17 +504,25 @@ export function WorkflowEditor({
     }
   };
 
+  const changedDuringRequest = () => {
+    if (latest.current === spec) return false;
+    setLaneStatus("Your draft changed. Try the lane action again to apply it to your latest edits.");
+    return true;
+  };
+
   const handleCheckUpdates = async (laneId: string) => {
     setCheckingLaneId(laneId);
     setLaneStatus(null);
     try {
-      const res = await workflowApi.checkLaneUpdates(laneId, scopeTarget, spec);
+      const res = await workflowApi.checkLaneUpdates(laneId, undefined, spec);
+      if (changedDuringRequest()) return;
       if (res.spec) {
-        setSpec(res.spec);
+        const updated = res.spec;
+        mutateSpec(cur => cur === spec ? updated : cur);
         const summary = res.results?.find((r) => r.laneId === laneId)?.summary;
         setLaneStatus(summary ?? `Checked updates for ${laneId}.`);
       } else if (res.upstream) {
-        mutateSpec((cur) => applyUpstreamCheck(cur, laneId, res.upstream!));
+        mutateSpec(cur => cur === spec ? applyUpstreamCheck(cur, laneId, res.upstream!) : cur);
         setLaneStatus(`Upstream changes retrieved for ${laneId}.`);
       } else {
         setLaneStatus(`${laneId} is up to date.`);
@@ -535,25 +536,25 @@ export function WorkflowEditor({
 
   const handleResolveConflict = async (laneId: string, resolutions: Record<string, ConflictChoice>) => {
     const nextSpec = resolveLaneConflict(spec, laneId, resolutions);
-    setSpec(nextSpec);
     try {
-      const res = await workflowApi.resolveLaneConflict(laneId, resolutions, scopeTarget, spec);
-      if (res.spec) setSpec(res.spec);
-      setLaneStatus(`Conflicts resolved for ${laneId}.`);
+      const res = await workflowApi.resolveLaneConflict(laneId, resolutions, undefined, spec);
+      if (changedDuringRequest()) return;
+      mutateSpec(cur => cur === spec ? res.spec ?? nextSpec : cur);
+      setLaneStatus(`Conflict resolution prepared for ${laneId}. Review the draft before saving.`);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : `Could not persist conflict resolution for ${laneId}.`);
+      setSaveError(err instanceof Error ? err.message : `Could not prepare conflict resolution for ${laneId}.`);
     }
   };
 
   const handleRollback = async (laneId: string) => {
     const nextSpec = rollbackLane(spec, laneId);
-    setSpec(nextSpec);
     try {
-      const res = await workflowApi.rollbackLane(laneId, undefined, scopeTarget, spec);
-      if (res.spec) setSpec(res.spec);
-      setLaneStatus(`Rolled back ${laneId} to previous version.`);
+      const res = await workflowApi.rollbackLane(laneId, undefined, undefined, spec);
+      if (changedDuringRequest()) return;
+      mutateSpec(cur => cur === spec ? res.spec ?? nextSpec : cur);
+      setLaneStatus(`Rollback prepared for ${laneId}. Review the draft before saving.`);
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : `Could not persist rollback for ${laneId}.`);
+      setSaveError(err instanceof Error ? err.message : `Could not prepare rollback for ${laneId}.`);
     }
   };
 
@@ -562,6 +563,8 @@ export function WorkflowEditor({
     mutateSpec((cur) => addImportedRepoLane(cur, res.lane));
     setLaneStatus(`Imported swim lane ${res.lane.name}.`);
   };
+
+  if (loadingSpec) return <p className="muted" role="status">Loading workflow…</p>;
 
   return (
     <div className="wfe">
@@ -706,8 +709,8 @@ export function WorkflowEditor({
         </div>
       </details>
 
+      {!baseline && <p className="wfe-in-force">Saved workflow unavailable. Showing a local draft.</p>}
       {(() => {
-        const unsaved = baseline !== null && JSON.stringify(spec) !== baseline;
         const where = packageId ? "this card" : projectName ?? "this project";
         if (unsaved) {
           return (
@@ -718,6 +721,9 @@ export function WorkflowEditor({
           );
         }
         if (!inForce) return null;
+        if (packageId && inForce.from === "saved for this card") {
+          return <p className="wfe-in-force"><strong>In force:</strong> {inForce.name}, saved for this card. Applies to future author and check runs.</p>;
+        }
         if (inForce.saved) {
           return (
             <p className="wfe-in-force" data-state="saved">
@@ -735,9 +741,10 @@ export function WorkflowEditor({
         );
       })()}
 
+      <WorkflowRunPreview spec={spec} before={unsaved ? baseline : null} rows={rows} practice={practice} seat={planningSeat} card={!!packageId} />
       <CouncilStrip flow={councilFlow} />
 
-      {saveStatus && (
+      {saveStatus && !unsaved && (
         <p className="wfe-banner wfe-banner-ok" role="status">
           {saveStatus}
         </p>
@@ -1040,47 +1047,7 @@ export function WorkflowEditor({
         />
       )}
 
-      {packageId && (
-        <section className="wfe-lanes" aria-label="Recorded card skill versions">
-          <div className="wfe-lanes-head">
-            <div>
-              <h2 className="wfe-lanes-title">Card run log</h2>
-              <p className="wfe-tray-hint">
-                Every run on card {packageId} records the exact skill versions, commits, and digests used.
-              </p>
-            </div>
-          </div>
-          {cardRuns.length === 0 ? (
-            <p className="muted small">No runs recorded for this card yet.</p>
-          ) : (
-            <ul className="wfe-diff-list">
-              {cardRuns.map((entry) => (
-                <li key={entry.eventId} className="wfe-lane">
-                  <div className="wfe-lane-meta">
-                    <strong>{entry.role ?? "run"}</strong>
-                    <span>{entry.workflow ?? "workflow"}</span>
-                    {entry.spec_version && <span className="mono">spec v{entry.spec_version}</span>}
-                    <span>{entry.at}</span>
-                    {entry.nuclear_lane_modified?.modified && (
-                      <span className="wfe-pill wfe-pill-amber">Nuclear lane modified</span>
-                    )}
-                  </div>
-                  {entry.skill_versions && entry.skill_versions.length > 0 && (
-                    <div className="wfe-lane-meta">
-                      {entry.skill_versions.map((sv, i) => (
-                        <span key={`${sv.lane}-${sv.skill}-${i}`} className="wfe-pill">
-                          {sv.lane}:{sv.skill} @ {sv.commit.slice(0, 7)}
-                          {sv.agent ? ` (${sv.agent})` : ""}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+      {packageId && <CardRunLog key={packageId} packageId={packageId} />}
     </div>
   );
 }

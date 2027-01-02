@@ -881,8 +881,12 @@ function WorkspaceShell({ session, children }: { session: Session; children: Rea
 
   const workspace = (
       <div className="main">
-        {!phoneChat && !chatRail && <AgentUpdates />}
-        {!phoneChat && !chatRail && <UpdateNotice />}
+        {!phoneChat && !chatRail && (
+          <div className="update-notices">
+            <AgentUpdates />
+            <UpdateNotice />
+          </div>
+        )}
         <header className="topbar">
           {phone && !phoneChat && (
             <div className="phone-top">

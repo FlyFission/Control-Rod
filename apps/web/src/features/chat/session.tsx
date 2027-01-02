@@ -1,11 +1,13 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { ApiError, explain } from "../../api/client.js";
 import { sessionGeneration, stillCurrent } from "../../lib/session.js";
+import { WorkspaceProjectUser } from "../../lib/projects.js";
+import { rememberThread, stillSelected, useThreadSpace, type Space, type Origin } from "./threads.js";
 import { pictureUrl } from "./attach.js";
 import type { Mode } from "./seats.js";
-import { chat, stream, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
+import { chat, resumeTurn, stream, type ChatEvent, type Depth, type Picture, type Question, type Source, type Turn } from "./client.js";
 
 /** What the assistants may look into. */
 export type About = { id: string; name: string };
@@ -16,17 +18,48 @@ const modeOf = (depth: Depth): Mode => depth === "council" || depth === "deep" ?
 export const running = (t: Turn) => t.state === "running" || t.state === "pending";
 export const threadKey = (id: string) => ["chat", "thread", id];
 
+// A focus refresh can replace the viewer. Wait for it before sending a saved ID.
+export function sessionRefresh(qc: QueryClient) {
+  const session = qc.getQueryCache().find({ queryKey: ["session"], exact: true });
+  return session?.state.fetchStatus === "fetching" ? session.promise : undefined;
+}
+
 interface Run {
   readback?: { consumed: boolean };
   thread: string;
+  projectScope: string | undefined;
+  draftScope?: string;
+  unsavedLink?: boolean;
   turn: Turn;
   status: string;
   stopping: boolean;
   error?: string;
   disconnected?: boolean;
+  /** Waiting for evidence of work after a stream break or the end of the last active reply. */
+  awaitingEvent?: boolean;
   /** What each assistant is doing right now. */
   steps?: Record<string, string>;
   retryDraft?: Draft;
+}
+
+// Only events since this connection's snapshot can confirm a seat is still working.
+function activity(r: Run, liveSeats: Set<string>, event: ChatEvent) {
+  if (event.kind !== "reply" && event.kind !== "stage" && event.kind !== "look" && event.kind !== "delta") return;
+  if (event.seat === undefined) {
+    r.awaitingEvent = false;
+    r.status = event.kind === "delta" ? "Writing" : event.text;
+    return;
+  }
+  const ended = event.kind === "reply" && event.state !== "running";
+  if (ended) liveSeats.delete(event.seat);
+  else liveSeats.add(event.seat);
+  const pending = r.turn.replies?.filter(reply => reply.state === "running") ?? [];
+  const active = pending.filter(reply => liveSeats.has(reply.seat));
+  r.awaitingEvent = ended && !active.length;
+  if (r.awaitingEvent) r.status = pending.length ? "Reconnecting" : "Waiting for the result";
+  else if (active.length) r.status = "Waiting for " + active.map(reply => reply.name).join(", ");
+  // A critique can look things up after the original answers have ended.
+  else r.status = event.kind === "delta" ? "Writing" : event.text;
 }
 
 // The observer lives above the route tree, so switching to Code leaves Stop available.
@@ -34,6 +67,9 @@ interface Run {
 function useChatRun() {
   const qc = useQueryClient();
   const router = useRouter();
+  const { space } = useThreadSpace();
+  const selected = useRef(space);
+  useLayoutEffect(() => { selected.current = space; }, [space]);
   const [view, setView] = useState<Run>();
   const active = useRef<Run | undefined>(undefined);
   const reader = useRef<AbortController | undefined>(undefined);
@@ -62,6 +98,7 @@ function useChatRun() {
         !running(r.turn) || running(saved)) return;
     reader.current?.abort();
     r.turn = saved;
+    r.status = saved.reason || "";
     r.stopping = false;
     delete r.disconnected;
     delete r.error;
@@ -95,7 +132,7 @@ function useChatRun() {
     }
   }
 
-  async function observe(r: Run) {
+  async function observe(r: Run, source: "start" | "resume" = "resume") {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -109,10 +146,38 @@ function useChatRun() {
     };
     delete r.disconnected;
     delete r.error;
-    r.status = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
+    const waiting = r.turn.lookup ? "Looking up the selected row" : "Waiting for " + (r.turn.model || "the answer");
+    r.awaitingEvent = source === "resume";
+    r.status = r.awaitingEvent ? "Reconnecting" : waiting;
     flush();
     for (let attempt = 0; current(); ++attempt) {
       try {
+        // A recovered ID and a previous stream cursor both precede possible replay.
+        // Take the saved content and cursor together before accepting new activity.
+        let canConfirm = source === "start" && attempt === 0;
+        if (!canConfirm) {
+          const refresh = sessionRefresh(qc);
+          if (refresh) await refresh;
+          if (!current()) return;
+          const saved = await resumeTurn(r.thread, r.turn, controller.signal);
+          if (!current()) return;
+          if (saved) {
+            if (!running(saved)) {
+              reconcile(r.thread, saved);
+              void qc.invalidateQueries({ queryKey: threadKey(r.thread) });
+              return;
+            }
+            r.turn = saved;
+            delete r.steps;
+            canConfirm = true;
+            flush();
+          }
+        }
+        // The session may also have started refreshing during the snapshot read.
+        const refresh = sessionRefresh(qc);
+        if (refresh) await refresh;
+        if (!current()) return;
+        const liveSeats = new Set<string>();
         await stream(r.turn.turnId, r.turn.seq, controller.signal, event => {
           if (!current()) return;
           const t = r.turn;
@@ -124,13 +189,13 @@ function useChatRun() {
             const next = { ...(known ?? { seat: event.seat, name: event.text, text: "" }), state: event.state, ...(failed ? { reason: event.text } : {}) };
             t.replies = known ? t.replies!.map(x => x === known ? next : x) : [...rest, next];
           }
+          if (canConfirm) activity(r, liveSeats, event);
           if (event.kind === "challenge") t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, challenge: event.text } : x);
           if (event.kind === "link" && !t.links?.some(l => l.url === event.link.url)) t.links = [...(t.links ?? []), event.link];
           if (event.kind === "look") {
             const name = event.seat === undefined ? undefined : t.replies?.find(x => x.seat === event.seat)?.name;
             t.looked = [...(t.looked ?? []), (name ? name + ": " : "") + event.text];
-            if (event.seat === undefined) r.status = event.text;
-            else r.steps = { ...r.steps, [event.seat]: event.text };
+            if (event.seat !== undefined) r.steps = { ...r.steps, [event.seat]: event.text };
           }
           if (event.kind === "delta" && event.seat !== undefined) {
             t.replies = (t.replies ?? []).map(x => x.seat === event.seat ? { ...x, text: x.text + event.text } : x);
@@ -140,12 +205,10 @@ function useChatRun() {
           if (event.kind === "delta") {
             const first = !t.answer;
             t.answer += event.text;
-            r.status = "Writing";
             if (first) flush();
             else frame ??= requestAnimationFrame(flush);
             return;
           }
-          if (event.kind === "stage" && event.seat === undefined) r.status = event.text;
           if (event.kind === "stage" && event.seat !== undefined) r.steps = { ...r.steps, [event.seat]: event.text };
           if (event.kind === "source" && !t.citations.some(c => c.id === event.citation.id)) t.citations = [...t.citations, event.citation];
           if (event.kind === "finished") {
@@ -168,6 +231,7 @@ function useChatRun() {
           qc.removeQueries({ queryKey: threadKey(r.thread) });
           return;
         }
+        r.awaitingEvent = true;
         r.disconnected = attempt >= 2;
         r.status = r.disconnected ? "Connection lost · Partial answer" : "Reconnecting";
         flush();
@@ -211,17 +275,18 @@ function useChatRun() {
 
   function resume(thread: string, turn: Turn) {
     if (sending() || active.current?.turn.turnId === turn.turnId) return;
-    const r = { thread, turn: { ...turn }, status: "Reconnecting", stopping: false };
+    const r = { thread, projectScope: space?.scope, turn: { ...turn }, status: "Reconnecting", stopping: false };
     active.current = r;
     void observe(r);
   }
 
-  async function submit(thread: string, question: Question, model: string, about?: About, read = false) {
+  async function submit(thread: string, question: Question, model: string, about?: About, read = false, location?: Space & { origin: Origin | undefined; draftScope: string; restoreDraft: () => void }) {
     if (sending() || active.current?.thread === thread && running(active.current.turn)) return;
     reader.current?.abort();
     const generation = sessionGeneration();
     const r: Run = {
-      thread, stopping: false, status: "Sending",
+      thread, projectScope: space?.scope, stopping: false, status: "Sending",
+      ...(!thread && location ? { draftScope: location.draftScope } : {}),
       ...(read ? { readback: { consumed: false } } : {}),
       turn: { turnId: "", model, question: question.question, parentTurnId: question.parentTurnId,
         answer: "", depth: question.depth, seq: 0, citations: [], state: "pending",
@@ -235,37 +300,48 @@ function useChatRun() {
     };
     active.current = r;
     const current = () => stillCurrent(generation) && active.current === r;
+    // Creation alone submits nothing. Stop must leave this draft in its
+    // original scope, even when creation fails or its response is lost.
+    function leftWorkspace() {
+      return location && (selected.current?.user !== location.user ||
+        selected.current.scope !== location.scope || !stillSelected(location));
+    }
+    function restoreUnsent() {
+      location?.restoreDraft();
+      active.current = undefined;
+      setView(undefined);
+    }
     paint(r);
     try {
       const requestKey = crypto.randomUUID();
       if (!thread) {
+        const start = router.state.location;
         const { id } = await chat.create();
         if (!current()) return;
+        if (r.stopping || leftWorkspace()) return restoreUnsent();
+        if (location && !rememberThread(location, id, location.origin)) r.unsavedLink = true;
         r.thread = id;
         // The conversation's own page opens next and must find this answer already on it.
         paint(r);
-        if (router.state.location.pathname === "/chat") {
+        if (start.pathname === "/chat" && router.state.location === start) {
           void router.navigate({ to: "/chat/$threadId", params: { threadId: id }, replace: true });
         }
-        if (r.stopping) {
-          r.turn.state = "cancelled";
-          r.stopping = false;
-          paint(r);
-          return;
-        }
       }
+      let recovered = false;
       const { turnId } = await chat.start(r.thread, { ...question, requestKey }).catch(error => {
         if (!current() || error instanceof ApiError && error.status < 500) throw error;
-        // A lost acknowledgement must never trigger a second generation.
+        // Recover the turn without resubmitting. Its ID alone says nothing about current activity.
+        recovered = true;
         return chat.attempt(r.thread, requestKey);
       });
       if (!current()) return;
       r.turn.turnId = turnId;
       if (r.stopping) void cancel(r);
       void qc.invalidateQueries({ queryKey: ["chat", "history"] });
-      void observe(r);
+      void observe(r, recovered ? "resume" : "start");
     } catch (error) {
       if (!current()) return;
+      if (!r.thread && (r.stopping || leftWorkspace())) return restoreUnsent();
       r.turn.state = "failed";
       r.stopping = false;
       if (!question.challengeOf) {
@@ -292,8 +368,10 @@ function useChatRun() {
 function useSession() {
   // The boot marker only permits a capability probe. The authenticated API still
   // decides which operations are available. Unmarked production pages stay silent.
-  const [probe] = useState(() => document.head.querySelector('meta[name="controlrod-chat"][content="enabled"]') !== null ||
+  const viewer = useContext(WorkspaceProjectUser);
+  const [marked] = useState(() => document.head.querySelector('meta[name="controlrod-chat"][content="enabled"]') !== null ||
     (import.meta.env.DEV && import.meta.env.VITE_CONTROLROD_CHAT === "1"));
+  const probe = !!viewer && marked;
   const caps = useQuery({
     queryKey: ["chat", "capabilities"], queryFn: chat.capabilities, retry: false,
     enabled: probe, staleTime: 60000,
@@ -309,16 +387,18 @@ function useSession() {
     [probe, refused, caps.data, caps.isPending, memory]);
 }
 const DestinationContext = createContext<ReturnType<typeof useSession> | null>(null);
-const Context = createContext<(ReturnType<typeof useSession> & { run: ReturnType<typeof useChatRun> }) | null>(null);
+const Context = createContext<(ReturnType<typeof useSession> & { run: ReturnType<typeof useChatRun>; setDeleted: (deleted: boolean) => void }) | null>(null);
 export const useDestinationMemory = () => useContext(DestinationContext);
 export const useChat = () => useContext(Context);
 
 export function ChatSession({ children }: { children: ReactNode }) {
   const value = useSession();
   const run = useChatRun();
+  const [deleted, setDeleted] = useState(false);
   // Avoid repainting the entire workspace and Code views for each answer fragment.
   return <DestinationContext.Provider value={value}>
-    <Context.Provider value={{ ...value, run }}>{children}</Context.Provider>
+    <Context.Provider value={{ ...value, run, setDeleted }}>{children}</Context.Provider>
+    {value.caps && <span className="sr-only" role="status">{deleted && "Chat deleted."}</span>}
   </DestinationContext.Provider>;
 }
 

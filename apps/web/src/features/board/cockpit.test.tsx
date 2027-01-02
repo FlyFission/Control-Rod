@@ -287,7 +287,7 @@ describe("the drawer, calm", () => {
 
 describe("the card's running line", () => {
   it("says what the run is doing from its label, or its role when it has none", () => {
-    expect(runLine(run({ status: "running", label: "Writing tests", started_at: "2026-11-24T09:00:00Z" }))).toEqual({ tone: "wait", text: "Writing tests", since: "2026-11-24T09:00:00Z" });
+    expect(runLine(run({ status: "running", label: "Writing tests", started_at: "2026-11-24T09:00:00Z" }))).toEqual({ tone: "wait", running: true, text: "Writing tests", since: "2026-11-24T09:00:00Z" });
     expect(runLine(run({ status: "running", started_at: "2026-11-24T09:00:00Z" })).text).toBe("Agent working");
     expect(runLine(run({ status: "running", role: "pre-check" })).text).toBe("Being checked");
     // A queued run is waiting, not running: no elapsed time.
@@ -309,7 +309,7 @@ describe("the card's running line", () => {
   it("draws the line, the elapsed time and a progress cue on a running card, and the agents' icons", async () => {
     const started = new Date(Date.now() - 12 * 60_000).toISOString();
     await renderPage(
-      <Card pkg={pkg({ id: "WP-9", title: "Running" })} kinds={["code"]} column="drafting" next={{ tone: "wait", text: "Writing tests", since: started }} runRunning author="claude" checker="codex" onOpen={() => {}} />,
+      <Card pkg={pkg({ id: "WP-9", title: "Running" })} kinds={["code"]} column="drafting" next={{ tone: "wait", running: true, text: "Writing tests", since: started }} author="claude" checker="codex" onOpen={() => {}} />,
     );
     const card = screen.getByRole("article");
     expect(within(card).getByText("Writing tests")).toBeTruthy();
@@ -335,7 +335,7 @@ describe("the card's running line", () => {
   });
 
   it("says a running run without a start time is running, not waiting", async () => {
-    await renderPage(<Card pkg={pkg({ id: "WP-8", title: "Running" })} kinds={["code"]} column="drafting" next={{ tone: "wait", text: "Being checked" }} runRunning onOpen={() => {}} />);
+    await renderPage(<Card pkg={pkg({ id: "WP-8", title: "Running" })} kinds={["code"]} column="drafting" next={{ tone: "wait", running: true, text: "Being checked" }} onOpen={() => {}} />);
     const card = screen.getByRole("article");
     expect(within(card).getByText("Being checked")).toBeTruthy();
     expect(within(card).queryByText(/Waiting/)).toBeNull();

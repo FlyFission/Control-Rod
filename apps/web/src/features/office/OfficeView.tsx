@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { liveFallback } from "../../lib/live.js";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMedia } from "../../lib/useMedia.js";
 import { api } from "../../api/client.js";
-import type { AgentFigure } from "../../api/types.js";
+import type { AgentFigure, ScramSummary } from "../../api/types.js";
 import { AgentCard } from "./AgentCard.js";
+import { CardLink } from "../../components/CardPanel.js";
+import { usePoolWork } from "./core/usePoolWork.js";
+import { inPool } from "./core/shift.js";
+import { CoreView, cardWords } from "./core/CoreView.js";
+import { type PlantDrawing, can3d, plantDrawing, setPlantDrawing } from "./core/can3d.js";
 import { Annunciator } from "./Annunciator.js";
 import { layoutOf } from "./contract.js";
 import { useScrams } from "./Scram.js";
@@ -29,6 +34,9 @@ import { seatFigures } from "./seat.js";
  * the annunciator, the reactor core and its rods, a lens that recolours figures, presenting mode, and
  * a card for the selected figure. The office themes (the standard office and the fifteen worlds,
  * plan task 4.9) are archived under Advanced, where choosing one shows the office layout again.
+ *
+ * Where the computer's graphics can carry it, the Plant is the 3D pool (core/CoreView.tsx) and this
+ * view's own page is its list; the flat drawing below takes over everywhere else.
  * Every state and cause comes from GET /office/figures and GET /scrams; nothing here guesses.
  */
 
@@ -84,6 +92,9 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number | undefined] {
  * a reading is not marked stale while its next refresh is in flight.
  */
 const REFRESH_MS = 30_000;
+const scopeOf = (holds: readonly ScramSummary[] | undefined) =>
+  JSON.stringify(holds?.map(({ scram }) => [scram.id, scram.scope, scram.project_id, scram.drill]));
+
 const OVERDUE_MS = REFRESH_MS + 10_000;
 /** How often the view checks for an overdue reading: so a reading is marked stale at most this long after OVERDUE_MS. */
 const TICK_MS = 10_000;
@@ -105,6 +116,22 @@ function useNow(stepMs = TICK_MS) {
   return now;
 }
 
+
+/** Only public scope crosses a presentation boundary, never reasons or runs. */
+function publicHolds(holds: readonly ScramSummary[]): ScramSummary[] {
+  return holds.map(({ scram: { id, org_id, scope, project_id, drill }, run_count }) => ({
+    scram: { id, org_id, scope, ...(project_id ? { project_id } : {}), ...(drill ? { drill } : {}) }, run_count,
+  }));
+}
+
+interface ModeRead {
+  member: string | undefined;
+  at: number;
+  holds: ScramSummary[];
+  failed: boolean;
+  inFlight: boolean;
+  pending: boolean;
+}
 
 export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {}) {
   const choices = archivedThemeChoices(drafts);
@@ -140,27 +167,97 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
   const [showEveryone, setShowEveryone] = useState(false);
   // The room whose "+N" stack or count plate was used: its figures are listed under the drawing.
   const [openRoom, setOpenRoom] = useState<string>();
-  const q = useQuery({ queryKey: ["office-figures", presenting], queryFn: () => api.officeFigures(presenting), refetchInterval: () => liveFallback(REFRESH_MS) });
-  // The same read the SCRAM banner makes (same key), so the rods and the banner never disagree.
+  // The 3D pool, by itself on a real graphics card or where someone chose it, until it fails.
+  const [drawing, setDrawing] = useState<PlantDrawing>(plantDrawing);
+  const [coreFailed, setCoreFailed] = useState(false);
+  const hasCore = isPlant && !coreFailed && can3d(drawing);
+  const client = useQueryClient();
   const scrams = useScrams(presenting);
-  const now = useNow();
+  const q = useQuery({
+    queryKey: hasCore ? ["office-figures", presenting, member] : ["office-figures", presenting],
+    enabled: !hasCore || !session.isPending,
+    queryFn: async () => {
+      // Capture the scope before sending the request. Completion order alone
+      // cannot distinguish an old response arriving after a new pull.
+      const status = client.getQueryData<{ scrams: ScramSummary[] }>(["scrams", presenting]);
+      const scope = scopeOf(status?.scrams);
+      const floor = await api.officeFigures(presenting);
+      return hasCore ? { ...floor, scope } : floor;
+    },
+    refetchInterval: () => liveFallback(REFRESH_MS),
+  });
+  const tick = useNow();
   const [measure, width] = useWidth();
   const [listChosen, setListChosen] = useState<boolean>();
   // An unmeasured width (no layout engine, as in tests) draws the plant.
   // Below LIST_BELOW the drawing would drop under its 0.8 zoom beside the card (design, section 10),
   // so the list shows whatever was picked; the pick is kept for when the drawing fits again.
+  const phone = useMedia("(max-width: 767px)");
   const fits = width === undefined || width >= LIST_BELOW;
   const showList = !fits || (listChosen ?? false);
-  // Below LIST_BELOW the Plant is not hidden: a compact scene (count plates, the core in view) shows above the list.
-  const showScene = isPlant && (!fits || !(listChosen ?? false));
+  // A narrow layout adds a compact scene automatically. Respect an explicit desktop List choice.
+  const showScene = isPlant && (!listChosen || (!fits && phone));
   const stack = width !== undefined && width < STAGE_MIN + CARD;
   // On a phone the Plant reads core, annunciator, then the list (screens.md, Plant phone row).
-  const phone = useMedia("(max-width: 767px)");
   const annunciatorAfterScene = phone && showScene && q.data !== undefined;
   // Why a lens cannot be chosen now: its own reason, or presenting, which shows no spend.
   const why = (l: (typeof LENSES)[number]) => l.unavailable ?? (presenting && l.id === "spend" ? "Spend is not shown while presenting." : undefined);
   const active = lensById(lens);
   const floor = q.data;
+  const { data: status, dataUpdatedAt: statusAt, refetch: refreshScrams } = scrams;
+  const [previous, setPrevious] = useState<ModeRead>();
+  const fallback = previous && previous.member === member && (previous.pending || scrams.isError) ? previous : undefined;
+  // Once a failed switch recovers, a later error belongs to the new reading.
+  useEffect(() => {
+    if (previous && !previous.pending && scrams.isSuccess) setPrevious(undefined);
+  }, [previous, scrams.isSuccess]);
+  const holds = useMemo(() => {
+    if (!fallback) return status?.scrams;
+    if (!status || statusAt < fallback.at) return fallback.holds;
+    // A response already in flight can add a warning, but cannot clear one
+    // learned since it began. Wait for the read started in the new mode.
+    const known = new Set(fallback.holds.map(({ scram }) => scram.id));
+    return [...fallback.holds, ...publicHolds(status.scrams.filter(({ scram }) => !known.has(scram.id)))];
+  }, [fallback, status, statusAt]);
+  useEffect(() => {
+    if (!previous) return;
+    if (previous.member !== member || !hasCore) {
+      setPrevious(undefined);
+      return;
+    }
+    if (!previous.pending) return;
+    // A cached destination can be fresh under staleTime but predate a pull.
+    // Join the mount fetch, or request one if the cache skipped it.
+    let active = true;
+    void (async () => {
+      if (previous.inFlight) await refreshScrams({ cancelRefetch: false });
+      if (!active) return;
+      const result = await refreshScrams({ cancelRefetch: false });
+      if (active) setPrevious(result.isSuccess ? undefined : { ...previous, pending: false });
+    })();
+    return () => { active = false; };
+  }, [previous, member, hasCore, refreshScrams]);
+  const needsCheck = hasCore && Boolean(holds?.length) && floor !== undefined && (!("scope" in floor) || floor.scope !== scopeOf(holds));
+  const { refetch: refreshFloor, dataUpdatedAt: floorAt } = q;
+  useEffect(() => {
+    if (needsCheck && !fallback && !q.isFetching && !q.isError) void refreshFloor({ cancelRefetch: false });
+  }, [needsCheck, fallback, q.isFetching, q.isError, refreshFloor]);
+  // A successful request can return an old snapshot. Use the source clock
+  // for its label and the local receipt clock for scheduling refreshes.
+  const generated = typeof floor?.generated_at === "string" ? Date.parse(floor.generated_at) : NaN;
+  const dated = Number.isFinite(generated);
+  const recent = dated && Math.abs(Math.max(tick, floorAt) - generated) <= OVERDUE_MS;
+  const currentFigures = !needsCheck && !fallback?.failed && !q.failureCount && !scrams.failureCount &&
+    !readOf(q, tick).failed && !readOf(scrams, tick).failed && recent &&
+    (!fallback || (tick - fallback.at <= OVERDUE_MS && scopeOf(holds) === scopeOf(status?.scrams))) &&
+    Boolean(status?.scrams.every((s) => !s.pulled_at || generated >= Date.parse(s.pulled_at)));
+  const work = usePoolWork(hasCore && !(q.isError && !floor), member, presenting, floor?.figures, holds, tick, currentFigures);
+  const now = work.through;
+  const extra = useMemo(() => {
+    if (!hasCore || !showList || presenting || !member) return [];
+    const listed = new Set(floor?.figures.map((f) => f.package_id));
+    return work.cards.filter((c) => c.isPackage && !listed.has(c.id) && inPool(c, work.shift, now));
+  }, [hasCore, showList, presenting, member, floor, work.cards, work.shift, now]);
   const exceptions = useMemo(() => exceptionsView(floor?.figures ?? [], showEveryone), [floor, showEveryone]);
   const projects = useMemo(() => portfolio(floor?.figures ?? []), [floor]);
   const groups = useMemo(() => causeGroups(floor?.figures ?? []), [floor]);
@@ -174,8 +271,37 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
     }
     return m;
   }, [floor]);
-  const floorRead = readOf(q, now);
+  const transport = readOf(q, now);
+  const floorRead = hasCore && floor
+    ? { data: floor, at: dated ? generated : 0, failed: transport.failed || q.failureCount > 0 || !recent }
+    : transport;
+  const floorNotice = hasCore && floor && floorRead.failed
+    ? dated ? `Plant reading as of ${new Date(generated).toLocaleString()}.` : "Plant reading time unavailable."
+    : undefined;
   const scramRead = readOf(scrams, now);
+  // Live invalidations can be quiet for longer than the instruments' freshness limit.
+  // Recheck overdue readings even with a connected stream, at most once per clock tick.
+  useEffect(() => {
+    if (!hasCore || document.hidden) return;
+    if (tick - statusAt > OVERDUE_MS) void refreshScrams({ cancelRefetch: false });
+    if (floorAt && tick - floorAt > OVERDUE_MS) void refreshFloor({ cancelRefetch: false });
+  }, [hasCore, tick, statusAt, floorAt, refreshScrams, refreshFloor]);
+  const lastRead = fallback?.at || scramRead.at;
+  const statusFailed = Boolean(fallback?.failed || scrams.isError || scrams.failureCount > 0 ||
+    (lastRead && now - lastRead > OVERDUE_MS));
+  const checkingScrams = !statusFailed && !lastRead;
+  const refreshing = !statusFailed && !checkingScrams && Boolean(fallback);
+  const scramWarning = statusFailed
+    ? lastRead ? `SCRAM status unknown. Last reading as of ${new Date(lastRead).toLocaleTimeString()}.` : "SCRAM status unavailable."
+    : checkingScrams ? "Checking SCRAM status." : refreshing ? "Refreshing SCRAM status." : undefined;
+  const switchMode = (next: boolean) => {
+    if (next === presenting) return;
+    if (hasCore) setPrevious({
+      member, at: lastRead ?? 0, holds: publicHolds(holds ?? []), failed: statusFailed, pending: true,
+      inFlight: client.isFetching({ queryKey: ["scrams", next] }) > 0,
+    });
+    setPresenting(next);
+  };
   const windows = annunciator(floorRead, scramRead);
   const instruments = { core: coreState(floorRead), rods: rodState(scramRead), waiting: (floor?.needs_me ?? 0) > 0 };
   const open = floor?.figures.find((f) => f.id === selected);
@@ -185,9 +311,29 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
   const laneSet = useMemo(() => plantLaneSet(floor?.figures ?? [], floor?.lane_sets), [floor]);
   const bayNames = useMemo(() => plantNamesFor(laneSet, engineeringMode), [laneSet, engineeringMode]);
 
+  if (hasCore && session.isPending) return <p role="status">Reading the plant</p>;
+  if (hasCore && !(listChosen ?? false) && !(q.isError && !floor))
+    return (
+      <CoreView
+        key={member}
+        floor={floor}
+        scrams={holds ?? []}
+        scramWarning={scramWarning}
+        checkingScrams={checkingScrams}
+        refreshing={refreshing}
+        work={work}
+        floorNotice={floorNotice}
+        now={now}
+        presenting={presenting}
+        setPresenting={switchMode}
+        onList={() => setListChosen(true)}
+        onFail={() => setCoreFailed(true)}
+      />
+    );
+
   return (
     <BayNamesProvider value={bayNames}>
-    <section className="office-view" aria-labelledby="office-title" data-scram-active={anyRealScram(scrams.data?.scrams) ? "" : undefined}>
+    <section className="office-view" aria-labelledby="office-title" data-scram-active={anyRealScram(holds) ? "" : undefined}>
       <header className="office-head">
         <div className="plant-title">
           <div className="plant-title-row">
@@ -243,8 +389,8 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
                 aria-checked={(v === "list") === showList}
                 className={(v === "list") === showList ? "btn small active" : "btn small"}
                 // The drawing cannot be picked where it does not fit; the list says why.
-                disabled={v === "plant" && !fits}
-                {...(v === "plant" && !fits ? { title: "The full drawing needs a wider window; a compact one shows above the list." } : {})}
+                disabled={v === "plant" && !fits && !hasCore}
+                {...(v === "plant" && !fits && !hasCore ? { title: "The full drawing needs a wider window; a compact one shows above the list." } : {})}
                 onClick={() => setListChosen(v === "list")}
               >
                 {v === "plant" ? (isPlant ? "Plant" : "Floor") : "List"}
@@ -258,7 +404,7 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
             onClick={() => {
               // Presenting shows no spend, so the Spend lens gives way to Status.
               if (!presenting && lens === "spend") setLens("status");
-              setPresenting((v) => !v);
+              switchMode(!presenting);
             }}
           >
             Presenting mode
@@ -266,6 +412,9 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
           {/* SCRAM is the top bar's one switch, on every screen; it reads this view's presenting state. */}
         </div>
       </header>
+      {isPlant && (coreFailed || (drawing === "3d" && !hasCore)) && (
+        <p role="status">The 3D pool is unavailable. Showing the flat Plant instead.</p>
+      )}
       {isPlant && !annunciatorAfterScene && <Annunciator windows={windows} scope={presenting ? "presenting" : "all"} />}
       {LENSES.filter((l) => why(l)).map((l) => (
         <p key={l.id} id={`lens-why-${l.id}`} className="office-note">
@@ -351,10 +500,11 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
         })}
       </ul>
 
+      {floorNotice && <p role="status">{floorNotice}</p>}
       {q.isError && floor && (
         // A failed refresh keeps the last reading on screen, marked "as of", never a blank error.
         <div className="office-error" role="status">
-          <p>The last refresh failed. Showing the reading {coreState(floorRead).asOf ?? "from before"}.</p>
+          <p>The last refresh failed.{!floorNotice && ` Showing the reading ${coreState(floorRead).asOf ?? "from before"}.`}</p>
           <button type="button" className="btn small" onClick={() => void q.refetch()}>
             Try again
           </button>
@@ -397,9 +547,31 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
             ) : !isPlant ? (
               <OfficeStage theme={theme!} figures={seated} selected={selected} onSelect={setSelected} />
             ) : null}
-            {floor.figures.length === 0 && (
+            {extra.length > 0 && (
+              <div className="plant-list">
+                <section aria-labelledby="pool-other">
+                  <h3 id="pool-other">Other cards in the pool</h3>
+                  <ul>
+                    {extra.map((c) => (
+                      <li key={c.id}>
+                        <CardLink id={c.id} className="plant-list-row">
+                          <span className="plant-list-chip">{cardWords(c)}</span>
+                          <span className="plant-list-id">{c.id}</span>
+                          <span className="plant-list-title">{c.title}</span>
+                        </CardLink>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              </div>
+            )}
+            {showList && hasCore && scramWarning && <p role={statusFailed ? "alert" : "status"}>{scramWarning}</p>}
+            {showList && work.inboxFailed && <p role="status">Inbox unavailable. Some waits may be missing.</p>}
+            {showList && work.historyFailed && <p role="status">Shift history unavailable. Recent completions may be missing.</p>}
+            {showList && work.cardWarning && <p role="status">{work.cardWarning}</p>}
+            {floor.figures.length === 0 && extra.length === 0 && (
               <p className="office-note">
-                {emptyFloorNote(floor.hidden, coreState(floorRead).asOf)}
+                {floorNotice ? "No agents shown in this reading." : emptyFloorNote(floor.hidden, coreState(floorRead).asOf)}
                 {floor.hidden === 0 && !floorRead.failed && (
                   <>
                     {" "}
@@ -431,10 +603,29 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
           />
         </div>
       )}
-      {choices.length > 0 && (
+      {(isPlant || choices.length > 0) && (
         <details className="plant-advanced">
           <summary>Advanced</summary>
-          <label className="office-theme-choice">
+          {isPlant && (
+            <label className="office-theme-choice">
+              <span>Plant drawing</span>
+              <select
+                value={drawing}
+                onChange={(e) => {
+                  const v = e.target.value as PlantDrawing;
+                  setPlantDrawing(v);
+                  setDrawing(v);
+                  setCoreFailed(false);
+                  setListChosen(false);
+                }}
+              >
+                <option value="auto">Automatic: 3D where the graphics allow</option>
+                <option value="3d">3D pool</option>
+                <option value="flat">Flat drawing</option>
+              </select>
+            </label>
+          )}
+          {choices.length > 0 && <label className="office-theme-choice">
             <span>Archived office themes</span>
             <select value={theme?.id ?? PLANT_CHOICE} disabled={!member} onChange={(e) => chooseTheme(e.target.value)}>
               <option value={PLANT_CHOICE}>None: show the Plant</option>
@@ -445,7 +636,7 @@ export function OfficeView({ drafts = draftBuild() }: { drafts?: boolean } = {})
                 </option>
               ))}
             </select>
-          </label>
+          </label>}
         </details>
       )}
     </section>

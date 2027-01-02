@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Db } from "../db/index.js";
 import { activeRunSummaries, runLogRead } from "../run-reads.js";
 import type { LocalRepoView } from "../prompt.js";
+import { clip } from "../same-cause.js";
 import { getOriginRemoteUrl } from "../repo-git.js";
 import { parseGithubOwnerRepoFromUrl } from "../repo-paths.js";
 import { clean, NotFound, openPulls, type Found, type Pull } from "./repo.js";
@@ -81,7 +82,7 @@ export async function workStatus(db: Db, source: WorkSource, who: { orgId: strin
     })),
     finished: ended.rows.map((r) => ({
       title: r.title ?? "New request",
-      detail: `${role(r.role)} ${r.status}${r.error ? `: ${clean(r.error).slice(0, 300)}` : ""}`,
+      detail: `${role(r.role)} ${r.status}${r.error ? `: ${clip(clean(r.error), 500)}` : ""}`,
       at: r.at,
       ...(r.role === "intake" ? {} : { card: r.package_id }),
       run: r.id,

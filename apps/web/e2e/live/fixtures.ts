@@ -85,7 +85,7 @@ export async function setUpMachine(page: Page, stack: Stack, name = "Owner"): Pr
 
 /** Signs in with an existing passkey (a fresh browser context has no session). */
 export async function signIn(page: Page, stack: Stack): Promise<void> {
-  await page.goto(stack.url + "/");
+  await page.goto(stack.url + "/board");
   const button = page.getByRole("button", { name: /sign in with passkey/i });
   // Board is always in the menu; the places under More are folded away at first.
   // On a phone the places are the bottom bar, a navigation named Primary (a9c0634a); elsewhere the rail's Places.
